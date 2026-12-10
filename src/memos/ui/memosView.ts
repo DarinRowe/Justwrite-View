@@ -1,5 +1,5 @@
 import { ItemView, MarkdownRenderer, Menu, Notice, Platform, WorkspaceLeaf, setIcon, type ViewStateResult } from "obsidian";
-import { Scope } from "obsidian";
+import { Component, Scope } from "obsidian";
 import type MemosViewPlugin from "../../main";
 import { TFile } from "obsidian";
 import { VIEW_TYPE_MEMOS } from "../../types";
@@ -20,6 +20,8 @@ import { PermanentDeleteModal, collectDeletableAttachments } from "./modals/perm
 import { ConfirmModal } from "./modals/confirmModal";
 import { MemosFullscreenEditorModal } from "./modals/fullscreenEditorModal";
 import { VoiceRecorder } from "./voiceRecorder";
+
+import { attachMemoDisclosure, memoDisclosureKey } from "./memoDisclosure";
 
 const MEMOS_PAGE_SIZE = 50;
 
@@ -51,11 +53,16 @@ export class MemosView extends ItemView {
 	private viewFilter: MemosViewFilter = "none";
 	private visibleMemoCount = MEMOS_PAGE_SIZE;
 	private composerValue = "";
+	private isSavingComposer = false;
 	private isComposerExpanded = false;
+	private expandedMemoIds = new Set<string>();
+	private memoRenderOwner = new Component();
 	private isComposerPreview = false;
 	private hasScrolledMemoStream = false;
 	private editingMemo: MemoEntry | null = null;
 	private inlineEditingMemoId: string | null = null;
+	private inlineEditingTarget: MemoEntry | null = null;
+	private isSavingInline = false;
 	private inlineEditorValue = "";
 	private isInlineEditorPreview = false;
 	private sidebarEl: HTMLElement | null = null;
@@ -72,6 +79,7 @@ export class MemosView extends ItemView {
 	constructor(leaf: WorkspaceLeaf, plugin: MemosViewPlugin) {
 		super(leaf);
 		this.plugin = plugin;
+		this.addChild(this.memoRenderOwner);
 	}
 
 	getViewType(): string {
@@ -170,6 +178,7 @@ export class MemosView extends ItemView {
 			window.cancelAnimationFrame(id);
 		});
 		this.pendingFrameIds.clear();
+		this.memoRenderOwner.unload();
 		this.contentEl.empty();
 		document.body.querySelectorAll(".memos-heatmap-preview").forEach((el) => el.remove());
 	}
@@ -711,7 +720,7 @@ export class MemosView extends ItemView {
 			cls: `memos-composer ${this.editingMemo ? "is-editing" : ""}`,
 		});
 		// 移动端:空闲(无草稿/非编辑)时显示收缩条,点击展开真实输入框
-		const collapsedBarEl = composerEl.createDiv({ cls: "memos-composer-collapsed-bar" });
+		const collapsedBarEl = composerEl.createEl("button", { cls: "memos-composer-collapsed-bar", attr: { type: "button", "aria-expanded": "false" } });
 		const collapsedIconEl = collapsedBarEl.createSpan({ cls: "memos-composer-collapsed-icon" });
 		setIcon(collapsedIconEl, "plus");
 		collapsedBarEl.createSpan({ cls: "memos-composer-collapsed-text", text: t("view.composerPlaceholder") });
@@ -742,15 +751,17 @@ export class MemosView extends ItemView {
 		});
 		textareaEl.value = this.composerValue;
 		this.autosizeTextarea(textareaEl);
-		if (Platform.isPhone && !this.editingMemo && !this.composerValue) {
+		if (!this.isComposerExpanded && !this.editingMemo && !this.composerValue) {
 			composerEl.addClass("is-collapsed");
 		}
 		collapsedBarEl.addEventListener("click", () => {
-			composerEl.removeClass("is-collapsed");
+			this.isComposerExpanded = true;
+			this.setComposerCollapsed(false);
 			this.scheduleTimeout(() => textareaEl.focus(), 0);
 		});
 		textareaEl.addEventListener("focus", () => {
-			composerEl.removeClass("is-collapsed");
+			this.isComposerExpanded = true;
+			this.setComposerCollapsed(false);
 		});
 		textareaEl.addEventListener("blur", () => {
 			if (!Platform.isPhone) {
@@ -764,7 +775,7 @@ export class MemosView extends ItemView {
 				if (composerEl.contains(document.activeElement)) {
 					return;
 				}
-				composerEl.addClass("is-collapsed");
+				this.setComposerCollapsed(true);
 			}, 150);
 		});
 		textareaEl.addEventListener("input", () => {
@@ -803,6 +814,11 @@ export class MemosView extends ItemView {
 		};
 
 		const footerEl = composerEl.createDiv({ cls: "memos-composer-footer" });
+		const collapseButton = footerEl.createEl("button", { cls: "memos-composer-collapse", text: t("view.collapseComposer"), attr: { type: "button" } });
+		collapseButton.addEventListener("click", () => {
+			this.setComposerCollapsed(true);
+			collapsedBarEl.focus();
+		});
 		const toolsEl = footerEl.createDiv({ cls: "memos-composer-tools" });
 		this.createFormattingTools(toolsEl, textareaEl, (value) => {
 			this.composerValue = value;
@@ -888,12 +904,19 @@ export class MemosView extends ItemView {
 	}
 
 	private renderMemoStream(parentEl: HTMLElement, memos: MemoEntry[]): void {
+		this.removeChild(this.memoRenderOwner);
+		this.memoRenderOwner = new Component();
+		this.addChild(this.memoRenderOwner);
 		// 先创建新容器再删除旧 DOM,避免高度坍缩导致的闪动
 		const oldStreams = parentEl.querySelectorAll(".memos-stream");
 		const listEl = parentEl.createDiv({ cls: "memos-stream" });
 		// 新容器已插入 DOM,现在安全删除旧容器
 		oldStreams.forEach((el) => el.remove());
-		if (!memos.length) {
+		const pending = this.inlineEditingTarget;
+		if (pending && !memos.some(memo => memoDisclosureKey(memo) === this.inlineEditingMemoId)) {
+			void this.renderMemoCard(listEl, pending);
+		}
+		if (!memos.length && !pending) {
 			const emptyEl = listEl.createDiv({ cls: "memos-empty" });
 			emptyEl.createEl("h3", { text: t("view.noMatchingMemos") });
 			emptyEl.createEl("p", {
@@ -908,6 +931,7 @@ export class MemosView extends ItemView {
 		let index = 0;
 
 		const renderBatch = (): void => {
+			if (this.isClosed || !listEl.isConnected) return;
 			const end = Math.min(index + batchSize, visibleMemos.length);
 			for (; index < end; index++) {
 				const memo = visibleMemos[index]!;
@@ -1931,7 +1955,7 @@ export class MemosView extends ItemView {
 			new PermanentDeleteModal(this.app, deletedMemos, remainingMemos, (selectedAttachments) =>
 				this.plugin
 					.permanentlyDeleteMarkedMemos(deletedMemos, selectedAttachments)
-					.then(() => this.finalizePermanentDeletion(deletedMemos.length, false)),
+					.then(saved => { if (saved) return this.finalizePermanentDeletion(deletedMemos.length, false); }),
 			).open();
 			return;
 		}
@@ -1940,8 +1964,7 @@ export class MemosView extends ItemView {
 			this.app,
 			t("notices.permanentlyDeleteAllConfirm", deletedMemos.length),
 			async () => {
-				await this.plugin.permanentlyDeleteMarkedMemos(deletedMemos);
-				await this.finalizePermanentDeletion(deletedMemos.length, false);
+				if (await this.plugin.permanentlyDeleteMarkedMemos(deletedMemos)) await this.finalizePermanentDeletion(deletedMemos.length, false);
 			},
 		).open();
 	}
@@ -1957,7 +1980,7 @@ export class MemosView extends ItemView {
 			new PermanentDeleteModal(this.app, [memo], remainingMemos, (selectedAttachments) =>
 				this.plugin
 					.permanentlyDeleteMarkedMemos([memo], selectedAttachments)
-					.then(() => this.finalizePermanentDeletion(1, true)),
+					.then(saved => { if (saved) return this.finalizePermanentDeletion(1, true); }),
 			).open();
 			return;
 		}
@@ -1966,14 +1989,14 @@ export class MemosView extends ItemView {
 			this.app,
 			t("notices.permanentlyDeleteConfirm"),
 			async () => {
-				await this.plugin.permanentlyDeleteMarkedMemos([memo]);
-				await this.finalizePermanentDeletion(1, true);
+				if (await this.plugin.permanentlyDeleteMarkedMemos([memo])) await this.finalizePermanentDeletion(1, true);
 			},
 		).open();
 	}
 
 	private async finalizePermanentDeletion(count: number, single: boolean): Promise<void> {
 		this.inlineEditingMemoId = null;
+		this.inlineEditingTarget = null;
 		this.inlineEditorValue = "";
 		if (!single && this.statusFilter === "deleted") {
 			this.statusFilter = "all";
@@ -2050,13 +2073,22 @@ export class MemosView extends ItemView {
 			this.openMemoMenu(event, memo, menuButton);
 		});
 
-		if (this.inlineEditingMemoId === memo.id) {
+		if (this.inlineEditingMemoId === memoDisclosureKey(memo)) {
 			this.renderInlineMemoEditor(cardEl, memo);
 			return;
 		}
 
 		const contentEl = cardEl.createDiv({ cls: "memos-card-content markdown-rendered" });
-		await MarkdownRenderer.render(this.app, memo.content, contentEl, memo.sourcePath, this);
+		const renderOwner = this.memoRenderOwner;
+		await MarkdownRenderer.render(this.app, memo.content, contentEl, memo.sourcePath, renderOwner);
+		if (!cardEl.isConnected || renderOwner !== this.memoRenderOwner || this.isClosed) return;
+		const disclosureKey = memoDisclosureKey(memo);
+		attachMemoDisclosure(renderOwner, cardEl, contentEl,
+			() => this.expandedMemoIds.has(disclosureKey),
+			(expanded) => {
+				if (expanded) this.expandedMemoIds.add(disclosureKey);
+				else this.expandedMemoIds.delete(disclosureKey);
+			});
 		this.bindRenderedInternalLinks(contentEl, memo.sourcePath);
 		this.bindCardTagClick(contentEl);
 		this.highlightSearchMatches(contentEl);
@@ -2672,7 +2704,8 @@ export class MemosView extends ItemView {
 	}
 
 	private async beginInlineEditingMemo(memo: MemoEntry): Promise<void> {
-		this.inlineEditingMemoId = memo.id;
+		this.inlineEditingMemoId = memoDisclosureKey(memo);
+		this.inlineEditingTarget = memo;
 		this.inlineEditorValue = memo.content;
 		this.renderFilteredMemoStream();
 	}
@@ -2687,12 +2720,19 @@ export class MemosView extends ItemView {
 			return;
 		}
 
-		const memo = this.memos.find((item) => item.id === this.inlineEditingMemoId);
+		const memo = this.inlineEditingTarget;
 		if (!memo) {
 			return;
 		}
 
 		await this.saveInlineEditedMemo(memo);
+	}
+
+	private lockEditor(selector: string): () => void {
+		const controls = [...this.contentEl.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>(`${selector} button, ${selector} textarea`)];
+		const previous = controls.map(control => control.disabled);
+		controls.forEach(control => { control.disabled = true; });
+		return () => controls.forEach((control, index) => { control.disabled = previous[index]!; });
 	}
 
 	private async saveComposerMemo(): Promise<void> {
@@ -2701,32 +2741,38 @@ export class MemosView extends ItemView {
 			return;
 		}
 
+		if (this.isSavingComposer) return;
+		this.isSavingComposer = true;
+		const unlock = this.lockEditor(".memos-composer");
 		const memoBeingEdited = this.editingMemo;
 		const content = this.composerValue;
-		this.composerValue = "";
-		this.editingMemo = null;
-		this.isComposerExpanded = false;
-
-		this.clearComposerInput();
-		if (Platform.isPhone) {
-			this.setComposerCollapsed(true);
+		try {
+			const saved = memoBeingEdited
+				? await this.plugin.updateMemoEntry(memoBeingEdited, content, { refresh: false })
+				: await this.plugin.appendMemoToToday(content, { refresh: false });
+			if (!saved) return;
+			if (this.composerValue === content && this.editingMemo === memoBeingEdited) {
+				this.composerValue = "";
+				this.editingMemo = null;
+				this.clearComposerInput();
+				this.setComposerCollapsed(true);
+			} else if (memoBeingEdited && this.editingMemo === memoBeingEdited) {
+				this.editingMemo = {...memoBeingEdited, content};
+			}
+			new Notice(t(memoBeingEdited ? "notices.memoUpdated" : "notices.savedToToday"));
+			await this.refreshMemoStream();
+		} finally {
+			this.isSavingComposer = false;
+			unlock();
 		}
-
-		if (memoBeingEdited) {
-			await this.plugin.updateMemoEntry(memoBeingEdited, content, { refresh: false });
-			new Notice(t("notices.memoUpdated"));
-		} else {
-			await this.plugin.appendMemoToToday(content, { refresh: false });
-			new Notice(t("notices.savedToToday"));
-		}
-
-		await this.refreshMemoStream();
 	}
 
 	private setComposerCollapsed(collapsed: boolean): void {
+		this.isComposerExpanded = !collapsed;
 		const composerEl = this.contentEl.find(".memos-composer");
 		if (composerEl) {
 			composerEl.toggleClass("is-collapsed", collapsed);
+			composerEl.querySelector(".memos-composer-collapsed-bar")?.setAttribute("aria-expanded", String(!collapsed));
 		}
 	}
 
@@ -2744,12 +2790,27 @@ export class MemosView extends ItemView {
 			return;
 		}
 
+		if (this.isSavingInline) return;
+		this.isSavingInline = true;
+		const unlock = this.lockEditor(".memos-inline-editor");
+		const target = this.inlineEditingTarget ?? memo;
 		const content = this.inlineEditorValue;
-		this.inlineEditingMemoId = null;
-		this.inlineEditorValue = "";
-		await this.plugin.updateMemoEntry(memo, content, { refresh: false });
-		new Notice(t("notices.memoUpdated"));
-		await this.refreshMemoStream();
+		try {
+			if (!await this.plugin.updateMemoEntry(target, content, { refresh: false })) return;
+			if (this.inlineEditorValue === content && this.inlineEditingTarget === target) {
+				this.inlineEditingMemoId = null;
+				this.inlineEditingTarget = null;
+				this.inlineEditorValue = "";
+			} else if (this.inlineEditingTarget === target) {
+				this.inlineEditingTarget = {...target, content};
+				this.inlineEditingMemoId = memoDisclosureKey(this.inlineEditingTarget);
+			}
+			new Notice(t("notices.memoUpdated"));
+			await this.refreshMemoStream();
+		} finally {
+			this.isSavingInline = false;
+			unlock();
+		}
 	}
 
 	private cancelInlineEditing(): void {
@@ -2757,6 +2818,7 @@ export class MemosView extends ItemView {
 			return;
 		}
 		this.inlineEditingMemoId = null;
+		this.inlineEditingTarget = null;
 		this.inlineEditorValue = "";
 		this.isInlineEditorPreview = false;
 		this.renderFilteredMemoStream();
@@ -2771,8 +2833,9 @@ export class MemosView extends ItemView {
 
 	private async toggleArchiveMemo(memo: MemoEntry): Promise<void> {
 		await this.plugin.archiveMemoEntry(memo, { refresh: false });
-		if (this.inlineEditingMemoId === memo.id) {
+		if (this.inlineEditingMemoId === memoDisclosureKey(memo)) {
 			this.inlineEditingMemoId = null;
+		this.inlineEditingTarget = null;
 			this.inlineEditorValue = "";
 		}
 		new Notice(memo.archivedAt ? t("notices.memoUnarchived") : t("notices.memoArchived"));
@@ -2801,8 +2864,9 @@ export class MemosView extends ItemView {
 
 	private async deleteMemo(memo: MemoEntry): Promise<void> {
 		await this.plugin.deleteMemoEntry(memo, { refresh: false });
-		if (this.inlineEditingMemoId === memo.id) {
+		if (this.inlineEditingMemoId === memoDisclosureKey(memo)) {
 			this.inlineEditingMemoId = null;
+		this.inlineEditingTarget = null;
 			this.inlineEditorValue = "";
 		}
 		new Notice(memo.deletedAt ? t("notices.memoRestored") : t("notices.memoDeleted"));

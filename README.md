@@ -4,6 +4,22 @@ A [flomo](https://flomoapp.com/)-inspired memos stream plugin for [Obsidian](htt
 
 ![Obsidian Downloads](https://img.shields.io/badge/dynamic/json?logo=obsidian&color=%23483699&query=%24%5B%22memos-view%22%5D.downloads&url=https%3A%2F%2Fraw.githubusercontent.com%2Fobsidianmd%2Fobsidian-releases%2Fmaster%2Fcommunity-plugin-stats.json)
 
+## Personal long-memo build
+
+This fork adds 320px memo previews with in-place expansion, a compact composer on desktop,
+and an optional capture time zone. Markdown storage remains compatible with upstream.
+For diary isolation, set daily storage, read heading `Memos`, store heading `Memos`, and
+timestamp format `HH:mm`. The companion JustWrite Memo route uses the same contract.
+
+Build with `npm ci && npm run build`; run regression tests with `npm test`. Install only
+`main.js`, `manifest.json` and `styles.css` into `.obsidian/plugins/memos-view/`, then reload
+the plugin. Keep local `data.json`; the official community update can replace custom code,
+so reinstall from this fork when updating the custom build. The plugin ID stays `memos-view`;
+load one build at a time.
+
+Includes fixes for heading-filtered edit targets, exact heading matching, bulk deletion
+offsets and draft retention after failed saves. UI-only disclosure does not modify memo files.
+
 ## Features
 
 - **Memo stream view** — A dedicated view that displays all your memos in a chronological stream, grouped by day.

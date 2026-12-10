@@ -104,14 +104,55 @@ export async function rewriteMemoBlock(
 		return null;
 	}
 
-	const located = locateMemoBlock(ctx.rawContent, memo.sourceIndex, timestampFormat);
-	if (!located) {
-		return null;
-	}
+	const next = transformMemoContent(ctx.rawContent, memo, timestampFormat, transform);
+	return next === null ? null : {file: ctx.file, content: next};
+}
 
-	const nextBlock = transform(located.parsedBlock, located.targetRange);
-	const nextBody = replaceBlockInRange(ctx.normalizedBody, located.targetRange.start, located.targetRange.end, nextBlock);
-	return { file: ctx.file, content: composeFileContent(ctx.frontmatter, nextBody) };
+type MemoTransform = (parsed: NonNullable<ReturnType<typeof parseMemoBlock>>, range: {start: number; end: number}) => string;
+
+/** Resolve a cached card by content + time, never by its old position alone. */
+export function findCurrentMemoRange(raw: string, memo: MemoEntry, timestampFormat: string) {
+	const matches = getMemoBlockRanges(raw).flatMap(range => {
+		const parsed = parseMemoBlock(range.raw, timestampFormat);
+		return parsed && parsed.content === memo.content && parsed.timestampLabel === memo.createdLabel ? [{range, parsed}] : [];
+	});
+	return matches.length === 1 ? matches[0]! : null;
+}
+
+function transformMemoContent(raw: string, memo: MemoEntry, timestampFormat: string, transform: MemoTransform): string | null {
+	const current = findCurrentMemoRange(raw, memo, timestampFormat);
+	if (!current) { new Notice(t("notices.couldNotLocateBlock")); return null; }
+	const {frontmatter, body} = splitFrontmatter(raw);
+	const normalized = body.replace(/\r\n/g, "\n").trim();
+	return composeFileContent(frontmatter, replaceBlockInRange(normalized, current.range.start, current.range.end,
+		transform(current.parsed, current.range)));
+}
+
+/** Validate the complete selection before removing any block from this file. */
+export function removeMarkedMemoContent(raw: string, memos: MemoEntry[], timestampFormat: string): string | null {
+	const selected = memos.map(memo => {
+		const current = findCurrentMemoRange(raw, memo, timestampFormat);
+		return current && current.parsed.deletedAt && current.parsed.deletedAt === memo.deletedAt ? current.range : null;
+	});
+	if (selected.some(range => !range)) return null;
+	const {frontmatter, body} = splitFrontmatter(raw);
+	let next = body.replace(/\r\n/g, "\n").trim();
+	const ranges = [...new Map(selected.map(range => [range!.start, range!])).values()].sort((a,b) => b.start-a.start);
+	for (const range of ranges) next = next.slice(0, range.start) + next.slice(range.end);
+	return composeFileContent(frontmatter, next);
+}
+
+/** Vault.process serializes the read/transform/write with other capture writers. */
+export async function applyMemoRewrite(app: App, memo: MemoEntry, timestampFormat: string, transform: MemoTransform): Promise<boolean> {
+	const file = app.vault.getAbstractFileByPath(memo.sourcePath);
+	if (!(file instanceof TFile)) return false;
+	let saved = false;
+	await app.vault.process(file, raw => {
+		const next = transformMemoContent(raw, memo, timestampFormat, transform);
+		saved = next !== null;
+		return next ?? raw;
+	});
+	return saved;
 }
 
 /** 构造下一个 memo 状态(用于 delete/archive/pin 切换) */

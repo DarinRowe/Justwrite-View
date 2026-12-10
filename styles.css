@@ -2494,3 +2494,46 @@ body.is-mobile .memos-inline-editor-input {
 .memos-qr-login-hint {
 	text-align: center;
 }
+
+/* Long-memo reading: preserve the rendered Markdown and reveal it in place. */
+.memos-card-content.is-preview {
+	max-height: 320px;
+	overflow: hidden;
+}
+.memos-disclosure {
+	align-self: flex-start;
+	margin-top: 12px;
+	color: var(--text-accent);
+}
+.memos-disclosure[hidden] { display: none; }
+.memos-disclosure:focus-visible,
+.memos-composer-collapsed-bar:focus-visible,
+.memos-composer-collapse:focus-visible {
+	outline: 2px solid var(--interactive-accent);
+	outline-offset: 2px;
+}
+/* Apply the existing compact composer to desktop as well as mobile. */
+.memos-composer.is-collapsed {
+	padding: 4px 8px;
+}
+.memos-composer.is-collapsed .memos-composer-editor,
+.memos-composer.is-collapsed .memos-composer-footer {
+	display: none;
+}
+.memos-composer.is-collapsed .memos-composer-collapsed-bar {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	min-height: 40px;
+	padding: 0 8px;
+	box-shadow: none;
+	color: var(--text-muted);
+	text-align: start;
+}
+.memos-composer:not(.is-collapsed) .memos-composer-collapsed-bar {
+	display: none;
+}
+.memos-composer-collapse {
+	margin-inline-start: auto;
+}

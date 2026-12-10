@@ -22,26 +22,18 @@ export interface MemoBlockRange {
 }
 
 export function parseDailyNoteToMemos(file: TFile, content: string, timestampFormat: string, readHeading?: string): MemoEntry[] {
-	const { frontmatter, body } = splitFrontmatter(content);
-	let normalizedBody = body.replace(/\r\n/g, "\n").trim();
-	if (!normalizedBody) {
-		return [];
-	}
-
-	const headingTrimmed = readHeading?.trim();
-	if (headingTrimmed) {
-		normalizedBody = extractSectionUnderHeading(normalizedBody, headingTrimmed);
-		if (!normalizedBody) {
-			return [];
-		}
-	}
+	const { body } = splitFrontmatter(content);
+	const normalizedBody = body.replace(/\r\n/g, "\n").trim();
+	if (!normalizedBody) return [];
+	const section = readHeading?.trim() ? findHeadingSection(normalizedBody, readHeading.trim()) : null;
+	if (readHeading?.trim() && !section) return [];
 
 	const fileDayTimestamp = getFileDayTimestamp(file);
 	const dayKey = formatDayKey(fileDayTimestamp);
 	const bodyLineOffset = getBodyLineOffset(content);
-	const contentForBlockParsing = frontmatter ? `${frontmatter}\n\n${normalizedBody}` : normalizedBody;
-	const blocks = getMemoBlockRanges(contentForBlockParsing)
+	const blocks = getMemoBlockRanges(content)
 		.map((block, sourceIndex) => {
+			if (section && (block.start < section.headingEnd || block.start >= section.end)) return null;
 			const parsedBlock = parseMemoBlock(block.raw, timestampFormat);
 			if (!parsedBlock) {
 				return null;
@@ -188,6 +180,27 @@ export function splitFrontmatter(content: string): { frontmatter: string; body: 
 	};
 }
 
+/** Track root fences separately from code nested in a list item. */
+function* scanNoteLines(body: string): Generator<{ line: string; offset: number; root: boolean; literal: boolean }> {
+	let offset = 0;
+	let inList = false;
+	let fence: { char: string; length: number } | null = null;
+	for (const line of body.split("\n")) {
+		const continuation = inList && (!line.trim() || /^\s/.test(line));
+		if (!continuation) inList = false;
+		const marker = !continuation ? line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/) : null;
+		let literal = !!fence;
+		if (fence) {
+			if (marker && marker[1]![0] === fence.char && marker[1]!.length >= fence.length && !marker[2]!.trim()) fence = null;
+		} else if (marker) {
+			fence = { char: marker[1]![0]!, length: marker[1]!.length };
+			literal = true;
+		} else if (!continuation && TOP_LEVEL_LIST_ITEM_PATTERN.test(line)) inList = true;
+		yield { line, offset, root: !continuation && !literal, literal };
+		offset += line.length + 1;
+	}
+}
+
 export function getMemoBlockRanges(content: string): MemoBlockRange[] {
 	const normalizedBody = splitFrontmatter(content).body.replace(/\r\n/g, "\n").trim();
 	if (!normalizedBody) {
@@ -195,7 +208,6 @@ export function getMemoBlockRanges(content: string): MemoBlockRange[] {
 	}
 
 	const ranges: MemoBlockRange[] = [];
-	const lines = normalizedBody.split("\n");
 	let offset = 0;
 	let lineNumber = 0;
 	let currentStart = -1;
@@ -235,9 +247,9 @@ export function getMemoBlockRanges(content: string): MemoBlockRange[] {
 		currentLines = [];
 	};
 
-	for (const line of lines) {
-		const isTopLevelListItem = TOP_LEVEL_LIST_ITEM_PATTERN.test(line);
-		const isContinuationLine = currentStart !== -1 && (!line.trim() || /^\s+/.test(line));
+	for (const { line, root, literal } of scanNoteLines(normalizedBody)) {
+		const isTopLevelListItem = root && TOP_LEVEL_LIST_ITEM_PATTERN.test(line);
+		const isContinuationLine = !literal && currentStart !== -1 && (!line.trim() || /^\s+/.test(line));
 
 		if (isTopLevelListItem) {
 			flush();
@@ -262,7 +274,7 @@ export function parseMemoBlock(
 	block: string,
 	timestampFormat = "HH:mm",
 ): { timestampLabel: string; content: string } & MemoStatusState | null {
-	const trimmed = block.trim();
+	const trimmed = trimEmptyLines(block.replace(/\r\n/g, "\n").split("\n")).join("\n");
 	if (!trimmed) {
 		return null;
 	}
@@ -278,7 +290,7 @@ export function parseMemoBlock(
 		return null;
 	}
 
-	const timestampMatch = markerContent.trim().match(createTimestampPattern(timestampFormat));
+	const timestampMatch = markerContent.trimStart().match(createTimestampPattern(timestampFormat));
 	if (!timestampMatch) {
 		return null;
 	}
@@ -287,7 +299,7 @@ export function parseMemoBlock(
 	if (!timestampLabel) {
 		return null;
 	}
-	const firstLineContent = timestampMatch.groups?.content?.trimEnd() ?? "";
+	const firstLineContent = timestampMatch.groups?.content ?? "";
 	const contentLines = [
 		firstLineContent,
 		...restLines.map((line) => {
@@ -295,10 +307,10 @@ export function parseMemoBlock(
 				return "";
 			}
 
-			return line.replace(/^(?: {2}|\t)/, "").trimEnd();
+			return line.replace(/^(?: {2}|\t)/, "");
 		}),
 	];
-	const cleaned = trimEmptyLines(contentLines).join("\n").trim();
+	const cleaned = trimEmptyLines(contentLines).join("\n");
 	const parsedContent = stripMemoStatusMarkers(cleaned);
 	if (!parsedContent.content) {
 		return null;
@@ -331,7 +343,7 @@ export function buildMemoContentWithStatus(
 	content: string,
 	status: Partial<MemoStatusState> = {},
 ): string {
-	const normalizedContent = content.replace(/\r\n/g, "\n").trim();
+	const normalizedContent = trimEmptyLines(content.replace(/\r\n/g, "\n").split("\n")).join("\n");
 	const markers = buildStatusMarkers(status);
 	return [normalizedContent, ...markers].filter(Boolean).join("\n");
 }
@@ -393,19 +405,19 @@ function stripMemoStatusMarkers(content: string): { content: string } & MemoStat
 		archivedAt: null,
 		pinnedAt: null,
 	};
-	const contentWithoutMarkers = content.replace(STATUS_MARKER_PATTERN, (_, rawKey: string, rawValue: string) => {
-		const key = rawKey.toLowerCase() as MemoStatusKey;
-		if (key === "deleted") {
-			status.deletedAt = rawValue;
+	let fence: string | null = null;
+	const contentWithoutMarkers = content.split("\n").map(line => {
+		const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+		if (fence) {
+			if (marker && marker[1]![0] === fence[0] && marker[1]!.length >= fence.length && !marker[2]!.trim()) fence = null;
+			return line;
 		}
-		if (key === "archived") {
-			status.archivedAt = rawValue;
-		}
-		if (key === "pinned") {
-			status.pinnedAt = rawValue;
-		}
-		return "";
-	});
+		if (marker) { fence = marker[1]!; return line; }
+		return line.split(/(`+[^`]*`+)/).map((part, index) => index % 2 ? part : part.replace(STATUS_MARKER_PATTERN, (_, rawKey: string, rawValue: string) => {
+			status[`${rawKey.toLowerCase()}At` as keyof MemoStatusState] = rawValue;
+			return "";
+		})).join("");
+	}).join("\n");
 
 	// 归档与删除状态互斥:旧数据两者同时存在时保留删除状态
 	if (status.deletedAt && status.archivedAt) {
@@ -413,10 +425,7 @@ function stripMemoStatusMarkers(content: string): { content: string } & MemoStat
 	}
 
 	return {
-		content: contentWithoutMarkers
-			.replace(/[ \t]+\n/g, "\n")
-			.replace(/\n{3,}/g, "\n\n")
-			.trim(),
+		content: trimEmptyLines(contentWithoutMarkers.split("\n")).join("\n"),
 		deletedAt: status.deletedAt,
 		archivedAt: status.archivedAt,
 		pinnedAt: status.pinnedAt,
@@ -563,16 +572,19 @@ function countLeadingBlankLines(text: string): number {
 	return count;
 }
 
-function extractSectionUnderHeading(body: string, heading: string): string {
+/** Exact, top-level section bounds in normalized body coordinates. */
+export function findHeadingSection(body: string, heading: string): { headingEnd: number; end: number } | null {
 	const headingLine = heading.startsWith("#") ? heading : `## ${heading}`;
-	const headingIndex = body.indexOf(headingLine);
-	if (headingIndex === -1) {
-		return "";
+	const level = headingLine.match(/^(#{1,6})\s/)?.[1]?.length ?? 2;
+	let headingEnd: number | null = null;
+	for (const {line, offset, root} of scanNoteLines(body)) {
+		if (!root) continue;
+		if (headingEnd === null) {
+			if (line.trimEnd() === headingLine) headingEnd = offset + line.length;
+		} else {
+			const next = line.match(/^(#{1,6})\s/);
+			if (next && next[1]!.length <= level) return { headingEnd, end: offset };
+		}
 	}
-	const afterHeading = headingIndex + headingLine.length;
-	const headingLevel = headingLine.match(/^(#{1,6})\s/)?.[1]?.length ?? 2;
-	const nextHeadingPattern = new RegExp(`\\n#{1,${headingLevel}} `);
-	const nextHeadingMatch = body.slice(afterHeading).search(nextHeadingPattern);
-	const sectionEnd = nextHeadingMatch === -1 ? body.length : afterHeading + nextHeadingMatch;
-	return body.slice(afterHeading, sectionEnd).replace(/^\n+/, "").replace(/\n+$/, "");
+	return headingEnd === null ? null : { headingEnd, end: body.length };
 }

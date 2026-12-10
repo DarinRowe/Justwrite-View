@@ -24,6 +24,9 @@ interface TranslationStrings {
 		composerPlaceholder: string;
 		togglePreview: string;
 		saveMemo: string;
+		expandMemo: string;
+		collapseMemo: string;
+		collapseComposer: string;
 		noMatchingMemos: string;
 		noMatchingMemosDesc: string;
 		newMemoHint: string;
@@ -143,6 +146,8 @@ interface TranslationStrings {
 		displayName: string;
 		displayNameDesc: string;
 		timestampFormat: string;
+		captureTimezone: string;
+		captureTimezoneDesc: string;
 		timestampFormatDesc: string;
 		boundFile: string;
 		boundFileDesc: string;
@@ -231,6 +236,9 @@ const en: TranslationStrings = {
 		composerPlaceholder: "Type your thoughts here...",
 		togglePreview: "Toggle preview",
 		saveMemo: "Send",
+		expandMemo: "Read more",
+		collapseMemo: "Show less",
+		collapseComposer: "Hide composer",
 		noMatchingMemos: "No matching memos",
 		noMatchingMemosDesc: "Check your Daily notes setup, search keyword, or tag filter.",
 		newMemoHint: "New memo will appear here",
@@ -350,6 +358,8 @@ const en: TranslationStrings = {
 		displayName: "Display name",
 		displayNameDesc: "Shown in the left memos header.",
 		timestampFormat: "Timestamp format",
+		captureTimezone: "Capture time zone",
+		captureTimezoneDesc: "IANA time zone, for example Asia/Singapore. Leave blank to use this device’s time zone.",
 		timestampFormatDesc: "Used when creating memo timestamps and parsing daily note entries, for example HH:mm or HH:mm:ss.",
 		boundFile: "Bound file",
 		boundFileDesc: "When this file is opened, the current editor leaf is automatically switched to the memos view.",
@@ -438,6 +448,9 @@ const zhCN: TranslationStrings = {
 		composerPlaceholder: "在此记录你的想法...",
 		togglePreview: "切换预览",
 		saveMemo: "发送",
+		expandMemo: "展开全文",
+		collapseMemo: "收起正文",
+		collapseComposer: "收起输入框",
 		noMatchingMemos: "没有匹配的备忘录",
 		noMatchingMemosDesc: "请检查日记设置、搜索关键词或标签筛选。",
 		newMemoHint: "新条目会出现在这里",
@@ -557,6 +570,8 @@ const zhCN: TranslationStrings = {
 		displayName: "显示名称",
 		displayNameDesc: "显示在左侧 Memos 标题处。",
 		timestampFormat: "时间戳格式",
+		captureTimezone: "记录时区",
+		captureTimezoneDesc: "填写 IANA 时区，例如 Asia/Singapore；留空使用本机时区。",
 		timestampFormatDesc: "用于创建备忘录时间戳和解析日记条目，例如 HH:mm 或 HH:mm:ss。",
 		boundFile: "绑定文件",
 		boundFileDesc: "打开此文件时，自动将当前编辑面板切换为 Memos 视图。",

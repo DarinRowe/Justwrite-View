@@ -10,6 +10,7 @@ export const DEFAULT_SETTINGS: MemosPluginSettings = {
 	boundFilePath: "",
 	displayName: "",
 	timestampFormat: "HH:mm",
+	captureTimezone: "",
 	memoStoreMode: "daily",
 	memoStoreHeading: "",
 	memoReadMode: "all",
@@ -76,6 +77,25 @@ export class MemosSettingTab extends PluginSettingTab {
 					}),
 			);
 			
+		new Setting(containerEl)
+			.setName(t("settings.captureTimezone"))
+			.setDesc(t("settings.captureTimezoneDesc"))
+			.addText((text) => {
+				text.setValue(this.plugin.settings.captureTimezone);
+				text.inputEl.addEventListener("change", () => {
+					const zone = text.getValue().trim();
+					try {
+						if (zone) new Intl.DateTimeFormat("en", { timeZone: zone }).format(new Date());
+						text.inputEl.setCustomValidity("");
+						this.plugin.settings.captureTimezone = zone;
+						void this.plugin.saveSettings();
+					} catch {
+						text.inputEl.setCustomValidity(t("settings.captureTimezoneDesc"));
+						text.inputEl.reportValidity();
+					}
+				});
+			});
+
 		new Setting(containerEl)
 			.setName(t("settings.timestampFormat"))
 			.setDesc(t("settings.timestampFormatDesc"))
