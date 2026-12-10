@@ -372,6 +372,7 @@ test('setJournalConcept updates composer placeholder dynamically and clearAllFil
   view.activeDayKey = '2026-12-07';
   view.viewFilter = 'todo';
   view.statusFilter = 'archived';
+  view.memoStreamContainerEl = { scrollTop: 640 };
   view.clearAllFilters();
   assert.equal(view.searchTerm, '');
   assert.equal(fakeSearch.value, '');
@@ -379,5 +380,20 @@ test('setJournalConcept updates composer placeholder dynamically and clearAllFil
   assert.equal(view.activeDayKey, null);
   assert.equal(view.viewFilter, 'none');
   assert.equal(view.statusFilter, 'all');
+  assert.equal(view.memoStreamContainerEl.scrollTop, 0);
   assert.equal(streamRenders, 1);
+
+  view.memoStreamContainerEl.scrollTop = 480;
+  view.updateSearch('OpenBot');
+  assert.equal(view.searchTerm, 'OpenBot');
+  assert.equal(view.memoStreamContainerEl.scrollTop, 0);
+  assert.equal(streamRenders, 2);
+});
+
+test('styles.css keeps mobile stream, back-to-top, and sidebar drawer clear of Obsidian bottom bar', () => {
+  const css = fs.readFileSync('styles.css', 'utf8');
+  assert.match(css, /body\.is-mobile\s+\.memos-main-body\s*\{[^}]*padding-bottom:\s*calc\(96px\s*\+\s*env\(safe-area-inset-bottom\)\)/);
+  assert.match(css, /body\.is-mobile\s+\.memos-back-to-top\s*\{[^}]*bottom:\s*calc\(76px\s*\+\s*env\(safe-area-inset-bottom\)\)/);
+  assert.match(css, /body\.is-mobile\s+\.memos-sidebar\s*\{[^}]*padding-bottom:\s*calc\(88px\s*\+\s*env\(safe-area-inset-bottom\)\)/);
+  assert.doesNotMatch(css, /\.memos-main-body\s*\{\s*padding-bottom:\s*max\(20px/);
 });
