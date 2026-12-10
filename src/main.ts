@@ -14,7 +14,7 @@ import { MemosView } from "./memos/ui/memosView";
 import { MemosSidebarView } from "./memos/ui/memosSidebar";
 import { DEFAULT_SETTINGS, MemosSettingTab } from "./settings";
 import { VIEW_TYPE_MEMOS, VIEW_TYPE_MEMOS_SIDEBAR } from "./types";
-import type { DailyNotesConfig, MemoEntry, MemosPluginSettings } from "./types";
+import type { DailyNotesConfig, MemoEntry, MemosPluginSettings, StreamSourceMode } from "./types";
 import type { MemoStatusKey } from "./memos/core/parser";
 import { t } from "./i18n";
 import { normalizeBoundPath } from "./utils/path";
@@ -23,6 +23,8 @@ import { WechatIntegration } from "./wechat/wechatPlugin";
 import { DEFAULT_WECHAT_SETTINGS } from "./wechat/types";
 import { isNodeTransportAvailable } from "./wechat/http";
 import { MemoStoreCache, isMemoStorePath } from "./memos/core/memoStore";
+import { JournalStoreCache } from "./memos/core/journalStore";
+import { isJournalStorePath } from "./memos/core/journalParser";
 import { loadCompatibleSettings } from "./settings/legacyMigration";
 
 export default class MemosViewPlugin extends Plugin {
@@ -32,6 +34,8 @@ export default class MemosViewPlugin extends Plugin {
 	settingTab: MemosSettingTab | null = null;
 	private pendingBoundFileTimer: number | null = null;
 	readonly memoStoreCache = new MemoStoreCache();
+	private _journalStoreCache: JournalStoreCache | null = null;
+	private cacheReleaseTimer: number | null = null;
 	private vaultRefreshTimer: number | null = null;
 	private refreshPromise: Promise<void> | null = null;
 	private refreshRequested = false;
@@ -63,6 +67,14 @@ export default class MemosViewPlugin extends Plugin {
 			name: t("commands.openMemosView"),
 			callback: () => {
 				void this.activateMemosView();
+			},
+		});
+
+		this.addCommand({
+			id: "open-journal-view",
+			name: t("commands.openJournalView"),
+			callback: () => {
+				void this.activateMemosView(undefined, undefined, "journal");
 			},
 		});
 
@@ -135,7 +147,13 @@ export default class MemosViewPlugin extends Plugin {
 	onunload(): void {
 		this.unloading = true;
 		if (this.vaultRefreshTimer !== null) window.clearTimeout(this.vaultRefreshTimer);
+		if (this.cacheReleaseTimer !== null) {
+			window.clearTimeout(this.cacheReleaseTimer);
+			this.cacheReleaseTimer = null;
+		}
 		this.memoStoreCache.clear();
+		this._journalStoreCache?.clear();
+		this._journalStoreCache = null;
 		if (this.pendingBoundFileTimer !== null) {
 			window.clearTimeout(this.pendingBoundFileTimer);
 			this.pendingBoundFileTimer = null;
@@ -166,8 +184,12 @@ export default class MemosViewPlugin extends Plugin {
 		const data = Object.assign({}, DEFAULT_SETTINGS, restData, {
 			boundFilePath: migratedBoundFilePath,
 		});
+		const rawSourceMode = data.defaultSourceMode;
+		const defaultSourceMode: StreamSourceMode =
+			rawSourceMode === "journal" || rawSourceMode === "all" ? rawSourceMode : "memos";
 		this.settings = {
 			...data,
+			defaultSourceMode,
 			boundFilePath: normalizeBoundPath(data.boundFilePath),
 			wechat: { ...DEFAULT_WECHAT_SETTINGS, ...(rawWechat ?? {}) },
 		};
@@ -177,7 +199,11 @@ export default class MemosViewPlugin extends Plugin {
 		await this.saveData(this.settings);
 	}
 
-	async activateMemosView(boundFilePath?: string, leaf?: WorkspaceLeaf): Promise<void> {
+	async activateMemosView(
+		boundFilePath?: string,
+		leaf?: WorkspaceLeaf,
+		sourceMode?: StreamSourceMode,
+	): Promise<void> {
 		// 未指定 leaf 时优先复用已存在的视图,避免出现重复的 memos-view
 		let targetLeaf: WorkspaceLeaf | null = leaf ?? null;
 		if (!targetLeaf) {
@@ -189,10 +215,15 @@ export default class MemosViewPlugin extends Plugin {
 			return;
 		}
 
+		const existingState = targetLeaf.view instanceof MemosView ? targetLeaf.view.getState() : undefined;
+		const resolvedSourceMode = sourceMode ?? existingState?.sourceMode;
+		const nextState: Record<string, unknown> = {};
+		if (boundFilePath !== undefined) nextState.boundFilePath = boundFilePath;
+		if (resolvedSourceMode !== undefined) nextState.sourceMode = resolvedSourceMode;
 		await targetLeaf.setViewState({
 			type: VIEW_TYPE_MEMOS,
 			active: true,
-			state: { boundFilePath },
+			state: nextState,
 		});
 		void this.app.workspace.revealLeaf(targetLeaf);
 	}
@@ -243,8 +274,41 @@ export default class MemosViewPlugin extends Plugin {
 		} while (this.refreshRequested && !this.unloading);
 	}
 
+	getJournalStoreCache(): JournalStoreCache {
+		if (!this._journalStoreCache) {
+			this._journalStoreCache = new JournalStoreCache();
+		}
+		return this._journalStoreCache;
+	}
+
+	clearJournalStoreCache(): void {
+		this._journalStoreCache?.clear();
+		this._journalStoreCache = null;
+	}
+
+	/** Release caches whose source is no longer active in any open view after an idle grace window. */
+	scheduleUnusedCacheRelease(delayMs = 30_000): void {
+		if (this.unloading) return;
+		if (this.cacheReleaseTimer !== null) {
+			window.clearTimeout(this.cacheReleaseTimer);
+			this.cacheReleaseTimer = null;
+		}
+		if (!this.app?.workspace) return;
+		this.cacheReleaseTimer = window.setTimeout(() => {
+			this.cacheReleaseTimer = null;
+			if (this.unloading) return;
+			if (!this.hasOpenJournalView()) {
+				this.clearJournalStoreCache();
+			}
+			if (!this.hasOpenMemoView()) {
+				this.memoStoreCache.clear();
+			}
+		}, delayMs);
+	}
+
 	invalidateMemoFile(path: string): void {
 		this.memoStoreCache.invalidate(path);
+		this._journalStoreCache?.invalidate(path);
 	}
 
 	async openSourceFile(path: string): Promise<void> {
@@ -308,8 +372,56 @@ export default class MemosViewPlugin extends Plugin {
 		return this.dailyNotesConfig?.folder ?? "";
 	}
 
+	getDailyNotesFormat(): string {
+		return this.dailyNotesConfig?.format?.trim() || "YYYY-MM-DD";
+	}
+
 	getMemoFolder(): string {
 		return this.settings.memoFolder?.trim() || this.getDailyNotesFolder();
+	}
+
+	/** Exclude memoReadHeading from journal cards only when Memos and Journal share the same folder. */
+	getJournalExcludedHeading(): string {
+		const memoFolder = this.getMemoFolder().trim().replace(/^\/+|\/+$/g, "");
+		const journalFolder = this.getDailyNotesFolder().trim().replace(/^\/+|\/+$/g, "");
+		return memoFolder === journalFolder ? this.settings.memoReadHeading.trim() : "";
+	}
+
+	getTodayJournalNotePath(): string {
+		const folder = this.getDailyNotesFolder().trim().replace(/^\/+|\/+$/g, "");
+		const now = captureDate(new Date(), this.settings.captureTimezone);
+		const fileName = this.formatDateByPattern(now, this.getDailyNotesFormat());
+		return normalizePath(folder ? `${folder}/${fileName}.md` : `${fileName}.md`);
+	}
+
+	async openTodayJournalNote(): Promise<void> {
+		await this.loadDailyNotesConfig();
+		const path = this.getTodayJournalNotePath();
+		let file = this.app.vault.getAbstractFileByPath(path);
+		if (!(file instanceof TFile)) {
+			const parent = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+			if (parent && !this.app.vault.getAbstractFileByPath(parent)) {
+				try {
+					await this.app.vault.createFolder(parent);
+				} catch {
+					if (!this.app.vault.getAbstractFileByPath(parent)) throw new Error(`Failed to create folder: ${parent}`);
+				}
+			}
+			const now = captureDate(new Date(), this.settings.captureTimezone);
+			const fileName = this.formatDateByPattern(now, this.getDailyNotesFormat());
+			const templatePath = this.dailyNotesConfig?.template;
+			const initial = templatePath
+				? renderDailyNoteTemplate(await readDailyNoteTemplate(this.app, templatePath), now, fileName, true)
+				: "";
+			try {
+				file = await this.app.vault.create(path, initial);
+			} catch {
+				file = this.app.vault.getAbstractFileByPath(path);
+			}
+		}
+		if (file instanceof TFile) {
+			await this.app.workspace.getLeaf(false).openFile(file);
+		}
 	}
 
 	private getMemoDateFormat(): string {
@@ -509,18 +621,46 @@ export default class MemosViewPlugin extends Plugin {
 		}, 40);
 	}
 
+	private hasOpenJournalView(): boolean {
+		if (!this.app?.workspace) return false;
+		return this.openMemosViews().some((view) => view.includesJournalSource());
+	}
+
+	private hasOpenMemoView(): boolean {
+		if (!this.app?.workspace) return false;
+		return this.openMemosViews().some((view) => view.includesMemoSource());
+	}
+
 	private handleVaultChange(file: unknown, oldPath?: string): void {
 		if (this.unloading || !(file instanceof TFile || file instanceof TFolder)) {
 			return;
 		}
-		this.memoStoreCache.invalidate(file.path, file instanceof TFolder);
-		if (oldPath) this.memoStoreCache.invalidate(oldPath, file instanceof TFolder);
+		const isFolder = file instanceof TFolder;
+		this.memoStoreCache.invalidate(file.path, isFolder);
+		this._journalStoreCache?.invalidate(file.path, isFolder);
+		if (oldPath) {
+			this.memoStoreCache.invalidate(oldPath, isFolder);
+			this._journalStoreCache?.invalidate(oldPath, isFolder);
+		}
 		const configuredFolder = this.getMemoFolder().trim();
 		const folder = configuredFolder.replace(/^\/+|\/+$/g, "");
-		const relevant = (path: string): boolean => file instanceof TFolder
+		const memoRelevant = (path: string): boolean => isFolder
 			? !folder || path === folder || path.startsWith(`${folder}/`) || folder.startsWith(`${path}/`)
 			: isMemoStorePath(path, folder, this.settings.memoReadMode) && path !== this.settings.boundFilePath;
-		if (!configuredFolder || (!relevant(file.path) && (!oldPath || !relevant(oldPath)))) return;
+		const matchesMemo = Boolean(configuredFolder) && (memoRelevant(file.path) || (Boolean(oldPath) && memoRelevant(oldPath!)));
+
+		let matchesJournal = false;
+		if (!matchesMemo && this.hasOpenJournalView()) {
+			const configuredJournalFolder = this.getDailyNotesFolder().trim();
+			const journalFolder = configuredJournalFolder.replace(/^\/+|\/+$/g, "");
+			const journalFormat = this.getDailyNotesFormat();
+			const journalRelevant = (path: string): boolean => isFolder
+				? !journalFolder || path === journalFolder || path.startsWith(`${journalFolder}/`) || journalFolder.startsWith(`${path}/`)
+				: isJournalStorePath(path, journalFolder, journalFormat) && path !== this.settings.boundFilePath;
+			matchesJournal = journalRelevant(file.path) || (Boolean(oldPath) && journalRelevant(oldPath!));
+		}
+
+		if (!matchesMemo && !matchesJournal) return;
 
 		if (this.vaultRefreshTimer !== null) window.clearTimeout(this.vaultRefreshTimer);
 		this.vaultRefreshTimer = window.setTimeout(() => {

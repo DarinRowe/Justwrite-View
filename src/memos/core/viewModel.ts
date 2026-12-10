@@ -13,6 +13,7 @@ export interface TagStat {
 export interface HeatmapCellPreview {
 	time: string;
 	content: string;
+	isJournal?: boolean;
 }
 
 export interface HeatmapCell {
@@ -223,16 +224,21 @@ function compareMemos(left: MemoEntry, right: MemoEntry, sortOrder: MemosSortOrd
 		return pinnedCompare;
 	}
 
+	const sameDayKindCompare = (): number => {
+		if (!left.dayKey || left.dayKey !== right.dayKey || left.kind === right.kind) return 0;
+		return left.kind === "journal" ? -1 : right.kind === "journal" ? 1 : 0;
+	};
+
 	switch (sortOrder) {
 		case "created-asc":
-			return left.createdAt - right.createdAt;
+			return sameDayKindCompare() || left.createdAt - right.createdAt;
 		case "updated-desc":
-			return right.updatedAt - left.updatedAt || right.createdAt - left.createdAt;
+			return right.updatedAt - left.updatedAt || sameDayKindCompare() || right.createdAt - left.createdAt;
 		case "updated-asc":
-			return left.updatedAt - right.updatedAt || left.createdAt - right.createdAt;
+			return left.updatedAt - right.updatedAt || sameDayKindCompare() || left.createdAt - right.createdAt;
 		case "created-desc":
 		default:
-			return right.createdAt - left.createdAt;
+			return sameDayKindCompare() || right.createdAt - left.createdAt;
 	}
 }
 
@@ -253,7 +259,15 @@ export function buildMemoHeatmap(memos: MemoEntry[]) {
 		if (count > 5 || memo.dayKey < firstDay || memo.dayKey > lastDay) continue;
 		let previews = dayPreviews.get(memo.dayKey);
 		if (!previews) dayPreviews.set(memo.dayKey, previews = []);
-		previews.push({ time: memo.createdLabel, content: memo.content.trim() });
+		const rawText = memo.content.trim();
+		const previewContent = memo.kind === "journal" && rawText.length > 280
+			? `${rawText.slice(0, 280).trimEnd()}…`
+			: rawText;
+		previews.push({
+			time: memo.createdLabel,
+			content: previewContent,
+			...(memo.kind === "journal" ? { isJournal: true } : {}),
+		});
 	}
 	const heatmap: HeatmapWeek[] = [];
 	const heatmapMonths: HeatmapMonthLabel[] = [];

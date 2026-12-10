@@ -341,7 +341,10 @@ class MemoShareModal extends Modal {
 			const url = URL.createObjectURL(blob);
 			const linkEl = document.createElement("a");
 			linkEl.href = url;
-			linkEl.download = `memo-share-${this.memo.dayKey}-${this.memo.createdLabel.replace(/[:\s]/g, "")}.png`;
+			const suffix = this.memo.kind === "journal"
+				? "journal"
+				: this.memo.createdLabel.replace(/[:\s]/g, "") || "memo";
+			linkEl.download = `memo-share-${this.memo.dayKey}-${suffix}.png`;
 			linkEl.click();
 			window.setTimeout(() => {
 				URL.revokeObjectURL(url);
@@ -437,7 +440,7 @@ function buildShareCardHtml(
 		"<div class=\"memos-share-card-rule\"></div>",
 		`<article class="memos-share-card-content markdown-rendered">${contentHtml}</article>`,
 		"<footer class=\"memos-share-card-footer\">",
-		`<span>${escapeHtml(memo.dayKey)} ${escapeHtml(memo.createdLabel)}</span>`,
+		`<span>${escapeHtml(memo.kind === "journal" ? `${memo.dayKey} · ${t("view.journalBadge")}` : `${memo.dayKey} ${memo.createdLabel}`)}</span>`,
 		`<span>${escapeHtml(memo.sourceBasename)}</span>`,
 		"</footer>",
 		"</div>",

@@ -98,7 +98,11 @@ export class MemosRandomWalkModal extends Modal {
 		});
 
 		const metaEl = shellEl.createDiv({ cls: "memos-random-walk-meta" });
-		this.createMetaPill(metaEl, "clock-3", memo.createdLabel);
+		if (memo.kind === "journal") {
+			this.createMetaPill(metaEl, "book-open", t("view.journalBadge"));
+		} else {
+			this.createMetaPill(metaEl, "clock-3", memo.createdLabel === "--:--" ? t("view.timeUnknown") : memo.createdLabel);
+		}
 		if (memo.archivedAt) {
 			this.createMetaPill(metaEl, "archive", t("view.archived"));
 		}

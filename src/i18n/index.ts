@@ -1,6 +1,7 @@
 interface TranslationStrings {
 	commands: {
 		openMemosView: string;
+		openJournalView: string;
 		openMemosSidebar: string;
 		refreshMemosView: string;
 		wechatStart: string;
@@ -82,6 +83,21 @@ interface TranslationStrings {
 		wikilinkBlock: string;
 		expandEditor: string;
 		done: string;
+		sourceModeMemos: string;
+		sourceModeJournal: string;
+		sourceModeAll: string;
+		sourceModeLabel: string;
+		journalBadge: string;
+		openTodayJournal: string;
+		journalBarSubtitle: string;
+		searchPlaceholderJournal: string;
+		searchPlaceholderAll: string;
+		composerPlaceholderAll: string;
+		noMatchingJournal: string;
+		noMatchingJournalDesc: string;
+		noMatchingAll: string;
+		noMatchingAllDesc: string;
+		searchInAll: string;
 	};
 	viewFilters: {
 		views: string;
@@ -150,6 +166,8 @@ interface TranslationStrings {
 		captureTimezone: string;
 		memoFolder: string;
 		memoFolderDesc: string;
+		defaultSourceMode: string;
+		defaultSourceModeDesc: string;
 		captureTimezoneDesc: string;
 		timestampFormatDesc: string;
 		boundFile: string;
@@ -216,6 +234,7 @@ interface TranslationStrings {
 const en: TranslationStrings = {
 	commands: {
 		openMemosView: "Open Justwrite-View",
+		openJournalView: "Open Justwrite-View (Journal)",
 		openMemosSidebar: "Open Justwrite-View sidebar",
 		refreshMemosView: "Refresh Justwrite-View",
 		wechatStart: "Start receiving WeChat messages",
@@ -297,6 +316,21 @@ const en: TranslationStrings = {
 		wikilinkBlock: "Block",
 		expandEditor: "Edit in full screen",
 		done: "Done",
+		sourceModeMemos: "Memos",
+		sourceModeJournal: "Journal",
+		sourceModeAll: "All",
+		sourceModeLabel: "Content source",
+		journalBadge: "Journal",
+		openTodayJournal: "Open today's journal",
+		journalBarSubtitle: "Daily notes · {}",
+		searchPlaceholderJournal: "Search journal, files, tags",
+		searchPlaceholderAll: "Search memos & journal",
+		composerPlaceholderAll: "Write a quick memo to Memos...",
+		noMatchingJournal: "No matching journal notes",
+		noMatchingJournalDesc: "Check your Daily notes folder, search keyword, or tag filter.",
+		noMatchingAll: "No matching entries",
+		noMatchingAllDesc: "Check your Memos/Daily notes folders, search keyword, or tag filter.",
+		searchInAll: "Search in All (Memos + Journal)",
 	},
 	viewFilters: {
 		views: "Views",
@@ -365,6 +399,8 @@ const en: TranslationStrings = {
 		captureTimezone: "Capture time zone",
 		memoFolder: "Memo folder",
 		memoFolderDesc: "Separate memo folder using YYYY-MM-DD.md files. Leave blank to use Daily Notes.",
+		defaultSourceMode: "Default view mode",
+		defaultSourceModeDesc: "Choose which stream opens by default: Memos only, Journal only, or All combined.",
 		captureTimezoneDesc: "IANA time zone, for example Asia/Singapore. Leave blank to use this device’s time zone.",
 		timestampFormatDesc: "Used when creating memo timestamps and parsing daily note entries, for example HH:mm or HH:mm:ss.",
 		boundFile: "Bound file",
@@ -431,6 +467,7 @@ const en: TranslationStrings = {
 const zhCN: TranslationStrings = {
 	commands: {
 		openMemosView: "打开 Justwrite-View",
+		openJournalView: "打开 Justwrite-View（日记）",
 		openMemosSidebar: "打开 Justwrite-View 侧边栏",
 		refreshMemosView: "刷新 Justwrite-View",
 		wechatStart: "开始接收微信消息",
@@ -512,6 +549,21 @@ const zhCN: TranslationStrings = {
 		wikilinkBlock: "块",
 		expandEditor: "全屏编辑",
 		done: "完成",
+		sourceModeMemos: "Memos",
+		sourceModeJournal: "日记",
+		sourceModeAll: "全部",
+		sourceModeLabel: "内容视图",
+		journalBadge: "日记",
+		openTodayJournal: "打开今日日记",
+		journalBarSubtitle: "每日笔记 · {}",
+		searchPlaceholderJournal: "搜索日记、文件、标签",
+		searchPlaceholderAll: "混合搜索 memo 与日记...",
+		composerPlaceholderAll: "记录一条 memo（写入 Memos）...",
+		noMatchingJournal: "没有匹配的日记",
+		noMatchingJournalDesc: "请检查每日笔记目录、搜索关键词或标签筛选。",
+		noMatchingAll: "没有匹配的内容",
+		noMatchingAllDesc: "请检查 Memos 与每日笔记目录、搜索关键词或标签筛选。",
+		searchInAll: "在「全部」中搜索",
 	},
 	viewFilters: {
 		views: "视图",
@@ -580,6 +632,8 @@ const zhCN: TranslationStrings = {
 		captureTimezone: "记录时区",
 		memoFolder: "Memo 独立目录",
 		memoFolderDesc: "独立存放 YYYY-MM-DD.md 格式的 memo 文件；留空沿用日记目录。",
+		defaultSourceMode: "默认视图模式",
+		defaultSourceModeDesc: "选择打开主视图时默认显示的内容：仅 Memos、仅日记，或混合显示全部。",
 		captureTimezoneDesc: "填写 IANA 时区，例如 Asia/Singapore；留空使用本机时区。",
 		timestampFormatDesc: "用于创建备忘录时间戳和解析日记条目，例如 HH:mm 或 HH:mm:ss。",
 		boundFile: "绑定文件",

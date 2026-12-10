@@ -297,14 +297,36 @@ export function createMemoStatusTimestamp(date: Date = new Date()): string {
 	return `${year}${month}${day}${hours}${minutes}${seconds}`;
 }
 
-function extractTags(content: string): string[] {
+export function extractTags(content: string): string[] {
 	if (!content.includes("#")) return [];
 	const tags = new Set<string>();
-	for (const match of content.matchAll(TAG_PATTERN)) {
-		const tag = match[2];
-		if (tag) {
-			tags.add(`#${tag}`);
+	const scan = (text: string): void => {
+		for (const match of text.matchAll(TAG_PATTERN)) {
+			const tag = match[2];
+			if (tag && !/^\d+$/.test(tag)) {
+				tags.add(`#${tag}`);
+			}
 		}
+	};
+	// Fast path: no code fence markers anywhere in content.
+	if (!content.includes("```") && !content.includes("~~~")) {
+		scan(content);
+		return [...tags];
+	}
+	let fence: { char: string; length: number } | null = null;
+	for (const line of content.split("\n")) {
+		const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+		if (fence) {
+			if (marker && marker[1]![0] === fence.char && marker[1]!.length >= fence.length && !marker[2]!.trim()) {
+				fence = null;
+			}
+			continue;
+		}
+		if (marker) {
+			fence = { char: marker[1]![0]!, length: marker[1]!.length };
+			continue;
+		}
+		if (line.includes("#")) scan(line);
 	}
 
 	return [...tags];
@@ -398,7 +420,7 @@ function formatDayKey(timestamp: number): string {
 	return `${year}-${month}-${day}`;
 }
 
-function getBodyLineOffset(content: string): number {
+export function getBodyLineOffset(content: string): number {
 	const normalizedContent = content.replace(/\r\n/g, "\n");
 	let bodyStart = 0;
 

@@ -5,8 +5,9 @@ import { TFile } from "obsidian";
 import { VIEW_TYPE_MEMOS, VIEW_TYPE_MEMOS_SIDEBAR } from "../../types";
 import type { MemosViewFilter, MemosSortOrder, MemosStatusFilter } from "../core/viewModel";
 import { t, isZhLocale } from "../../i18n";
-import type { MemoEntry, MemosViewState } from "../../types";
+import type { MemoEntry, MemosViewState, StreamSourceMode } from "../../types";
 import { loadMemosFromDailyNotes } from "../core/memoStore";
+import { loadJournalEntries } from "../core/journalStore";
 import { buildMemoHeatmap, buildViewModel, compareTagNames, filterMemos } from "../core/viewModel";
 import type { HeatmapWeek, HeatmapMonthLabel } from "../core/viewModel";
 import { createBlockId, type WikilinkSuggestion } from "../wikilink";
@@ -209,7 +210,12 @@ export class MemosView extends ItemView {
 		this.memoStreamContainerEl = this.stickyDayHeadEl = this.sidebarEl = this.sidebarOverlayEl = null;
 		this.heatmapOwner = null;
 		const others = [...this.app.workspace.getLeavesOfType(VIEW_TYPE_MEMOS), ...this.app.workspace.getLeavesOfType(VIEW_TYPE_MEMOS_SIDEBAR)].some(leaf => leaf.view !== this);
-		if (!others) this.plugin.memoStoreCache.clear();
+		if (!others) {
+			this.plugin.memoStoreCache.clear();
+			this.plugin.clearJournalStoreCache?.();
+		} else {
+			this.plugin.scheduleUnusedCacheRelease?.();
+		}
 	}
 
 	/** 注册一个延迟回调,视图关闭时自动清理 */
@@ -254,11 +260,80 @@ export class MemosView extends ItemView {
 		await this.render();
 	}
 
-	private readSnapshot(): Promise<MemoEntry[]> {
-		const folder = this.plugin.getMemoFolder();
-		return folder ? loadMemosFromDailyNotes(this.app, folder, this.plugin.settings.timestampFormat,
-			this.plugin.settings.memoReadMode, this.plugin.settings.memoReadHeading,
-			this.plugin.settings.boundFilePath || undefined, this.plugin.memoStoreCache) : Promise.resolve([]);
+	getActiveSourceMode(): StreamSourceMode {
+		if (this.forceCompactLayout) return "memos";
+		const stateMode = this.state.sourceMode;
+		if (stateMode === "memos" || stateMode === "journal" || stateMode === "all") return stateMode;
+		const defaultMode = this.plugin.settings.defaultSourceMode;
+		return defaultMode === "journal" || defaultMode === "all" ? defaultMode : "memos";
+	}
+
+	includesJournalSource(): boolean {
+		return this.getActiveSourceMode() !== "memos";
+	}
+
+	includesMemoSource(): boolean {
+		return this.getActiveSourceMode() !== "journal";
+	}
+
+	private setSourceMode(nextMode: StreamSourceMode): void {
+		if (this.getActiveSourceMode() === nextMode) return;
+		// Flush un-debounced search input so rapid type -> switch never drops the query.
+		const searchInput = this.contentEl?.querySelector<HTMLInputElement>(".memos-search");
+		if (searchInput && !this.isSearchComposing) {
+			this.searchTerm = searchInput.value;
+		}
+		this.state = { ...this.state, sourceMode: nextMode };
+		if (nextMode === "journal") {
+			this.inlineEditingMemoId = null;
+			this.inlineEditingTarget = null;
+			this.inlineEditorValue = "";
+			this.editingMemo = null;
+			if (this.statusFilter === "archived" || this.statusFilter === "deleted") {
+				this.statusFilter = "all";
+			}
+		}
+		this.resetVisibleMemoCount();
+		this.closeSidebar();
+		this.app?.workspace?.requestSaveLayout?.();
+		this.plugin.scheduleUnusedCacheRelease?.();
+		void this.render();
+	}
+
+	private async readSnapshot(): Promise<MemoEntry[]> {
+		const mode = this.getActiveSourceMode();
+		const memoFolder = mode === "journal" ? "" : this.plugin.getMemoFolder();
+		const memosPromise = memoFolder
+			? loadMemosFromDailyNotes(
+				this.app,
+				memoFolder,
+				this.plugin.settings.timestampFormat,
+				this.plugin.settings.memoReadMode,
+				this.plugin.settings.memoReadHeading,
+				this.plugin.settings.boundFilePath || undefined,
+				this.plugin.memoStoreCache,
+			)
+			: Promise.resolve<MemoEntry[]>([]);
+
+		if (mode === "memos") return memosPromise;
+
+		const journalFolder = this.plugin.getDailyNotesFolder();
+		const journalFormat = this.plugin.getDailyNotesFormat();
+		const excludedHeading = this.plugin.getJournalExcludedHeading();
+		const journalPromise = loadJournalEntries(
+			this.app,
+			journalFolder,
+			journalFormat,
+			excludedHeading,
+			this.plugin.settings.boundFilePath || undefined,
+			this.plugin.getJournalStoreCache(),
+		);
+
+		if (mode === "journal") return journalPromise;
+		const [memos, journals] = await Promise.all([memosPromise, journalPromise]);
+		if (!journals.length) return memos;
+		if (!memos.length) return journals;
+		return [...memos, ...journals];
 	}
 
 	protected async render(): Promise<void> {
@@ -316,7 +391,10 @@ export class MemosView extends ItemView {
 		const mainEl = layoutEl.createDiv({ cls: "memos-main" });
 		const mainHeaderEl = mainEl.createDiv({ cls: "memos-main-header" });
 		this.renderTopbar(mainHeaderEl);
-		const composerEl = this.renderComposer(mainHeaderEl);
+		const sourceMode = this.getActiveSourceMode();
+		const composerEl = sourceMode === "journal"
+			? this.renderJournalBar(mainHeaderEl)
+			: this.renderComposer(mainHeaderEl);
 		const bodyEl = mainEl.createDiv({ cls: "memos-main-body" });
 		const stickyDayHeadEl = bodyEl.createDiv({ cls: "memos-sticky-day-head" });
 		stickyDayHeadEl.createSpan({ cls: "memos-sticky-day-head-label" });
@@ -404,6 +482,7 @@ export class MemosView extends ItemView {
 			cls: "memos-brand",
 			text: this.plugin.settings.displayName || t("view.displayName"),
 		});
+		this.renderSourceModeSwitcher(sidebarEl, false);
 
 		const statsEl = sidebarEl.createDiv({ cls: "memos-stats" });
 		this.renderStat(statsEl, String(totalMemos), t("view.notes"));
@@ -414,7 +493,9 @@ export class MemosView extends ItemView {
 		this.populateHeatmapSection(heatmapSectionEl, heatmap, heatmapMonths);
 
 		const filtersEl = sidebarEl.createDiv({ cls: "memos-filters" });
-		this.renderStatusFilters(filtersEl, statusCounts);
+		if (this.getActiveSourceMode() !== "journal") {
+			this.renderStatusFilters(filtersEl, statusCounts);
+		}
 		this.renderViewFilters(filtersEl);
 		filtersEl.createEl("div", { cls: "memos-filters-heading", text: t("view.allTags") });
 		const treeEl = filtersEl.createDiv({ cls: "memos-filter-tree" });
@@ -637,6 +718,74 @@ export class MemosView extends ItemView {
 		this.renderTitleDateState(titleEl);
 	}
 
+	private renderSourceModeSwitcher(parentEl: HTMLElement, mobile: boolean): void {
+		const activeMode = this.getActiveSourceMode();
+		const switcherEl = parentEl.createDiv({
+			cls: mobile ? "memos-source-switcher is-mobile" : "memos-source-switcher",
+			attr: {
+				role: "tablist",
+				"aria-label": t("view.sourceModeLabel"),
+			},
+		});
+		const modes: Array<{ id: StreamSourceMode; label: string }> = [
+			{ id: "memos", label: t("view.sourceModeMemos") },
+			{ id: "journal", label: t("view.sourceModeJournal") },
+			{ id: "all", label: t("view.sourceModeAll") },
+		];
+		for (const { id, label } of modes) {
+			const isActive = activeMode === id;
+			const btn = switcherEl.createEl("button", {
+				cls: `memos-source-switcher-button${isActive ? " is-active" : ""}`,
+				text: label,
+				attr: {
+					type: "button",
+					role: "tab",
+					"aria-selected": String(isActive),
+					"data-source-mode": id,
+				},
+			});
+			btn.addEventListener("click", () => {
+				this.setSourceMode(id);
+			});
+		}
+	}
+
+	private renderJournalBar(parentEl: HTMLElement): HTMLElement {
+		const barEl = parentEl.createDiv({ cls: "memos-journal-bar" });
+		const infoEl = barEl.createDiv({ cls: "memos-journal-bar-info" });
+		const iconEl = infoEl.createSpan({ cls: "memos-journal-bar-icon" });
+		setIcon(iconEl, "book-open");
+		const folderLabel = this.plugin.getDailyNotesFolder().trim() || "/";
+		infoEl.createSpan({
+			cls: "memos-journal-bar-label",
+			text: t("view.journalBarSubtitle", folderLabel),
+		});
+
+		const openTodayBtn = barEl.createEl("button", {
+			cls: "memos-journal-open-today",
+			attr: { type: "button" },
+		});
+		const btnIcon = openTodayBtn.createSpan({ cls: "memos-journal-open-today-icon" });
+		setIcon(btnIcon, "file-pen-line");
+		openTodayBtn.createSpan({ text: t("view.openTodayJournal") });
+		openTodayBtn.addEventListener("click", () => {
+			void this.plugin.openTodayJournalNote();
+		});
+		return barEl;
+	}
+
+	private getSearchPlaceholder(): string {
+		switch (this.getActiveSourceMode()) {
+			case "journal":
+				return t("view.searchPlaceholderJournal");
+			case "all":
+				return t("view.searchPlaceholderAll");
+			case "memos":
+			default:
+				return t("view.searchPlaceholder");
+		}
+	}
+
 	private renderTopbar(parentEl: HTMLElement): HTMLInputElement {
 		const topbarEl = parentEl.createDiv({ cls: "memos-topbar" });
 
@@ -654,6 +803,9 @@ export class MemosView extends ItemView {
 
 		const titleEl = topbarEl.createDiv({ cls: "memos-title" });
 		this.renderTitleDateState(titleEl);
+		if (!this.forceCompactLayout) {
+			this.renderSourceModeSwitcher(topbarEl, true);
+		}
 
 		const actionsEl = topbarEl.createDiv({ cls: "memos-topbar-actions" });
 		const randomWalkButtonEl = actionsEl.createEl("button", {
@@ -671,7 +823,7 @@ export class MemosView extends ItemView {
 		const searchEl = actionsEl.createEl("input", {
 			type: "search",
 			cls: "memos-search",
-			placeholder: t("view.searchPlaceholder"),
+			placeholder: this.getSearchPlaceholder(),
 		});
 		searchEl.value = this.searchTerm;
 		searchEl.addEventListener("compositionstart", () => {
@@ -762,15 +914,18 @@ export class MemosView extends ItemView {
 		const composerEl = parentEl.createDiv({
 			cls: `memos-composer ${this.editingMemo ? "is-editing" : ""}`,
 		});
+		const composerPlaceholder = this.getActiveSourceMode() === "all"
+			? t("view.composerPlaceholderAll")
+			: t("view.composerPlaceholder");
 		// 移动端:空闲(无草稿/非编辑)时显示收缩条,点击展开真实输入框
 		const collapsedBarEl = composerEl.createEl("button", { cls: "memos-composer-collapsed-bar", attr: { type: "button", "aria-expanded": "false" } });
 		const collapsedIconEl = collapsedBarEl.createSpan({ cls: "memos-composer-collapsed-icon" });
 		setIcon(collapsedIconEl, "plus");
-		collapsedBarEl.createSpan({ cls: "memos-composer-collapsed-text", text: t("view.composerPlaceholder") });
+		collapsedBarEl.createSpan({ cls: "memos-composer-collapsed-text", text: composerPlaceholder });
 		const editorWrapEl = composerEl.createDiv({ cls: "memos-composer-editor" });
 		const textareaEl = editorWrapEl.createEl("textarea", {
 			cls: "memos-composer-input",
-			placeholder: t("view.composerPlaceholder"),
+			placeholder: composerPlaceholder,
 		});
 		const previewEl = editorWrapEl.createDiv({ cls: "memos-composer-preview markdown-rendered" });
 		previewEl.addEventListener("dblclick", () => {
@@ -967,11 +1122,32 @@ export class MemosView extends ItemView {
 			void this.renderMemoCard(listEl, pending, undefined, true);
 		}
 		if (!memos.length && !pending) {
+			const mode = this.getActiveSourceMode();
 			const emptyEl = listEl.createDiv({ cls: "memos-empty" });
-			emptyEl.createEl("h3", { text: t("view.noMatchingMemos") });
-			emptyEl.createEl("p", {
-				text: t("view.noMatchingMemosDesc"),
+			emptyEl.createEl("h3", {
+				text: mode === "journal"
+					? t("view.noMatchingJournal")
+					: mode === "all"
+						? t("view.noMatchingAll")
+						: t("view.noMatchingMemos"),
 			});
+			emptyEl.createEl("p", {
+				text: mode === "journal"
+					? t("view.noMatchingJournalDesc")
+					: mode === "all"
+						? t("view.noMatchingAllDesc")
+						: t("view.noMatchingMemosDesc"),
+			});
+			if (!this.forceCompactLayout && mode !== "all" && (this.searchTerm.trim() || this.activeTag || this.activeDayKey)) {
+				const switchBtn = emptyEl.createEl("button", {
+					cls: "memos-empty-action",
+					text: t("view.searchInAll"),
+					attr: { type: "button" },
+				});
+				switchBtn.addEventListener("click", () => {
+					this.setSourceMode("all");
+				});
+			}
 			return;
 		}
 
@@ -1207,7 +1383,15 @@ export class MemosView extends ItemView {
 					heatmapPreviewEl.createDiv({ cls: "memos-heatmap-preview-date", text: `${cell.dayKey} · ${cell.count}` });
 					for (const preview of cell.previews) {
 						const itemEl = heatmapPreviewEl.createDiv({ cls: "memos-heatmap-preview-item" });
-						itemEl.createDiv({ cls: "memos-heatmap-preview-time", text: preview.time });
+						const previewTimeLabel = preview.isJournal
+							? t("view.journalBadge")
+							: preview.time === "--:--"
+								? t("view.timeUnknown")
+								: preview.time;
+						itemEl.createDiv({
+							cls: `memos-heatmap-preview-time${preview.isJournal ? " is-journal" : ""}`,
+							text: previewTimeLabel,
+						});
 						const contentEl = itemEl.createDiv({ cls: "memos-heatmap-preview-content" });
 						await MarkdownRenderer.render(this.app, preview.content, contentEl, "", renderOwner);
 						if (currentGeneration !== previewGeneration || !heatmapPreviewEl.isConnected) return;
@@ -2112,51 +2296,85 @@ export class MemosView extends ItemView {
 	}
 
 	private async renderMemoCard(parentEl: HTMLElement, memo: MemoEntry, previous?: HTMLElement, outsideFilter = false): Promise<void> {
-		const cardEl = parentEl.createDiv({ cls: "memos-card" });
+		const isJournal = memo.kind === "journal";
+		const cardEl = parentEl.createDiv({ cls: isJournal ? "memos-card is-journal" : "memos-card" });
 		if (previous) previous.replaceWith(cardEl);
 		const renderOwner = this.memoRenderOwner.addChild(new Component());
 		if (!outsideFilter) this.renderedCards.set(memo, { card: cardEl, owner: renderOwner });
-		cardEl.addEventListener("dblclick", (event) => {
-			const target = event.target as HTMLElement | null;
-			if (target?.closest("button, a, input, textarea")) {
-				return;
-			}
+		if (!isJournal) {
+			cardEl.addEventListener("dblclick", (event) => {
+				const target = event.target as HTMLElement | null;
+				if (target?.closest("button, a, input, textarea")) {
+					return;
+				}
 
-			void this.beginInlineEditingMemo(memo);
-		});
+				void this.beginInlineEditingMemo(memo);
+			});
+		}
 
 		const metaEl = cardEl.createDiv({ cls: "memos-card-meta" });
 		const metaInfoEl = metaEl.createDiv({ cls: "memos-card-meta-info" });
-		const timestampButton = metaInfoEl.createEl("button", {
-			cls: "memos-timestamp-button",
-			text: memo.createdLabel === "--:--" ? t("view.timeUnknown") : memo.createdLabel,
-		});
-		timestampButton.addEventListener("click", () => {
-			void this.plugin.openSourceFileAtLine(memo.sourcePath, memo.sourceLine);
-		});
-		if (memo.archivedAt) {
-			this.renderStatusBadge(metaInfoEl, t("view.archived"), "archive");
-		}
-		if (memo.deletedAt) {
-			this.renderStatusBadge(metaInfoEl, t("view.deleted"), "trash-2");
-		}
-		if (memo.pinnedAt) {
-			this.renderStatusBadge(metaInfoEl, t("view.pinned"), "pin");
-			cardEl.addClass("is-pinned");
+		if (isJournal) {
+			const journalBadgeEl = metaInfoEl.createSpan({ cls: "memos-journal-badge" });
+			const badgeIconEl = journalBadgeEl.createSpan({ cls: "memos-status-badge-icon" });
+			setIcon(badgeIconEl, "book-open");
+			journalBadgeEl.createSpan({ text: t("view.journalBadge") });
+
+			const fileButton = metaInfoEl.createEl("button", {
+				cls: "memos-timestamp-button",
+				text: memo.sourceBasename,
+				attr: { type: "button", "aria-label": `${t("view.openSourceFile")}: ${memo.sourcePath}` },
+			});
+			fileButton.addEventListener("click", () => {
+				void this.plugin.openSourceFileAtLine(memo.sourcePath, memo.sourceLine);
+			});
+		} else {
+			const timestampButton = metaInfoEl.createEl("button", {
+				cls: "memos-timestamp-button",
+				text: memo.createdLabel === "--:--" ? t("view.timeUnknown") : memo.createdLabel,
+			});
+			timestampButton.addEventListener("click", () => {
+				void this.plugin.openSourceFileAtLine(memo.sourcePath, memo.sourceLine);
+			});
+			if (memo.archivedAt) {
+				this.renderStatusBadge(metaInfoEl, t("view.archived"), "archive");
+			}
+			if (memo.deletedAt) {
+				this.renderStatusBadge(metaInfoEl, t("view.deleted"), "trash-2");
+			}
+			if (memo.pinnedAt) {
+				this.renderStatusBadge(metaInfoEl, t("view.pinned"), "pin");
+				cardEl.addClass("is-pinned");
+			}
 		}
 
 		const metaActionsEl = metaEl.createDiv({ cls: "memos-card-actions" });
 
-		const quoteButton = metaActionsEl.createEl("button", {
-			cls: "memos-menu-button",
-			attr: { "aria-label": t("view.quote"), type: "button" },
-		});
-		setIcon(quoteButton, "quote");
-		quoteButton.addEventListener("click", (event) => {
-			event.preventDefault();
-			event.stopPropagation();
-			this.quoteMemo(memo);
-		});
+		if (isJournal) {
+			const openSourceButton = metaActionsEl.createEl("button", {
+				cls: "memos-menu-button",
+				attr: { "aria-label": t("view.openSourceFile"), type: "button" },
+			});
+			setIcon(openSourceButton, "external-link");
+			openSourceButton.addEventListener("click", (event) => {
+				event.preventDefault();
+				event.stopPropagation();
+				void this.plugin.openSourceFileAtLine(memo.sourcePath, memo.sourceLine);
+			});
+		}
+
+		if (!isJournal || this.getActiveSourceMode() === "all") {
+			const quoteButton = metaActionsEl.createEl("button", {
+				cls: "memos-menu-button",
+				attr: { "aria-label": t("view.quote"), type: "button" },
+			});
+			setIcon(quoteButton, "quote");
+			quoteButton.addEventListener("click", (event) => {
+				event.preventDefault();
+				event.stopPropagation();
+				this.quoteMemo(memo);
+			});
+		}
 
 		const menuButton = metaActionsEl.createEl("button", {
 			cls: "memos-menu-button",
@@ -2166,12 +2384,16 @@ export class MemosView extends ItemView {
 		menuButton.addEventListener("click", (event) => {
 			event.preventDefault();
 			event.stopPropagation();
-			this.openMemoMenu(event, memo, menuButton);
+			if (isJournal) {
+				this.openJournalMenu(event, memo);
+			} else {
+				this.openMemoMenu(event, memo, menuButton);
+			}
 		});
 
 		let key: string | undefined;
 		const disclosureKey = (): string => key ??= memoDisclosureKey(memo);
-		if (this.inlineEditingMemoId !== null && this.inlineEditingMemoId === disclosureKey()) {
+		if (!isJournal && this.inlineEditingMemoId !== null && this.inlineEditingMemoId === disclosureKey()) {
 			cardEl.addClass("is-editing");
 			this.renderInlineMemoEditor(cardEl, memo, renderOwner);
 			return;
@@ -2535,6 +2757,28 @@ export class MemosView extends ItemView {
 	}
 
 
+	private openJournalMenu(event: MouseEvent, entry: MemoEntry): void {
+		const menu = new Menu();
+		menu.addItem((item) =>
+			item
+				.setTitle(t("view.openSourceFile"))
+				.setIcon("external-link")
+				.onClick(() => {
+					void this.plugin.openSourceFileAtLine(entry.sourcePath, entry.sourceLine);
+				}),
+		);
+		menu.addSeparator();
+		menu.addItem((item) =>
+			item
+				.setTitle(t("view.share"))
+				.setIcon("share")
+				.onClick(() => {
+					void this.shareMemo(entry);
+				}),
+		);
+		menu.showAtMouseEvent(event);
+	}
+
 	private openMemoMenu(event: MouseEvent, memo: MemoEntry, anchorEl: HTMLElement): void {
 		const menu = new Menu();
 		menu.addItem((item) =>
@@ -2607,6 +2851,7 @@ export class MemosView extends ItemView {
 	}
 
 	private async beginEditingMemo(memo: MemoEntry): Promise<void> {
+		if (memo.kind === "journal") return;
 		this.editingMemo = memo;
 		this.composerValue = memo.content;
 		this.isComposerExpanded = true;
@@ -2620,6 +2865,7 @@ export class MemosView extends ItemView {
 	}
 
 	private async beginInlineEditingMemo(memo: MemoEntry): Promise<void> {
+		if (memo.kind === "journal") return;
 		if (this.inlineEditingTarget === memo) return;
 		const previous = this.inlineEditingTarget;
 		this.inlineEditingMemoId = memoDisclosureKey(memo);
@@ -2780,8 +3026,10 @@ export class MemosView extends ItemView {
 	private quoteMemo(memo: MemoEntry): void {
 		const lines = memo.content.trim().split("\n");
 		const quoted = lines.map((line) => `> ${line}`).join("\n");
-		const block = `> [!quote] ${memo.dayKey} ${memo.createdLabel}\n> \n${quoted}`;
+		const label = memo.kind === "journal" ? t("view.journalBadge") : memo.createdLabel;
+		const block = `> [!quote] ${memo.dayKey} ${label}\n> \n${quoted}`;
 		this.composerValue = this.composerValue ? `${this.composerValue}\n\n${block}\n` : `${block}\n`;
+		this.setComposerCollapsed(false);
 		const textareaEl = this.contentEl.querySelector<HTMLTextAreaElement>(".memos-composer-input");
 		if (textareaEl) {
 			textareaEl.value = this.composerValue;
