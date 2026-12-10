@@ -654,20 +654,20 @@ function preCleanHtml(html: string): string {
 /** 抓取、净化并用原生 DOMParser 提取正文。 */
 function extractArticle(html: string): ExtractedArticle {
 	const cleaned = preCleanHtml(html);
-	console.log("[wechat][clip] DOMParser start", html.length, "->", cleaned.length);
+	console.debug("[wechat][clip] DOMParser start", html.length, "->", cleaned.length);
 	const doc = new DOMParser().parseFromString(cleaned, "text/html");
-	console.log("[wechat][clip] DOMParser done");
+	console.debug("[wechat][clip] DOMParser done");
 	sanitizeBody(doc.body);
-	console.log("[wechat][clip] sanitize done");
+	console.debug("[wechat][clip] sanitize done");
 	stripWechatFurniture(doc.body);
 	resolveLazyImages(doc.body);
-	console.log("[wechat][clip] furniture/lazy done");
+	console.debug("[wechat][clip] furniture/lazy done");
 
 	const title = extractTitle(doc);
 	const { root } = extractContent(doc);
-	console.log("[wechat][clip] content root:", root.tagName, textLength(root));
+	console.debug("[wechat][clip] content root:", root.tagName, textLength(root));
 	const content = domToMarkdown(root);
-	console.log("[wechat][clip] markdown done", content.length);
+	console.debug("[wechat][clip] markdown done", content.length);
 	return {
 		title,
 		content,
@@ -677,13 +677,13 @@ function extractArticle(html: string): ExtractedArticle {
 
 /** 抓取并保存文章（公众号或普通网页），返回保存结果。 */
 export async function clipWechatArticle(url: string, ctx: ClipContext): Promise<ClipResult> {
-	console.log("[wechat][clip] fetch start", url);
+	console.debug("[wechat][clip] fetch start", url);
 	const { status, text } = await httpGetText(url, {
 		timeoutMs: 30_000,
 		followRedirects: 5,
 		headers: ARTICLE_FETCH_HEADERS,
 	});
-	console.log("[wechat][clip] fetch done", status, text.length);
+	console.debug("[wechat][clip] fetch done", status, text.length);
 	if (status < 200 || status >= 400 || !text) {
 		throw new Error(`文章页请求失败 (HTTP ${status})`);
 	}
@@ -693,7 +693,7 @@ export async function clipWechatArticle(url: string, ctx: ClipContext): Promise<
 	}
 
 	const result = extractArticle(text);
-	console.log("[wechat][clip] extract done", result.title, result.wordCount);
+	console.debug("[wechat][clip] extract done", result.title, result.wordCount);
 	const title = result.title.trim() || "未命名文章";
 	const author = extractAuthor(text);
 	const publishTime = extractPublishTime(text);
@@ -744,8 +744,8 @@ export async function clipWechatArticle(url: string, ctx: ClipContext): Promise<
 		.join("\n");
 
 	const note = `${frontmatter}\n# ${title}\n\n${markdown}\n`;
-	console.log("[wechat][clip] creating note", targetPath);
+	console.debug("[wechat][clip] creating note", targetPath);
 	const file = await ctx.app.vault.create(targetPath, note);
-	console.log("[wechat][clip] note created");
+	console.debug("[wechat][clip] note created");
 	return { file, title, author, publishTime, imageCount };
 }

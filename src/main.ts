@@ -1,16 +1,15 @@
-import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf, normalizePath } from "obsidian";
+import { captureMemo, type CapturedMemo, type CaptureSection } from "./memos/core/memoCapture";
+import { MarkdownView, Notice, Plugin, TFile, TFolder, WorkspaceLeaf, normalizePath } from "obsidian";
 import {
-	getMemoBlockRanges,
+	normalizeMemoBody,
 	serializeMemoBlock,
-	splitFrontmatter,
 } from "./memos/core/parser";
 import {
 	buildNextMemoStatus,
-	composeFileContent,
-	readFileForRewrite,
-	removeBlockFromRange,
-	rewriteMemoBlock,
+	applyMemoRewrite,
+	removeMarkedMemoContent,
 } from "./memos/core/memoWriter";
+import { captureDate } from "./memos/core/captureClock";
 import { MemosView } from "./memos/ui/memosView";
 import { MemosSidebarView } from "./memos/ui/memosSidebar";
 import { DEFAULT_SETTINGS, MemosSettingTab } from "./settings";
@@ -23,6 +22,8 @@ import { readDailyNoteTemplate, renderDailyNoteTemplate } from "./dailyNotes/tem
 import { WechatIntegration } from "./wechat/wechatPlugin";
 import { DEFAULT_WECHAT_SETTINGS } from "./wechat/types";
 import { isNodeTransportAvailable } from "./wechat/http";
+import { MemoStoreCache, isMemoStorePath } from "./memos/core/memoStore";
+import { loadCompatibleSettings } from "./settings/legacyMigration";
 
 export default class MemosViewPlugin extends Plugin {
 	settings: MemosPluginSettings = DEFAULT_SETTINGS;
@@ -30,7 +31,11 @@ export default class MemosViewPlugin extends Plugin {
 	wechat = new WechatIntegration(this);
 	settingTab: MemosSettingTab | null = null;
 	private pendingBoundFileTimer: number | null = null;
-	private suppressedVaultRefreshUntil = new Map<string, number>();
+	readonly memoStoreCache = new MemoStoreCache();
+	private vaultRefreshTimer: number | null = null;
+	private refreshPromise: Promise<void> | null = null;
+	private refreshRequested = false;
+	private unloading = false;
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
@@ -45,7 +50,7 @@ export default class MemosViewPlugin extends Plugin {
 			(leaf) => new MemosSidebarView(leaf, this),
 		);
 		this.registerHoverLinkSource(VIEW_TYPE_MEMOS, {
-			display: "Memos",
+			display: "Justwrite-View",
 			defaultMod: false,
 		});
 
@@ -124,10 +129,13 @@ export default class MemosViewPlugin extends Plugin {
 		this.registerEvent(this.app.vault.on("create", (file) => this.handleVaultChange(file)));
 		this.registerEvent(this.app.vault.on("modify", (file) => this.handleVaultChange(file)));
 		this.registerEvent(this.app.vault.on("delete", (file) => this.handleVaultChange(file)));
-		this.registerEvent(this.app.vault.on("rename", (file) => this.handleVaultChange(file)));
+		this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.handleVaultChange(file, oldPath)));
 	}
 
 	onunload(): void {
+		this.unloading = true;
+		if (this.vaultRefreshTimer !== null) window.clearTimeout(this.vaultRefreshTimer);
+		this.memoStoreCache.clear();
 		if (this.pendingBoundFileTimer !== null) {
 			window.clearTimeout(this.pendingBoundFileTimer);
 			this.pendingBoundFileTimer = null;
@@ -145,7 +153,7 @@ export default class MemosViewPlugin extends Plugin {
 	}
 
 	async loadSettings(): Promise<void> {
-		const rawData = ((await this.loadData()) ?? {}) as Partial<MemosPluginSettings> & {
+		const rawData = await loadCompatibleSettings(this.app, this) as Partial<MemosPluginSettings> & {
 			boundFilePaths?: string[];
 			maxMemos?: number;
 		};
@@ -210,21 +218,33 @@ export default class MemosViewPlugin extends Plugin {
 	}
 
 	async refreshAllMemosViews(): Promise<void> {
-		const leaves = [
-			...this.app.workspace.getLeavesOfType(VIEW_TYPE_MEMOS),
-			...this.app.workspace.getLeavesOfType(VIEW_TYPE_MEMOS_SIDEBAR),
-		];
-		await Promise.all(
-			leaves.map(async (leaf) => {
-				if (leaf.view instanceof MemosView) {
-					await leaf.view.refresh();
-				}
-			}),
-		);
+		if (this.unloading) return;
+		this.refreshRequested = true;
+		if (!this.refreshPromise) {
+			this.refreshPromise = this.flushMemosViews().finally(() => { this.refreshPromise = null; });
+		}
+		await this.refreshPromise;
 	}
 
-	suppressVaultRefresh(path: string, durationMs = 400): void {
-		this.suppressedVaultRefreshUntil.set(path, Date.now() + durationMs);
+	private openMemosViews(): MemosView[] {
+		return [...this.app.workspace.getLeavesOfType(VIEW_TYPE_MEMOS), ...this.app.workspace.getLeavesOfType(VIEW_TYPE_MEMOS_SIDEBAR)]
+			.map(leaf => leaf.view).filter((view): view is MemosView => view instanceof MemosView);
+	}
+
+	async refreshOtherMemosViews(origin: MemosView): Promise<void> {
+		if (this.unloading) return;
+		await Promise.all(this.openMemosViews().filter(view => view !== origin).map(view => view.refreshMemoStream(false)));
+	}
+
+	private async flushMemosViews(): Promise<void> {
+		do {
+			this.refreshRequested = false;
+			await Promise.all(this.openMemosViews().map(view => view.refresh()));
+		} while (this.refreshRequested && !this.unloading);
+	}
+
+	invalidateMemoFile(path: string): void {
+		this.memoStoreCache.invalidate(path);
 	}
 
 	async openSourceFile(path: string): Promise<void> {
@@ -288,175 +308,78 @@ export default class MemosViewPlugin extends Plugin {
 		return this.dailyNotesConfig?.folder ?? "";
 	}
 
+	getMemoFolder(): string {
+		return this.settings.memoFolder?.trim() || this.getDailyNotesFolder();
+	}
+
+	private getMemoDateFormat(): string {
+		return this.settings.memoFolder?.trim() ? "YYYY-MM-DD" : this.dailyNotesConfig?.format ?? "YYYY-MM-DD";
+	}
+
 	getTodayDailyNotePath(): string {
 		if (this.settings.memoStoreMode === "yearly") {
-			return this.getYearlyNotePath(new Date());
+			return this.getYearlyNotePath(captureDate(new Date(), this.settings.captureTimezone));
 		}
-		const folder = this.getDailyNotesFolder();
-		const fileName = this.formatDateByPattern(new Date(), this.dailyNotesConfig?.format ?? "YYYY-MM-DD");
+		const folder = this.getMemoFolder();
+		const fileName = this.formatDateByPattern(captureDate(new Date(), this.settings.captureTimezone), this.getMemoDateFormat());
 		return normalizePath(folder ? `${folder}/${fileName}.md` : `${fileName}.md`);
 	}
 
 	private getYearlyNotePath(date: Date): string {
-		const folder = this.getDailyNotesFolder();
-		const year = String(date.getFullYear());
+		const folder = this.getMemoFolder();
+		const year = String(date.getUTCFullYear());
 		return normalizePath(folder ? `${folder}/${year}.md` : `${year}.md`);
 	}
 
 	private getYearlyDayHeading(date: Date): string {
-		const year = date.getFullYear();
-		const month = String(date.getMonth() + 1).padStart(2, "0");
-		const day = String(date.getDate()).padStart(2, "0");
+		const year = date.getUTCFullYear();
+		const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+		const day = String(date.getUTCDate()).padStart(2, "0");
 		const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
-		return `## ${year}-${month}-${day} ${weekdays[date.getDay()]}`;
-	}
-
-	private insertPayloadUnderHeading(body: string, payload: string, heading: string): string {
-		if (!body) {
-			return `${heading}\n\n${payload}`;
-		}
-		const headingLine = heading.startsWith("#") ? heading : `## ${heading}`;
-		const headingIndex = body.indexOf(headingLine);
-		if (headingIndex === -1) {
-			return `${headingLine}\n\n${payload}\n\n${body}`;
-		}
-		const afterHeading = headingIndex + headingLine.length;
-		// 插到标题行紧后面（最新在前）：时间戳粒度为分钟，同一分钟内的
-		// 多条 memo 排序键相同，展示顺序由文件内顺序决定，必须新memo在前。
-		return `${body.slice(0, afterHeading)}\n${payload}\n${body.slice(afterHeading)}`;
+		return `## ${year}-${month}-${day} ${weekdays[date.getUTCDay()]}`;
 	}
 
 	async appendMemoToToday(
 		content: string,
 		options: { refresh?: boolean; timestamp?: Date } = {},
-	): Promise<{ filePath: string; payload: string } | null> {
-		const normalized = content.trim();
+	): Promise<CapturedMemo | null> {
+		const normalized = normalizeMemoBody(content);
 		if (!normalized) {
 			return null;
 		}
 
 		try {
-			const now = options.timestamp ?? new Date();
+			const now = captureDate(options.timestamp ?? new Date(), this.settings.captureTimezone);
 			const timestampLabel = this.formatTimeByPattern(now, this.settings.timestampFormat);
 			const payload = serializeMemoBlock(normalized, timestampLabel);
 
+			let filePath: string;
+			let section: CaptureSection;
+			let template = (): Promise<string> => Promise.resolve("");
 			if (this.settings.memoStoreMode === "yearly") {
-				return await this.appendMemoToYearlyFile(payload, options);
-			}
-
-			await this.loadDailyNotesConfig();
-			const folder = this.getDailyNotesFolder();
-			const fileName = this.formatDateByPattern(now, this.dailyNotesConfig?.format ?? "YYYY-MM-DD");
-			const filePath = normalizePath(folder ? `${folder}/${fileName}.md` : `${fileName}.md`);
-			const existing = this.app.vault.getAbstractFileByPath(filePath);
-
-			if (existing instanceof TFile) {
-				const rawContent = await this.app.vault.cachedRead(existing);
-				const { frontmatter, body } = splitFrontmatter(rawContent);
-				const normalizedBody = body.replace(/\r\n/g, "\n").trim();
-				let nextBody: string;
-				const storeHeading = this.settings.memoStoreHeading.trim();
-				if (storeHeading) {
-					nextBody = this.insertPayloadUnderHeading(normalizedBody, payload, storeHeading);
-				} else {
-					nextBody = normalizedBody ? `${payload}\n\n${normalizedBody}` : payload;
-				}
-				const nextFileContent = composeFileContent(frontmatter, nextBody);
-				this.suppressVaultRefresh(existing.path);
-				await this.app.vault.modify(existing, nextFileContent);
+				filePath = this.getYearlyNotePath(now);
+				section = {mode: "yearly", year: String(now.getUTCFullYear()), heading: this.getYearlyDayHeading(now)};
 			} else {
-				if (folder) {
-					await this.app.vault.createFolder(folder).catch(() => undefined);
+				const useTemplate = !this.settings.memoFolder?.trim();
+				if (useTemplate) await this.loadDailyNotesConfig();
+				const folder = this.getMemoFolder();
+				const fileName = this.formatDateByPattern(now, this.getMemoDateFormat());
+				filePath = normalizePath(folder ? folder + "/" + fileName + ".md" : fileName + ".md");
+				section = {mode: "daily", heading: this.settings.memoStoreHeading.trim()};
+				if (useTemplate) {
+					const templatePath = this.dailyNotesConfig?.template;
+					template = async () => renderDailyNoteTemplate(await readDailyNoteTemplate(this.app, templatePath), now, fileName, true);
 				}
-				const template = await readDailyNoteTemplate(this.app, this.dailyNotesConfig?.template);
-				const renderedTemplate = renderDailyNoteTemplate(template, now, fileName);
-				const { frontmatter, body } = splitFrontmatter(renderedTemplate);
-				const normalizedBody = body.replace(/\r\n/g, "\n").trim();
-				const storeHeading = this.settings.memoStoreHeading.trim();
-				let nextBody: string;
-				if (storeHeading) {
-					nextBody = this.insertPayloadUnderHeading(normalizedBody, payload, storeHeading);
-				} else {
-					nextBody = normalizedBody ? `${payload}\n\n${normalizedBody}` : payload;
-				}
-				const fileContent = composeFileContent(frontmatter, nextBody);
-				this.suppressVaultRefresh(filePath);
-				await this.app.vault.create(filePath, fileContent);
 			}
+			this.invalidateMemoFile(filePath);
+			await captureMemo(this.app.vault, filePath, section, payload, template);
 
 			if (options.refresh !== false) {
 				await this.refreshAllMemosViews();
 			}
-			return { filePath, payload };
+			return { filePath, payload, section };
 		} catch (error) {
 			console.error("Failed to append memo", error);
-			new Notice(t("notices.memoUpdateFailed"));
-			return null;
-		}
-	}
-
-	private async appendMemoToYearlyFile(
-		payload: string,
-		options: { refresh?: boolean; timestamp?: Date },
-	): Promise<{ filePath: string; payload: string } | null> {
-		try {
-			const now = options.timestamp ?? new Date();
-			const filePath = this.getYearlyNotePath(now);
-			const year = String(now.getFullYear());
-			const dayHeading = this.getYearlyDayHeading(now);
-			const existing = this.app.vault.getAbstractFileByPath(filePath);
-
-			if (existing instanceof TFile) {
-				const rawContent = await this.app.vault.cachedRead(existing);
-				const { frontmatter, body } = splitFrontmatter(rawContent);
-				const normalizedBody = body.replace(/\r\n/g, "\n").trim();
-				const sectionBlock = `\n${payload}\n`;
-				const headingIndex = normalizedBody.indexOf(dayHeading);
-				let nextBody: string;
-				if (headingIndex === -1) {
-					const yearHeading = `# ${year}`;
-					const yearHeadingIndex = normalizedBody.indexOf(yearHeading);
-					if (yearHeadingIndex !== -1) {
-						const afterYearHeading = yearHeadingIndex + yearHeading.length;
-						const afterYearHeadingText = normalizedBody.slice(afterYearHeading);
-						const nextH2Match = afterYearHeadingText.search(/\n## /);
-						let insertPos: number;
-						if (nextH2Match !== -1) {
-							insertPos = afterYearHeading + nextH2Match;
-						} else {
-							insertPos = normalizedBody.length;
-						}
-						const before = normalizedBody.slice(0, insertPos);
-						const after = normalizedBody.slice(insertPos);
-						nextBody = `${before}\n\n${dayHeading}\n${sectionBlock}\n${after}`.replace(/\n{3,}/g, "\n\n");
-					} else {
-						nextBody = `# ${year}\n\n${dayHeading}\n${sectionBlock}\n${normalizedBody ? normalizedBody : ""}`.trim();
-					}
-				} else {
-				const afterHeading = headingIndex + dayHeading.length;
-				// 插到日期标题紧后面（最新在前）：时间戳粒度为分钟，同一分钟内
-				// 多条 memo 排序键相同，顺序由文件内位置决定，必须新 memo 在前。
-				nextBody = `${normalizedBody.slice(0, afterHeading)}\n${payload}\n${normalizedBody.slice(afterHeading)}`;
-			}
-				const nextFileContent = composeFileContent(frontmatter, nextBody);
-				this.suppressVaultRefresh(existing.path);
-				await this.app.vault.modify(existing, nextFileContent);
-			} else {
-				const folder = this.getDailyNotesFolder();
-				if (folder) {
-					await this.app.vault.createFolder(folder).catch(() => undefined);
-				}
-				const fileContent = `# ${year}\n\n${dayHeading}\n\n${payload}\n`;
-				this.suppressVaultRefresh(filePath);
-				await this.app.vault.create(filePath, fileContent);
-			}
-
-			if (options.refresh !== false) {
-				await this.refreshAllMemosViews();
-			}
-			return { filePath, payload };
-		} catch (error) {
-			console.error("Failed to append memo to yearly file", error);
 			new Notice(t("notices.memoUpdateFailed"));
 			return null;
 		}
@@ -466,14 +389,14 @@ export default class MemosViewPlugin extends Plugin {
 		memo: MemoEntry,
 		nextContent: string,
 		options: { refresh?: boolean } = {},
-	): Promise<void> {
-		const normalized = nextContent.trim();
+	): Promise<boolean> {
+		const normalized = normalizeMemoBody(nextContent);
 		if (!normalized) {
-			return;
+			return false;
 		}
 
 		try {
-			const result = await rewriteMemoBlock(
+			const result = await applyMemoRewrite(
 				this.app,
 				memo,
 				this.settings.timestampFormat,
@@ -484,33 +407,34 @@ export default class MemosViewPlugin extends Plugin {
 				}),
 			);
 			if (!result) {
-				return;
+				return false;
 			}
 
-			this.suppressVaultRefresh(result.file.path);
-			await this.app.vault.modify(result.file, result.content);
+			this.invalidateMemoFile(memo.sourcePath);
 			if (options.refresh !== false) {
 				await this.refreshAllMemosViews();
 			}
+			return true;
 		} catch (error) {
 			console.error("Failed to update memo entry", error);
 			new Notice(t("notices.memoUpdateFailed"));
+			return false;
 		}
 	}
 
-	async deleteMemoEntry(memo: MemoEntry, options: { refresh?: boolean } = {}): Promise<void> {
-		await this.updateMemoStatus(memo, "deleted", !memo.deletedAt, options);
+	async deleteMemoEntry(memo: MemoEntry, options: { refresh?: boolean } = {}): Promise<boolean> {
+		return this.updateMemoStatus(memo, "deleted", !memo.deletedAt, options);
 	}
 
-	async archiveMemoEntry(memo: MemoEntry, options: { refresh?: boolean } = {}): Promise<void> {
-		await this.updateMemoStatus(memo, "archived", !memo.archivedAt, options);
+	async archiveMemoEntry(memo: MemoEntry, options: { refresh?: boolean } = {}): Promise<boolean> {
+		return this.updateMemoStatus(memo, "archived", !memo.archivedAt, options);
 	}
 
-	async pinMemoEntry(memo: MemoEntry, options: { refresh?: boolean } = {}): Promise<void> {
-		await this.updateMemoStatus(memo, "pinned", !memo.pinnedAt, options);
+	async pinMemoEntry(memo: MemoEntry, options: { refresh?: boolean } = {}): Promise<boolean> {
+		return this.updateMemoStatus(memo, "pinned", !memo.pinnedAt, options);
 	}
 
-	async permanentlyDeleteMarkedMemos(memos: MemoEntry[], attachments: TFile[] = []): Promise<void> {
+	async permanentlyDeleteMarkedMemos(memos: MemoEntry[], attachments: TFile[] = []): Promise<boolean> {
 		const memoGroups = new Map<string, MemoEntry[]>();
 		memos.forEach((memo) => {
 			const currentGroup = memoGroups.get(memo.sourcePath) ?? [];
@@ -520,29 +444,13 @@ export default class MemosViewPlugin extends Plugin {
 
 		try {
 			for (const [sourcePath, groupMemos] of memoGroups.entries()) {
-				const ctx = await readFileForRewrite(this.app, sourcePath);
-				if (!ctx) {
-					continue;
-				}
-
-				const ranges = getMemoBlockRanges(ctx.rawContent);
-				// 按 sourceIndex 倒序删除,避免删除前面的块后影响后面块的位置
-				let normalizedBody = ctx.normalizedBody;
-				const targetMemos = [...groupMemos].sort((left, right) => right.sourceIndex - left.sourceIndex);
-				for (const memo of targetMemos) {
-					if (memo.sourceIndex < 0 || memo.sourceIndex >= ranges.length) {
-						continue;
-					}
-					const targetRange = ranges[memo.sourceIndex];
-					if (!targetRange) {
-						continue;
-					}
-					normalizedBody = removeBlockFromRange(normalizedBody, targetRange.start, targetRange.end);
-				}
-
-				const nextFileContent = composeFileContent(ctx.frontmatter, normalizedBody);
-				this.suppressVaultRefresh(ctx.file.path);
-				await this.app.vault.modify(ctx.file, nextFileContent);
+				const file = this.app.vault.getAbstractFileByPath(sourcePath);
+				if (!(file instanceof TFile)) continue;
+				await this.app.vault.process(file, raw => {
+					const next = removeMarkedMemoContent(raw, groupMemos, this.settings.timestampFormat);
+					if (next === null) throw new Error("Deleted memo changed; refresh before deleting");
+					return next;
+				});
 			}
 
 			// 将用户勾选的附件按用户删除偏好移入回收站(FileManager 会遵循「删除文件」设置)
@@ -555,35 +463,37 @@ export default class MemosViewPlugin extends Plugin {
 			}
 
 			await this.refreshAllMemosViews();
+			return true;
 		} catch (error) {
 			console.error("Failed to permanently delete marked memos", error);
 			new Notice(t("notices.memoUpdateFailed"));
+			return false;
 		}
 	}
 
-	private async updateMemoStatus(memo: MemoEntry, key: MemoStatusKey, enabled: boolean, options: { refresh?: boolean } = {}): Promise<void> {
+	private async updateMemoStatus(memo: MemoEntry, key: MemoStatusKey, enabled: boolean, options: { refresh?: boolean } = {}): Promise<boolean> {
 		try {
-			const result = await rewriteMemoBlock(
+			const result = await applyMemoRewrite(
 				this.app,
 				memo,
 				this.settings.timestampFormat,
 				(parsedBlock) => {
+					if (parsedBlock.deletedAt !== memo.deletedAt || parsedBlock.archivedAt !== memo.archivedAt || parsedBlock.pinnedAt !== memo.pinnedAt) return null;
 					const nextStatus = buildNextMemoStatus(parsedBlock, key, enabled);
 					return serializeMemoBlock(parsedBlock.content, parsedBlock.timestampLabel, nextStatus);
 				},
 			);
-			if (!result) {
-				return;
-			}
+			if (!result) return false;
 
-			this.suppressVaultRefresh(result.file.path);
-			await this.app.vault.modify(result.file, result.content);
+			this.invalidateMemoFile(memo.sourcePath);
 			if (options.refresh !== false) {
 				await this.refreshAllMemosViews();
 			}
+			return true;
 		} catch (error) {
 			console.error("Failed to update memo status", error);
 			new Notice(t("notices.memoUpdateFailed"));
+			return false;
 		}
 	}
 	private scheduleBoundFileActivation(file: TFile | null): void {
@@ -592,28 +502,31 @@ export default class MemosViewPlugin extends Plugin {
 			this.pendingBoundFileTimer = null;
 		}
 
+		if (!file || !this.settings.boundFilePath || normalizeBoundPath(file.path) !== normalizeBoundPath(this.settings.boundFilePath)) return;
 		this.pendingBoundFileTimer = window.setTimeout(() => {
 			this.pendingBoundFileTimer = null;
 			void this.handleFileOpen(file);
 		}, 40);
 	}
 
-	private handleVaultChange(file: unknown): void {
-		if (!(file instanceof TFile) || file.extension !== "md") {
+	private handleVaultChange(file: unknown, oldPath?: string): void {
+		if (this.unloading || !(file instanceof TFile || file instanceof TFolder)) {
 			return;
 		}
+		this.memoStoreCache.invalidate(file.path, file instanceof TFolder);
+		if (oldPath) this.memoStoreCache.invalidate(oldPath, file instanceof TFolder);
+		const configuredFolder = this.getMemoFolder().trim();
+		const folder = configuredFolder.replace(/^\/+|\/+$/g, "");
+		const relevant = (path: string): boolean => file instanceof TFolder
+			? !folder || path === folder || path.startsWith(`${folder}/`) || folder.startsWith(`${path}/`)
+			: isMemoStorePath(path, folder, this.settings.memoReadMode) && path !== this.settings.boundFilePath;
+		if (!configuredFolder || (!relevant(file.path) && (!oldPath || !relevant(oldPath)))) return;
 
-		const suppressedUntil = this.suppressedVaultRefreshUntil.get(file.path);
-		if (suppressedUntil && suppressedUntil > Date.now()) {
-			this.suppressedVaultRefreshUntil.delete(file.path);
-			return;
-		}
-
-		if (suppressedUntil) {
-			this.suppressedVaultRefreshUntil.delete(file.path);
-		}
-
-		void this.refreshAllMemosViews();
+		if (this.vaultRefreshTimer !== null) window.clearTimeout(this.vaultRefreshTimer);
+		this.vaultRefreshTimer = window.setTimeout(() => {
+			this.vaultRefreshTimer = null;
+			void this.refreshAllMemosViews();
+		}, 120);
 	}
 
 	private async handleFileOpen(file: TFile | null): Promise<void> {
@@ -635,9 +548,9 @@ export default class MemosViewPlugin extends Plugin {
 	}
 
 	private formatDateByPattern(date: Date, pattern: string): string {
-		const year = String(date.getFullYear());
-		const month = String(date.getMonth() + 1).padStart(2, "0");
-		const day = String(date.getDate()).padStart(2, "0");
+		const year = String(date.getUTCFullYear());
+		const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+		const day = String(date.getUTCDate()).padStart(2, "0");
 		return pattern
 			.replace(/YYYY/g, year)
 			.replace(/MM/g, month)
@@ -645,9 +558,9 @@ export default class MemosViewPlugin extends Plugin {
 	}
 
 	private formatTimeByPattern(date: Date, pattern: string): string {
-		const hours = String(date.getHours()).padStart(2, "0");
-		const minutes = String(date.getMinutes()).padStart(2, "0");
-		const seconds = String(date.getSeconds()).padStart(2, "0");
+		const hours = String(date.getUTCHours()).padStart(2, "0");
+		const minutes = String(date.getUTCMinutes()).padStart(2, "0");
+		const seconds = String(date.getUTCSeconds()).padStart(2, "0");
 		return (pattern || "HH:mm")
 			.replace(/HH/g, hours)
 			.replace(/mm/g, minutes)

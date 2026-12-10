@@ -24,6 +24,10 @@ interface TranslationStrings {
 		composerPlaceholder: string;
 		togglePreview: string;
 		saveMemo: string;
+		expandMemo: string;
+		collapseMemo: string;
+		timeUnknown: string;
+		collapseComposer: string;
 		noMatchingMemos: string;
 		noMatchingMemosDesc: string;
 		newMemoHint: string;
@@ -143,6 +147,10 @@ interface TranslationStrings {
 		displayName: string;
 		displayNameDesc: string;
 		timestampFormat: string;
+		captureTimezone: string;
+		memoFolder: string;
+		memoFolderDesc: string;
+		captureTimezoneDesc: string;
 		timestampFormatDesc: string;
 		boundFile: string;
 		boundFileDesc: string;
@@ -207,16 +215,16 @@ interface TranslationStrings {
 
 const en: TranslationStrings = {
 	commands: {
-		openMemosView: "Open memos view",
-		openMemosSidebar: "Open memos sidebar",
-		refreshMemosView: "Refresh memos view",
+		openMemosView: "Open Justwrite-View",
+		openMemosSidebar: "Open Justwrite-View sidebar",
+		refreshMemosView: "Refresh Justwrite-View",
 		wechatStart: "Start receiving WeChat messages",
 		wechatStop: "Stop receiving WeChat messages",
 		wechatLogin: "WeChat: scan QR code to log in",
 	},
 	view: {
-		displayName: "Memos",
-		sidebarDisplayName: "Memos",
+		displayName: "Justwrite-View",
+		sidebarDisplayName: "Justwrite-View",
 		notes: "Notes",
 		tags: "Tags",
 		days: "Days",
@@ -231,6 +239,10 @@ const en: TranslationStrings = {
 		composerPlaceholder: "Type your thoughts here...",
 		togglePreview: "Toggle preview",
 		saveMemo: "Send",
+		expandMemo: "Read more",
+		collapseMemo: "Show less",
+		timeUnknown: "Time not recorded",
+		collapseComposer: "Hide composer",
 		noMatchingMemos: "No matching memos",
 		noMatchingMemosDesc: "Check your Daily notes setup, search keyword, or tag filter.",
 		newMemoHint: "New memo will appear here",
@@ -348,8 +360,12 @@ const en: TranslationStrings = {
 	},
 	settings: {
 		displayName: "Display name",
-		displayNameDesc: "Shown in the left memos header.",
+		displayNameDesc: "Shown in the Justwrite-View header.",
 		timestampFormat: "Timestamp format",
+		captureTimezone: "Capture time zone",
+		memoFolder: "Memo folder",
+		memoFolderDesc: "Separate memo folder using YYYY-MM-DD.md files. Leave blank to use Daily Notes.",
+		captureTimezoneDesc: "IANA time zone, for example Asia/Singapore. Leave blank to use this device’s time zone.",
 		timestampFormatDesc: "Used when creating memo timestamps and parsing daily note entries, for example HH:mm or HH:mm:ss.",
 		boundFile: "Bound file",
 		boundFileDesc: "When this file is opened, the current editor leaf is automatically switched to the memos view.",
@@ -414,16 +430,16 @@ const en: TranslationStrings = {
 
 const zhCN: TranslationStrings = {
 	commands: {
-		openMemosView: "打开 Memos 视图",
-		openMemosSidebar: "打开 Memos 侧边栏",
-		refreshMemosView: "刷新 Memos 视图",
+		openMemosView: "打开 Justwrite-View",
+		openMemosSidebar: "打开 Justwrite-View 侧边栏",
+		refreshMemosView: "刷新 Justwrite-View",
 		wechatStart: "开始接收微信消息",
 		wechatStop: "停止接收微信消息",
 		wechatLogin: "微信：扫码登录",
 	},
 	view: {
-		displayName: "Memos",
-		sidebarDisplayName: "Memos",
+		displayName: "Justwrite-View",
+		sidebarDisplayName: "Justwrite-View",
 		notes: "笔记",
 		tags: "标签",
 		days: "天数",
@@ -438,6 +454,10 @@ const zhCN: TranslationStrings = {
 		composerPlaceholder: "在此记录你的想法...",
 		togglePreview: "切换预览",
 		saveMemo: "发送",
+		expandMemo: "展开全文",
+		collapseMemo: "收起正文",
+		timeUnknown: "时间未记录",
+		collapseComposer: "收起输入框",
 		noMatchingMemos: "没有匹配的备忘录",
 		noMatchingMemosDesc: "请检查日记设置、搜索关键词或标签筛选。",
 		newMemoHint: "新条目会出现在这里",
@@ -555,11 +575,15 @@ const zhCN: TranslationStrings = {
 	},
 	settings: {
 		displayName: "显示名称",
-		displayNameDesc: "显示在左侧 Memos 标题处。",
+		displayNameDesc: "显示在左侧 Justwrite-View 标题处。",
 		timestampFormat: "时间戳格式",
+		captureTimezone: "记录时区",
+		memoFolder: "Memo 独立目录",
+		memoFolderDesc: "独立存放 YYYY-MM-DD.md 格式的 memo 文件；留空沿用日记目录。",
+		captureTimezoneDesc: "填写 IANA 时区，例如 Asia/Singapore；留空使用本机时区。",
 		timestampFormatDesc: "用于创建备忘录时间戳和解析日记条目，例如 HH:mm 或 HH:mm:ss。",
 		boundFile: "绑定文件",
-		boundFileDesc: "打开此文件时，自动将当前编辑面板切换为 Memos 视图。",
+		boundFileDesc: "打开此文件时，自动将当前编辑面板切换为 Justwrite-View。",
 		memoStoreMode: "备忘录存储模式",
 		memoStoreModeDesc: "选择备忘录的保存方式：每日笔记（每天一个文件）或年度文件（每年一个文件）。",
 		memoStoreModeDaily: "每日笔记",
@@ -650,6 +674,7 @@ function detectLocale(): string {
 }
 
 let currentLocale = detectLocale();
+let currentTranslations = getTranslations();
 
 /** 获取当前 locale（如 "zh-CN"、"en"） */
 export function getLocale(): string {
@@ -662,7 +687,9 @@ export function isZhLocale(): boolean {
 }
 
 export function setLocale(locale: string): void {
+	if (currentLocale === locale) return;
 	currentLocale = locale;
+	currentTranslations = getTranslations();
 }
 
 function getTranslations(): TranslationStrings {
@@ -698,8 +725,7 @@ function merge(base: TranslationStrings, override: DeepPartial<TranslationString
 
 function t(path: string, ...args: (string | number)[]): string {
 	const keys = path.split(".");
-	const translations = getTranslations();
-	let value = resolve(translations as unknown as Record<string, unknown>, keys);
+	let value = resolve(currentTranslations as unknown as Record<string, unknown>, keys);
 	if (value === undefined) {
 		value = resolve(en as unknown as Record<string, unknown>, keys) ?? path;
 	}

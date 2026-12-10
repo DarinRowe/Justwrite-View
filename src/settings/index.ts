@@ -10,6 +10,8 @@ export const DEFAULT_SETTINGS: MemosPluginSettings = {
 	boundFilePath: "",
 	displayName: "",
 	timestampFormat: "HH:mm",
+	captureTimezone: "",
+	memoFolder: "",
 	memoStoreMode: "daily",
 	memoStoreHeading: "",
 	memoReadMode: "all",
@@ -76,6 +78,36 @@ export class MemosSettingTab extends PluginSettingTab {
 					}),
 			);
 			
+		new Setting(containerEl)
+			.setName(t("settings.memoFolder"))
+			.setDesc(t("settings.memoFolderDesc"))
+			.addText(text => text.setValue(this.plugin.settings.memoFolder).onChange(async value => {
+				const folder = value.trim().replace(/^\/+|\/+$/g, "");
+				if (folder.split("/").some(part => part === ".." || part === "." || part.startsWith(".")) || /[\\\r\n\0]/.test(folder)) return;
+				this.plugin.settings.memoFolder = folder;
+				await this.plugin.saveSettings();
+				await this.plugin.refreshAllMemosViews();
+			}));
+
+		new Setting(containerEl)
+			.setName(t("settings.captureTimezone"))
+			.setDesc(t("settings.captureTimezoneDesc"))
+			.addText((text) => {
+				text.setValue(this.plugin.settings.captureTimezone);
+				text.inputEl.addEventListener("change", () => {
+					const zone = text.getValue().trim();
+					try {
+						if (zone) new Intl.DateTimeFormat("en", { timeZone: zone }).format(new Date());
+						text.inputEl.setCustomValidity("");
+						this.plugin.settings.captureTimezone = zone;
+						void this.plugin.saveSettings();
+					} catch {
+						text.inputEl.setCustomValidity(t("settings.captureTimezoneDesc"));
+						text.inputEl.reportValidity();
+					}
+				});
+			});
+
 		new Setting(containerEl)
 			.setName(t("settings.timestampFormat"))
 			.setDesc(t("settings.timestampFormatDesc"))

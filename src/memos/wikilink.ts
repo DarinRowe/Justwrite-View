@@ -41,14 +41,10 @@ export interface WikilinkContext {
 
 export function parseWikilinkContext(text: string, cursor: number): WikilinkContext | null {
 	const textBeforeCursor = text.slice(0, cursor);
-	const match = textBeforeCursor.match(/(?:^|[^[])(\[\[)([^\]]*)$/);
-	if (!match || match.index == null) {
-		return null;
-	}
-
-	const offset = match[0].startsWith("[[") ? 0 : 1;
-	const matchStart = match.index + offset;
-	const rawQuery = match[2] ?? "";
+	const afterClose = textBeforeCursor.lastIndexOf("]") + 1;
+	const matchStart = textBeforeCursor.indexOf("[[", afterClose);
+	if (matchStart < 0) return null;
+	const rawQuery = textBeforeCursor.slice(matchStart + 2);
 	const hashIndex = rawQuery.lastIndexOf("#");
 	const caretIndex = rawQuery.lastIndexOf("^");
 
@@ -109,6 +105,17 @@ export async function getWikilinkSuggestions(
 	explicitTargetPath?: string | null,
 	limit = 10,
 ): Promise<WikilinkSuggestion[]> {
+	// Preserve the slice semantics of the optional limit. Editor calls use a positive top ten.
+	limit = Math.trunc(limit);
+	if (!limit) return [];
+	if (limit < 0) {
+		const all = await getWikilinkSuggestions(app, context, sourcePath, explicitTargetPath, Infinity);
+		if (context.separator === "#" && !context.filterPart.trim().startsWith("^")) {
+			return [...all.filter(item => item.type === "heading").slice(0, limit),
+				...all.filter(item => item.type === "block").slice(0, limit)].slice(0, limit);
+		}
+		return all.slice(0, limit);
+	}
 	const normalizedFilePart = context.filePart.trim().toLowerCase();
 	const normalizedFilterPart = context.filterPart.trim().toLowerCase();
 
@@ -123,72 +130,33 @@ export async function getWikilinkSuggestions(
 			return [];
 		}
 
-		if (context.separator === "#") {
-			const isParagraphMode = normalizedFilterPart.startsWith("^");
-			const headingFilter = normalizedFilterPart;
-			const paragraphFilter = isParagraphMode ? normalizedFilterPart.slice(1) : normalizedFilterPart;
-			const headings = cache.headings ?? [];
-			const headingSuggestions = isParagraphMode
-				? []
-				: headings
-				.filter((heading) =>
-					!headingFilter ||
-					heading.heading.toLowerCase().includes(headingFilter),
-				)
-				.slice(0, limit)
-				.map((heading) => ({
-					type: "heading" as const,
-					file: targetFile,
-					heading: heading.heading,
-					displayText: heading.heading,
-					path: targetFile.path,
-				}));
-
-			if (isParagraphMode) {
-				return await getParagraphSuggestions(app, targetFile, paragraphFilter, limit);
-			}
-
-			const blockSuggestions = Object.keys(cache.blocks ?? {})
-				.filter((blockId) => !normalizedFilterPart || blockId.toLowerCase().includes(normalizedFilterPart))
-				.slice(0, limit)
-				.map((blockId) => ({
-					type: "block" as const,
-					file: targetFile,
-					blockId,
-					displayText: `^${blockId}`,
-					path: targetFile.path,
-				}));
-
-			return [...headingSuggestions, ...blockSuggestions].slice(0, limit);
+		if (context.separator === "#" && normalizedFilterPart.startsWith("^")) {
+			return getParagraphSuggestions(app, targetFile, normalizedFilterPart.slice(1), limit);
 		}
-
-		return Object.keys(cache.blocks ?? {})
-			.filter((blockId) => !normalizedFilterPart || blockId.toLowerCase().includes(normalizedFilterPart))
-			.slice(0, limit)
-			.map((blockId) => ({
-				type: "block" as const,
-				file: targetFile,
-				blockId,
-				displayText: blockId,
-				path: targetFile.path,
-			}));
+		const result: WikilinkSuggestion[] = [];
+		if (context.separator === "#") {
+			for (const { heading } of cache.headings ?? []) {
+				if (result.length >= limit) return result;
+				if (!normalizedFilterPart || heading.toLowerCase().includes(normalizedFilterPart)) {
+					result.push({ type: "heading", file: targetFile, heading, displayText: heading, path: targetFile.path });
+				}
+			}
+		}
+		if (result.length >= limit) return result;
+		for (const blockId in cache.blocks) {
+			if (!Object.prototype.hasOwnProperty.call(cache.blocks, blockId)) continue;
+			if (normalizedFilterPart && !blockId.toLowerCase().includes(normalizedFilterPart)) continue;
+			const displayText = context.separator === "#" ? "^" + blockId : blockId;
+			result.push({ type: "block", file: targetFile, blockId, displayText, path: targetFile.path });
+			if (result.length >= limit) break;
+		}
+		return result;
 	}
 
-	return app.vault
-		.getMarkdownFiles()
-		.map((file) => ({
-			file,
-			score: scoreFileSuggestion(file, normalizedFilePart, sourcePath),
-		}))
-		.filter((entry) => entry.score > Number.NEGATIVE_INFINITY)
-		.sort((left, right) => right.score - left.score || left.file.path.localeCompare(right.file.path))
-		.slice(0, limit)
-		.map((entry) => ({
-			type: "file" as const,
-			file: entry.file,
-			displayText: entry.file.basename,
-			path: entry.file.path,
-		}));
+	return bestFiles(app, normalizedFilePart, sourcePath, limit).map(file => ({
+		type: "file", file, displayText: file.basename, path: file.path,
+	}));
+
 }
 
 export function buildWikilinkText(item: WikilinkSuggestion): string {
@@ -246,39 +214,63 @@ function resolveTargetFile(
 		return directMatch;
 	}
 
-	const normalizedQuery = trimmed.toLowerCase();
-	const fallbackMatch = app.vault
-		.getMarkdownFiles()
-		.map((file) => ({
-			file,
-			score: scoreFileSuggestion(file, normalizedQuery, sourcePath),
-		}))
-		.filter((entry) => entry.score > Number.NEGATIVE_INFINITY)
-		.sort((left, right) => right.score - left.score || left.file.path.localeCompare(right.file.path))
-		.at(0);
-
-	return fallbackMatch?.file ?? null;
+	return bestFiles(app, trimmed.toLowerCase(), sourcePath, 1)[0] ?? null;
 }
 
-function scoreFileSuggestion(file: TFile, query: string, sourcePath: string): number {
+function bestFiles(app: App, query: string, sourcePath: string, limit: number): TFile[] {
+	const best: { file: TFile; score: number }[] = [];
+	if (limit <= 0) return [];
+	const parentPath = getParentPath(sourcePath);
+	for (const file of app.vault.getMarkdownFiles()) {
+		const score = scoreFileSuggestion(file, query, sourcePath, parentPath);
+		if (score === Number.NEGATIVE_INFINITY) continue;
+		if (limit > 64) {
+			best.push({ file, score });
+			continue;
+		}
+		const worst = best[limit - 1];
+		if (worst && (score < worst.score || (score === worst.score && file.path.localeCompare(worst.file.path) >= 0))) continue;
+		let index = best.length;
+		while (index > 0) {
+			const other = best[index - 1]!;
+			if (other.score > score || (other.score === score && other.file.path.localeCompare(file.path) <= 0)) break;
+			index--;
+		}
+		best.splice(index, 0, { file, score });
+		if (best.length > limit) best.pop();
+	}
+	if (limit > 64) {
+		best.sort((left, right) => right.score - left.score || left.file.path.localeCompare(right.file.path));
+		return best.slice(0, limit).map(entry => entry.file);
+	}
+	return best.map(entry => entry.file);
+}
+
+function scoreFileSuggestion(file: TFile, query: string, sourcePath: string, parentPath: string): number {
 	if (!query) {
-		return file.path === sourcePath ? 120 : file.parent?.path === getParentPath(sourcePath) ? 100 : 80;
+		return file.path === sourcePath ? 120 : file.parent?.path === parentPath ? 100 : 80;
 	}
 
 	const basename = file.basename.toLowerCase();
-	const path = file.path.toLowerCase();
 	let score = Number.NEGATIVE_INFINITY;
 
 	if (basename === query) {
 		score = 400;
 	} else if (basename.startsWith(query)) {
 		score = 320 - basename.length;
-	} else if (path.startsWith(query)) {
-		score = 260 - path.length;
-	} else if (basename.includes(query)) {
-		score = 220 - basename.indexOf(query);
-	} else if (path.includes(query)) {
-		score = 180 - path.indexOf(query);
+	} else {
+		const path = file.path.toLowerCase();
+		if (path.startsWith(query)) {
+			score = 260 - path.length;
+		} else {
+			const basenameIndex = basename.indexOf(query);
+			if (basenameIndex >= 0) {
+				score = 220 - basenameIndex;
+			} else {
+				const pathIndex = path.indexOf(query);
+				if (pathIndex >= 0) score = 180 - pathIndex;
+			}
+		}
 	}
 
 	if (score === Number.NEGATIVE_INFINITY) {
@@ -289,7 +281,7 @@ function scoreFileSuggestion(file: TFile, query: string, sourcePath: string): nu
 		score += 25;
 	}
 
-	if (file.parent?.path === getParentPath(sourcePath)) {
+	if (file.parent?.path === parentPath) {
 		score += 10;
 	}
 
@@ -310,67 +302,48 @@ async function getParagraphSuggestions(
 ): Promise<WikilinkSuggestion[]> {
 	try {
 		const content = await app.vault.cachedRead(file);
-		const paragraphs = extractParagraphBlocks(content);
-		const normalizedFilter = filter.trim().toLowerCase();
-		return paragraphs
-			.filter((paragraph) =>
-				!normalizedFilter || paragraph.paragraphText.toLowerCase().includes(normalizedFilter),
-			)
-			.slice(0, limit)
-			.map((paragraph) => ({
-				type: "paragraph" as const,
-				file,
-				displayText: paragraph.paragraphText,
-				path: file.path,
-				paragraphText: paragraph.paragraphText,
-				appendOffset: paragraph.appendOffset,
-			}));
+		const result: WikilinkSuggestion[] = [];
+		const query = filter.trim().toLowerCase();
+		for (const paragraph of paragraphBlocks(content, query)) {
+			result.push({ type: "paragraph", file, displayText: paragraph.paragraphText, path: file.path, ...paragraph });
+			if (result.length >= limit) break;
+		}
+		return result;
 	} catch {
 		return [];
 	}
 }
 
-function extractParagraphBlocks(content: string): Array<{ paragraphText: string; appendOffset: number }> {
-	const normalized = content.replace(/\r\n/g, "\n");
-	const bodyStart = getBodyStartOffset(normalized);
-	const lines = normalized.slice(bodyStart).split("\n");
-	const paragraphs: Array<{ paragraphText: string; appendOffset: number }> = [];
-	let offset = bodyStart;
-	let currentLines: string[] = [];
-	let lastLineEnd = bodyStart;
-
-	const flush = (): void => {
-		if (!currentLines.length) {
-			return;
+function* paragraphBlocks(content: string, query: string): Generator<{ paragraphText: string; appendOffset: number }> {
+	let offset = getBodyStartOffset(content);
+	// The editor consumes LF-normalized offsets. Count CRs only in the area we visit.
+	let removedCarriageReturns = 0;
+	const prefix = content.slice(0, offset);
+	for (let cr = prefix.indexOf("\r\n"); cr >= 0; cr = prefix.indexOf("\r\n", cr + 2)) removedCarriageReturns++;
+	// ASCII tokens cannot span normalized whitespace, and bypass contextual Unicode casing.
+	const tokenQuery = /^[!-~]+$/.test(query) ? query : "";
+	let lines: string[] = [];
+	let appendOffset = offset;
+	while (offset <= content.length) {
+		const newline = content.indexOf("\n", offset);
+		const end = newline < 0 ? content.length : newline;
+		if (newline > offset && content[newline - 1] === "\r") removedCarriageReturns++;
+		const line = content.slice(offset, end).trim();
+		if (line) {
+			lines.push(line);
+			appendOffset = end - removedCarriageReturns;
 		}
-
-		const paragraphText = currentLines.join(" ").replace(/\s+/g, " ").trim();
-		const alreadyHasBlockId = /\s\^[A-Za-z0-9_-]+\s*$/.test(currentLines.at(-1) ?? "");
-		const isHeading = /^#{1,6}\s/.test(currentLines[0] ?? "");
-		if (paragraphText && !alreadyHasBlockId && !isHeading) {
-			paragraphs.push({
-				paragraphText,
-				appendOffset: lastLineEnd,
-			});
+		if ((!line || newline < 0) && lines.length) {
+			if (!/^#{1,6}\s/.test(lines[0]!)
+				&& !/\s\^[A-Za-z0-9_-]+\s*$/.test(lines[lines.length - 1]!)
+				&& (!tokenQuery || lines.some(value => value.toLowerCase().includes(tokenQuery)))) {
+				const paragraphText = lines.join(" ").replace(/\s+/g, " ").trim();
+				if (!query || tokenQuery || paragraphText.toLowerCase().includes(query)) yield { paragraphText, appendOffset };
+			}
+			lines = [];
 		}
-
-		currentLines = [];
-	};
-
-	for (const line of lines) {
-		const lineEnd = offset + line.length;
-		if (line.trim()) {
-			currentLines.push(line.trim());
-			lastLineEnd = lineEnd;
-		} else {
-			flush();
-		}
-
-		offset = lineEnd + 1;
+		offset = end + 1;
 	}
-
-	flush();
-	return paragraphs;
 }
 
 function getBodyStartOffset(content: string): number {

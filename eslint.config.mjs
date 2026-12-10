@@ -34,6 +34,10 @@ export default tseslint.config(
 			"import/no-nodejs-modules": "off",
 		},
 	},
+	{
+		files: ["tests/**/*.cjs"],
+		languageOptions: { globals: globals.node },
+	},
 	globalIgnores([
 		"node_modules",
 		"dist",

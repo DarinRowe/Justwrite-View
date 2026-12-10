@@ -1,4 +1,4 @@
-import { MarkdownRenderer, Modal, Notice, setIcon } from "obsidian";
+import { Component, MarkdownRenderer, Modal, Notice, setIcon } from "obsidian";
 import type { MemosView } from "../memosView";
 import type { MemoEntry } from "../../../types";
 import { t } from "../../../i18n";
@@ -6,6 +6,7 @@ import { t } from "../../../i18n";
 export class MemosRandomWalkModal extends Modal {
 	private readonly view: MemosView;
 	private readonly memos: MemoEntry[];
+	private renderOwner: Component | null = null;
 	private currentMemo: MemoEntry | null = null;
 
 	constructor(view: MemosView, memos: MemoEntry[]) {
@@ -21,6 +22,8 @@ export class MemosRandomWalkModal extends Modal {
 	}
 
 	onClose(): void {
+		if (this.renderOwner) this.view.removeChild(this.renderOwner);
+		this.renderOwner = null;
 		this.contentEl.empty();
 		this.modalEl.removeClass("memos-random-walk-modal");
 	}
@@ -62,6 +65,8 @@ export class MemosRandomWalkModal extends Modal {
 		}
 
 		const memo = this.currentMemo;
+		if (this.renderOwner) this.view.removeChild(this.renderOwner);
+		const owner = this.renderOwner = this.view.addChild(new Component());
 		this.contentEl.empty();
 
 		const shellEl = this.contentEl.createDiv({ cls: "memos-random-walk-shell" });
@@ -105,7 +110,8 @@ export class MemosRandomWalkModal extends Modal {
 		});
 
 		const bodyEl = shellEl.createDiv({ cls: "memos-random-walk-body markdown-rendered" });
-		await MarkdownRenderer.render(this.app, memo.content, bodyEl, memo.sourcePath, this.view);
+		await MarkdownRenderer.render(this.app, memo.content, bodyEl, memo.sourcePath, owner);
+		if (this.renderOwner !== owner || !bodyEl.isConnected) return;
 		this.view.bindRenderedInternalLinks(bodyEl, memo.sourcePath);
 
 		const footerEl = shellEl.createDiv({ cls: "memos-random-walk-footer" });

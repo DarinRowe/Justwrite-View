@@ -25,8 +25,8 @@ export async function readDailyNoteTemplate(app: App, configuredPath?: string): 
 	return templateFile ? app.vault.cachedRead(templateFile) : "";
 }
 
-export function renderDailyNoteTemplate(template: string, date: Date, title: string): string {
-	const templateDate = moment(date);
+export function renderDailyNoteTemplate(template: string, date: Date, title: string, utc = false): string {
+	const templateDate = utc ? moment.utc(date) : moment(date);
 	return template
 		.replace(/{{\s*title\s*}}/gi, title)
 		.replace(/{{\s*date(?::([^}]+))?\s*}}/gi, (_match, format: string | undefined) =>
