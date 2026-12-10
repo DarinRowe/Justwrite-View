@@ -13,8 +13,8 @@ import {
 	type JournalConcept,
 	type JournalSectionOption,
 } from "../core/journalCapture";
-import { buildMemoHeatmap, buildViewModel, compareTagNames, filterMemos } from "../core/viewModel";
-import type { HeatmapWeek, HeatmapMonthLabel } from "../core/viewModel";
+import { buildMemoHeatmap, buildViewModel, compareTagNames, computeViewFilterCounts, filterMemos } from "../core/viewModel";
+import type { HeatmapWeek, HeatmapMonthLabel, ViewFilterCounts } from "../core/viewModel";
 import { createBlockId, type WikilinkSuggestion } from "../wikilink";
 import { openMemoShareModal } from "../share";
 import { buildAttachmentEmbedLink } from "../../utils/embed";
@@ -90,6 +90,8 @@ export class MemosView extends ItemView {
 	private sidebarEl: HTMLElement | null = null;
 	private sidebarOverlayEl: HTMLElement | null = null;
 	private isSidebarOpen = false;
+	private isAllViewsExpanded = false;
+	private viewFiltersTreeEl: HTMLElement | null = null;
 	/** 子类可设为 true 强制使用紧凑布局(侧边栏视图) */
 	protected forceCompactLayout = false;
 	/** 异步渲染/滚动恢复的定时器与 rAF id,在 onClose 中统一清理 */
@@ -248,7 +250,7 @@ export class MemosView extends ItemView {
 		this.dayHeads = [];
 		this.contentEl.empty();
 		this.renderedCards = new WeakMap();
-		this.memoStreamContainerEl = this.stickyDayHeadEl = this.sidebarEl = this.sidebarOverlayEl = null;
+		this.memoStreamContainerEl = this.stickyDayHeadEl = this.sidebarEl = this.sidebarOverlayEl = this.viewFiltersTreeEl = null;
 		this.heatmapOwner = null;
 		const others = [...this.app.workspace.getLeavesOfType(VIEW_TYPE_MEMOS), ...this.app.workspace.getLeavesOfType(VIEW_TYPE_MEMOS_SIDEBAR)].some(leaf => leaf.view !== this);
 		if (!others) {
@@ -592,10 +594,7 @@ export class MemosView extends ItemView {
 		this.populateHeatmapSection(heatmapSectionEl, heatmap, heatmapMonths);
 
 		const filtersEl = sidebarEl.createDiv({ cls: "memos-filters" });
-		if (this.getActiveSourceMode() !== "journal") {
-			this.renderStatusFilters(filtersEl, statusCounts);
-		}
-		this.renderViewFilters(filtersEl);
+		this.renderStatusFilters(filtersEl, statusCounts);
 		filtersEl.createEl("div", { cls: "memos-filters-heading", text: t("view.allTags") });
 		const treeEl = filtersEl.createDiv({ cls: "memos-filter-tree" });
 		this.renderTagTree(treeEl, buildTagTree(tagStats), 0);
@@ -606,15 +605,108 @@ export class MemosView extends ItemView {
 		statusCounts: Record<MemosStatusFilter, number>,
 	): void {
 		const wrapEl = parentEl.createDiv({ cls: "memos-status-filters" });
-		this.createStatusFilterButton(wrapEl, "all", t("view.all"), "layers", statusCounts.all);
-		this.createStatusFilterButton(wrapEl, "archived", t("view.archived"), "archive", statusCounts.archived);
-		this.createStatusFilterButton(wrapEl, "deleted", t("view.deleted"), "trash-2", statusCounts.deleted);
+		this.createAllStatusFilterGroup(wrapEl, statusCounts.all);
+		if (this.getActiveSourceMode() !== "journal") {
+			this.createStatusFilterButton(wrapEl, "archived", t("view.archived"), "archive", statusCounts.archived);
+			this.createStatusFilterButton(wrapEl, "deleted", t("view.deleted"), "trash-2", statusCounts.deleted);
+		}
 	}
 
-	private renderViewFilters(parentEl: HTMLElement): void {
-		parentEl.createEl("div", { cls: "memos-filters-heading", text: t("viewFilters.views") });
-		const wrapEl = parentEl.createDiv({ cls: "memos-view-filters" });
-		const filters: Array<{ id: MemosViewFilter; label: string; icon: string }> = [
+	private createAllStatusFilterGroup(parentEl: HTMLElement, count: number): void {
+		const groupEl = parentEl.createDiv({ cls: "memos-status-all-group" });
+		const isAllActive = this.statusFilter === "all";
+		const rowEl = groupEl.createDiv({
+			cls: `memos-status-all-row${isAllActive ? " is-active" : ""}`,
+		});
+
+		const toggleEl = rowEl.createEl("button", {
+			cls: `memos-status-all-toggle${this.isAllViewsExpanded ? " is-expanded" : ""}`,
+			attr: {
+				type: "button",
+				"aria-expanded": String(this.isAllViewsExpanded),
+				"aria-label": t("viewFilters.views"),
+			},
+		});
+		setIcon(toggleEl, "chevron-right");
+
+		const buttonEl = rowEl.createEl("button", {
+			cls: `memos-status-filter-button${isAllActive ? " is-active" : ""}`,
+			attr: {
+				type: "button",
+				"aria-pressed": String(isAllActive),
+				"aria-label": `${t("view.all")} (${count})`,
+				"data-status-filter": "all",
+			},
+		});
+		const labelEl = buttonEl.createSpan({ cls: "memos-status-filter-label" });
+		labelEl.createSpan({ text: t("view.all") });
+		buttonEl.createSpan({ cls: "memos-status-filter-count", text: String(count) });
+
+		const subTreeEl = groupEl.createDiv({ cls: "memos-view-filters" });
+		this.viewFiltersTreeEl = subTreeEl;
+		if (this.isAllViewsExpanded) {
+			this.populateViewFilters(subTreeEl);
+		} else {
+			subTreeEl.hidden = true;
+		}
+
+		toggleEl.addEventListener("click", (event) => {
+			event.stopPropagation();
+			this.toggleAllViewsExpanded();
+		});
+
+		buttonEl.addEventListener("click", () => {
+			const isPlainAll =
+				this.statusFilter === "all" &&
+				this.viewFilter === "none" &&
+				!this.activeTag &&
+				!this.activeDayKey;
+			if (isPlainAll) {
+				this.toggleAllViewsExpanded();
+				return;
+			}
+			this.statusFilter = "all";
+			this.viewFilter = "none";
+			this.activeTag = null;
+			this.activeDayKey = null;
+			this.resetVisibleMemoCount();
+			this.updateStatusFilterButtonStates();
+			this.updateViewFilterButtonStates();
+			this.updateTagFilterButtonStates();
+			this.updateHeatmapCellStates();
+			this.updateTitleDateState();
+			this.refreshSidebarTagTree();
+			this.closeSidebar();
+			this.renderFilteredMemoStream();
+		});
+	}
+
+	private toggleAllViewsExpanded(force?: boolean): void {
+		const next = force ?? !this.isAllViewsExpanded;
+		if (next === this.isAllViewsExpanded && this.viewFiltersTreeEl && !this.viewFiltersTreeEl.hidden === next) {
+			return;
+		}
+		this.isAllViewsExpanded = next;
+		const toggleEl = this.sidebarEl?.querySelector<HTMLElement>(".memos-status-all-toggle");
+		if (toggleEl) {
+			toggleEl.toggleClass("is-expanded", next);
+			toggleEl.setAttribute("aria-expanded", String(next));
+		}
+		const treeEl = this.viewFiltersTreeEl;
+		if (!treeEl) return;
+		if (next) {
+			treeEl.hidden = false;
+			this.populateViewFilters(treeEl);
+		} else {
+			treeEl.hidden = true;
+			treeEl.empty();
+		}
+	}
+
+	private populateViewFilters(wrapEl: HTMLElement): void {
+		wrapEl.empty();
+		const counts = computeViewFilterCounts(this.memos);
+		const filters: Array<{ id: Exclude<MemosViewFilter, "none" | "has-attachment" | "has-image" | "has-audio" | "has-video" | "has-file">; label: string; icon: string }> = [
 			{ id: "today", label: t("viewFilters.today"), icon: "sun" },
 			{ id: "week", label: t("viewFilters.week"), icon: "calendar-range" },
 			{ id: "todo", label: t("viewFilters.todo"), icon: "check-square" },
@@ -622,20 +714,29 @@ export class MemosView extends ItemView {
 			{ id: "has-link", label: t("viewFilters.hasLink"), icon: "link" },
 		];
 		for (const { id, label, icon } of filters) {
+			const isActive = this.viewFilter === id;
 			const buttonEl = wrapEl.createEl("button", {
-				cls: `memos-view-filter-button${this.viewFilter === id ? " is-active" : ""}`,
+				cls: `memos-view-filter-button${isActive ? " is-active" : ""}`,
 				attr: {
 					type: "button",
-					"aria-pressed": String(this.viewFilter === id),
+					"aria-pressed": String(isActive),
 					"data-view-filter": id,
 				},
 			});
-			const iconEl = buttonEl.createSpan({ cls: "memos-view-filter-icon" });
+			const mainEl = buttonEl.createSpan({ cls: "memos-view-filter-main" });
+			const iconEl = mainEl.createSpan({ cls: "memos-view-filter-icon" });
 			setIcon(iconEl, icon);
-			buttonEl.createSpan({ cls: "memos-view-filter-label", text: label });
+			mainEl.createSpan({ cls: "memos-view-filter-label", text: label });
+			buttonEl.createSpan({ cls: "memos-view-filter-count", text: String(counts[id]) });
 			buttonEl.addEventListener("click", () => {
+				const statusChanged = this.statusFilter !== "all";
+				this.statusFilter = "all";
 				this.viewFilter = this.viewFilter === id ? "none" : id;
 				this.resetVisibleMemoCount();
+				if (statusChanged) {
+					this.updateStatusFilterButtonStates();
+					this.refreshSidebarTagTree();
+				}
 				this.updateViewFilterButtonStates();
 				this.closeSidebar();
 				this.renderFilteredMemoStream();
@@ -653,15 +754,53 @@ export class MemosView extends ItemView {
 				"data-view-filter": "has-attachment",
 			},
 		});
-		const attachmentIconEl = attachmentButtonEl.createSpan({ cls: "memos-view-filter-icon" });
+		const attachmentMainEl = attachmentButtonEl.createSpan({ cls: "memos-view-filter-main" });
+		const attachmentIconEl = attachmentMainEl.createSpan({ cls: "memos-view-filter-icon" });
 		setIcon(attachmentIconEl, "paperclip");
-		attachmentButtonEl.createSpan({ cls: "memos-view-filter-label", text: this.getAttachmentFilterLabel() });
+		attachmentMainEl.createSpan({ cls: "memos-view-filter-label", text: this.getAttachmentFilterLabel() });
+		attachmentButtonEl.createSpan({
+			cls: "memos-view-filter-count",
+			text: String(this.getActiveAttachmentCount(counts)),
+		});
 		attachmentButtonEl.addEventListener("click", (event) => {
 			this.openAttachmentFilterMenu(event);
 		});
 	}
 
+	private getActiveAttachmentCount(counts: ViewFilterCounts): number {
+		switch (this.viewFilter) {
+			case "has-image":
+				return counts["has-image"];
+			case "has-audio":
+				return counts["has-audio"];
+			case "has-video":
+				return counts["has-video"];
+			case "has-file":
+				return counts["has-file"];
+			default:
+				return counts["has-attachment"];
+		}
+	}
+
+	private refreshViewFilterCounts(): void {
+		if (!this.isAllViewsExpanded || !this.viewFiltersTreeEl || this.viewFiltersTreeEl.hidden) {
+			return;
+		}
+		const counts = computeViewFilterCounts(this.memos);
+		this.viewFiltersTreeEl.querySelectorAll<HTMLElement>(".memos-view-filter-button").forEach((buttonEl) => {
+			const id = buttonEl.dataset.viewFilter as MemosViewFilter | undefined;
+			const countEl = buttonEl.querySelector(".memos-view-filter-count");
+			if (!id || !countEl) return;
+			if (id === "has-attachment") {
+				countEl.textContent = String(this.getActiveAttachmentCount(counts));
+			} else if (id in counts) {
+				countEl.textContent = String(counts[id as keyof ViewFilterCounts]);
+			}
+		});
+	}
+
 	private updateViewFilterButtonStates(): void {
+		const counts = this.isAllViewsExpanded ? computeViewFilterCounts(this.memos) : null;
 		this.sidebarEl?.querySelectorAll(".memos-view-filter-button").forEach((buttonEl) => {
 			if (!(buttonEl instanceof HTMLElement)) {
 				return;
@@ -674,6 +813,10 @@ export class MemosView extends ItemView {
 				const labelEl = buttonEl.querySelector(".memos-view-filter-label");
 				if (labelEl) {
 					labelEl.textContent = this.getAttachmentFilterLabel();
+				}
+				const countEl = buttonEl.querySelector(".memos-view-filter-count");
+				if (countEl && counts) {
+					countEl.textContent = String(this.getActiveAttachmentCount(counts));
 				}
 			}
 		});
@@ -724,8 +867,14 @@ export class MemosView extends ItemView {
 					item.setChecked(true);
 				}
 				item.onClick(() => {
+					const statusChanged = this.statusFilter !== "all";
+					this.statusFilter = "all";
 					this.viewFilter = this.viewFilter === id ? "none" : id;
 					this.resetVisibleMemoCount();
+					if (statusChanged) {
+						this.updateStatusFilterButtonStates();
+						this.refreshSidebarTagTree();
+					}
 					this.updateViewFilterButtonStates();
 					this.closeSidebar();
 					this.renderFilteredMemoStream();
@@ -792,6 +941,9 @@ export class MemosView extends ItemView {
 	}
 
 	private updateStatusFilterButtonStates(): void {
+		this.contentEl.querySelectorAll<HTMLElement>(".memos-status-all-row").forEach((rowEl) => {
+			rowEl.toggleClass("is-active", this.statusFilter === "all");
+		});
 		this.contentEl.querySelectorAll<HTMLElement>(".memos-status-filter-button").forEach((buttonEl) => {
 			const filter = buttonEl.dataset.statusFilter;
 			const isActive = filter === this.statusFilter;
@@ -1757,6 +1909,7 @@ export class MemosView extends ItemView {
 				}
 			});
 		}
+		this.refreshViewFilterCounts();
 	}
 
 	private refreshSidebarTagTree(): void {

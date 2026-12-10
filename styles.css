@@ -245,6 +245,83 @@
 	margin-bottom: 8px;
 }
 
+.memos-status-all-group {
+	display: flex;
+	flex-direction: column;
+}
+
+.memos-status-all-row {
+	display: flex;
+	align-items: center;
+	border-radius: 8px;
+	padding-left: 6px;
+	color: var(--text-muted);
+	transition: background-color 120ms ease, color 120ms ease;
+}
+
+.memos-status-all-row:hover {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+.memos-status-all-row.is-active {
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+}
+
+.memos-status-all-toggle {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 28px;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	background: transparent !important;
+	box-shadow: none !important;
+	color: inherit !important;
+	cursor: pointer;
+	flex: 0 0 auto;
+	opacity: 0.85;
+	touch-action: manipulation;
+	transition: opacity 120ms ease, background-color 120ms ease;
+}
+
+.memos-status-all-toggle:hover {
+	opacity: 1;
+	background: rgba(127, 127, 127, 0.14) !important;
+}
+
+.memos-status-all-row.is-active .memos-status-all-toggle:hover {
+	background: rgba(255, 255, 255, 0.16) !important;
+}
+
+.memos-status-all-toggle svg {
+	width: 14px;
+	height: 14px;
+	transition: transform 160ms ease;
+}
+
+.memos-status-all-toggle.is-expanded svg {
+	transform: rotate(90deg);
+}
+
+.memos-status-all-row .memos-status-filter-button {
+	flex: 1 1 auto;
+	width: auto;
+	min-width: 0;
+	padding: 6px 8px 6px 4px;
+	background: transparent !important;
+	color: inherit !important;
+}
+
+.memos-status-all-row .memos-status-filter-button:hover,
+.memos-status-all-row .memos-status-filter-button.is-active {
+	background: transparent !important;
+	color: inherit !important;
+}
+
 .memos-status-filter-button {
 	display: flex;
 	align-items: center;
@@ -297,32 +374,45 @@
 
 .memos-status-filter-count {
 	font-size: 11px;
+	font-variant-numeric: tabular-nums;
 	color: var(--text-faint);
 }
 
-.memos-status-filter-button.is-active .memos-status-filter-count {
+.memos-status-filter-button.is-active .memos-status-filter-count,
+.memos-status-all-row.is-active .memos-status-filter-count {
 	color: var(--text-on-accent);
 }
 
 .memos-view-filters {
 	display: flex;
-	flex-wrap: wrap;
-	gap: 4px;
-	margin-bottom: 8px;
+	flex-direction: column;
+	gap: 2px;
+	margin: 4px 0 6px 16px;
+	padding-left: 10px;
+	border-left: 1px solid var(--background-modifier-border);
+}
+
+.memos-view-filters[hidden] {
+	display: none;
 }
 
 .memos-view-filter-button {
-	display: inline-flex;
+	display: flex;
 	align-items: center;
-	gap: 5px;
-	padding: 4px 8px;
+	justify-content: space-between;
+	gap: 8px;
+	width: 100%;
+	padding: 5px 8px;
 	border: 0;
-	border-radius: 8px;
+	border-radius: 7px;
 	background: transparent !important;
 	box-shadow: none !important;
 	color: var(--text-muted);
 	cursor: pointer;
-	font-size: 12px;
+	font-size: 12.5px;
+	text-align: left;
+	touch-action: manipulation;
+	transition: background-color 120ms ease, color 120ms ease;
 }
 
 .memos-view-filter-button:hover {
@@ -331,8 +421,16 @@
 }
 
 .memos-view-filter-button.is-active {
-	background: var(--interactive-accent) !important;
-	color: var(--text-on-accent) !important;
+	background: color-mix(in srgb, var(--interactive-accent) 14%, transparent) !important;
+	color: var(--interactive-accent) !important;
+	font-weight: 500;
+}
+
+.memos-view-filter-main {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	min-width: 0;
 }
 
 .memos-view-filter-icon {
@@ -347,6 +445,23 @@
 .memos-view-filter-icon svg {
 	width: 13px;
 	height: 13px;
+}
+
+.memos-view-filter-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.memos-view-filter-count {
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	color: var(--text-faint);
+	flex: 0 0 auto;
+}
+
+.memos-view-filter-button.is-active .memos-view-filter-count {
+	color: var(--interactive-accent);
 }
 
 .memos-filters-heading {
@@ -2428,6 +2543,7 @@ body.is-mobile .memos-inline-editor-tools .memos-tool-divider {
 /* ===== 可访问性增强 ===== */
 
 /* 键盘焦点指示:为所有 outline:none 的交互元素提供可见焦点环 */
+.memos-status-all-toggle:focus-visible,
 .memos-status-filter-button:focus-visible,
 .memos-view-filter-button:focus-visible,
 .memos-filter-item:focus-visible,
@@ -3102,6 +3218,21 @@ body.is-mobile .memos-sidebar {
 	.memos-filter-chip {
 		min-height: 28px;
 		padding: 4px 10px;
+	}
+
+	.memos-status-all-toggle {
+		width: 28px;
+		height: 34px;
+	}
+
+	.memos-view-filters {
+		margin-left: 18px;
+	}
+
+	.memos-view-filter-button {
+		min-height: 34px;
+		padding: 6px 10px;
+		font-size: 13px;
 	}
 
 	.memos-main-body {

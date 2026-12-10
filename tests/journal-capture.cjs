@@ -397,3 +397,134 @@ test('styles.css keeps mobile stream, back-to-top, and sidebar drawer clear of O
   assert.match(css, /body\.is-mobile\s+\.memos-sidebar\s*\{[^}]*padding-bottom:\s*calc\(88px\s*\+\s*env\(safe-area-inset-bottom\)\)/);
   assert.doesNotMatch(css, /\.memos-main-body\s*\{\s*padding-bottom:\s*max\(20px/);
 });
+
+test('computeViewFilterCounts tallies active entries in one pass and skips archived/deleted', () => {
+  const { computeViewFilterCounts } = load('src/memos/core/viewModel.ts');
+  const now = new Date(2026, 11, 10, 12, 0, 0); // Thursday 2026-12-10
+  const memos = [
+    { id: '1', dayKey: '2026-12-10', content: '- [ ] Finish [[Spec]] ![[photo.png]]', tags: ['#work'], archivedAt: '', deletedAt: '' },
+    { id: '2', dayKey: '2026-12-08', content: 'Audio note ![[clip.m4a]] https://example.com', tags: [], archivedAt: '', deletedAt: '' },
+    { id: '3', dayKey: '2026-11-01', content: 'Old video ![[demo.mp4]] and ![[doc.pdf]]', tags: ['#media'], archivedAt: '', deletedAt: '' },
+    { id: '3b', dayKey: '2026-10-01', content: 'Plain note without links or embeds', tags: [], archivedAt: '', deletedAt: '' },
+    { id: '4', dayKey: '2026-12-10', content: '- [x] Archived ![[skip.png]] https://skip.test', tags: ['#skip'], archivedAt: '2026-12-10', deletedAt: '' },
+    { id: '5', dayKey: '2026-12-10', content: '- [ ] Deleted', tags: ['#del'], archivedAt: '', deletedAt: '2026-12-10' },
+  ];
+  const counts = computeViewFilterCounts(memos, now);
+  assert.deepEqual({ ...counts }, {
+    today: 1,
+    week: 2,
+    todo: 1,
+    tagged: 2,
+    'has-link': 3,
+    'has-attachment': 3,
+    'has-image': 1,
+    'has-audio': 1,
+    'has-video': 1,
+    'has-file': 1,
+  });
+});
+
+test('collapsible All sub-filters stay lazy until expanded and share structure in Journal mode', () => {
+  const viewModel = load('src/memos/core/viewModel.ts');
+  class Component {
+    addChild(c) { return c; }
+    removeChild(c) { return c; }
+    unload() {}
+  }
+  const makeEl = (tag, opts = {}) => {
+    const el = {
+      tag,
+      cls: opts.cls ?? '',
+      textContent: opts.text ?? '',
+      attrs: { ...(opts.attr ?? {}) },
+      dataset: {},
+      children: [],
+      hidden: false,
+      listeners: {},
+      createDiv(o) { const c = makeEl('div', o); this.children.push(c); return c; },
+      createEl(t, o) { const c = makeEl(t, o); this.children.push(c); return c; },
+      createSpan(o) { const c = makeEl('span', o); this.children.push(c); return c; },
+      empty() { this.children = []; },
+      addEventListener(ev, fn) { (this.listeners[ev] ??= []).push(fn); },
+      setAttribute(k, v) { this.attrs[k] = v; },
+      toggleClass(name, on) {
+        const set = new Set(this.cls.split(/\s+/).filter(Boolean));
+        if (on) set.add(name); else set.delete(name);
+        this.cls = [...set].join(' ');
+      },
+      querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; },
+      querySelectorAll(sel) {
+        const clsName = sel.startsWith('.') ? sel.slice(1) : '';
+        const out = [];
+        const walk = (node) => {
+          for (const child of node.children) {
+            if (clsName && child.cls.split(/\s+/).includes(clsName)) out.push(child);
+            walk(child);
+          }
+        };
+        walk(this);
+        return out;
+      },
+    };
+    for (const [k, v] of Object.entries(el.attrs)) {
+      if (k.startsWith('data-')) {
+        const key = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+        el.dataset[key] = v;
+      }
+    }
+    return el;
+  };
+  const obsidian = {
+    TFile,
+    TFolder,
+    ItemView: Component,
+    Component,
+    Platform: { isPhone: false },
+    setIcon() {},
+  };
+  const { MemosView } = load('src/memos/ui/memosView.ts', {
+    obsidian,
+    '../../i18n': { t: (k) => k },
+    '../core/viewModel': viewModel,
+    '../core/journalCapture': journalCapture,
+    './voiceRecorder': { VoiceRecorder: class { cancel() {} } },
+    './memoDisclosure': { memoDisclosureKey: (m) => m.id },
+  });
+
+  const view = new MemosView(null, { settings: { defaultSourceMode: 'journal' } });
+  view.memos = [
+    { id: 'j1', kind: 'journal', dayKey: '2026-12-10', content: '- [ ] Task [[Note]]', tags: ['#ai'], archivedAt: '', deletedAt: '' },
+  ];
+  const sidebar = makeEl('div');
+  view.sidebarEl = sidebar;
+  view.contentEl = sidebar;
+  view.renderStatusFilters(sidebar, { all: 1, active: 1, archived: 0, deleted: 0 });
+
+  // Journal mode shows collapsible All, omits Archived & Deleted
+  const statusBtns = sidebar.querySelectorAll('.memos-status-filter-button');
+  assert.equal(statusBtns.length, 1);
+  assert.equal(statusBtns[0].dataset.statusFilter, 'all');
+
+  // Collapsed by default -> zero sub-filter DOM nodes
+  const tree = sidebar.querySelector('.memos-view-filters');
+  assert.equal(tree.hidden, true);
+  assert.equal(tree.children.length, 0);
+
+  // Expanding lazily populates all 6 sub-filters with counts
+  view.toggleAllViewsExpanded(true);
+  assert.equal(tree.hidden, false);
+  assert.equal(tree.children.length, 6);
+  const countMap = Object.fromEntries(tree.children.map((btn) => [
+    btn.dataset.viewFilter,
+    btn.querySelector('.memos-view-filter-count').textContent,
+  ]));
+  assert.equal(countMap.todo, '1');
+  assert.equal(countMap.tagged, '1');
+  assert.equal(countMap['has-link'], '1');
+  assert.equal(countMap['has-attachment'], '0');
+
+  // Collapsing clears DOM nodes cleanly
+  view.toggleAllViewsExpanded(false);
+  assert.equal(tree.hidden, true);
+  assert.equal(tree.children.length, 0);
+});
