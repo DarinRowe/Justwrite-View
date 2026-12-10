@@ -92,10 +92,16 @@ Status markers (archived, deleted, pinned) are stored inline using Obsidian's pr
 
 ## Installation
 
-### Build and install
+### From GitHub Releases (recommended)
 
-This renamed fork is installed from this repository. Build with `npm ci && npm run build`,
-then copy `main.js`, `styles.css`, and `manifest.json` to
+1. Download `main.js`, `manifest.json`, and `styles.css` (or `justwrite-view.zip`) from the [latest release](https://github.com/DarinRowe/Justwrite-View/releases/latest).
+2. Place `main.js`, `manifest.json`, and `styles.css` into `<vault>/.obsidian/plugins/justwrite-view/`.
+3. Reload Obsidian and enable **Justwrite-View** in Community plugins.
+   You can also install and update automatically via [BRAT](https://github.com/TfTHacker/obsidian42-brat) using `DarinRowe/Justwrite-View`.
+
+### Build from source
+
+Build with `npm ci && npm run build`, then copy `main.js`, `styles.css`, and `manifest.json` to
 `<vault>/.obsidian/plugins/justwrite-view/`. Enable **Justwrite-View** in Community plugins.
 Keep an existing `data.json` when updating. The internal plugin ID is `justwrite-view`.
 
@@ -119,12 +125,12 @@ npm run dev
 - `npm run dev` — Start esbuild in watch mode
 - `npm run build` — Production build
 
-## Support
+## Acknowledgements
 
-If you find this plugin helpful, consider supporting the author:
+Justwrite-View is forked from [Memos View](https://github.com/likemuuxi/obsidian-memos-view) by [Muuxi](https://github.com/likemuuxi). If you appreciate the original upstream work, you can support the original author:
 
 <a href="https://ko-fi.com/muuxi" target="_blank">
-  <img src="https://img.shields.io/badge/Ko--fi-Support-orange?logo=ko-fi&logoColor=white" alt="Ko-fi">
+  <img src="https://img.shields.io/badge/Ko--fi-Support%20Muuxi-orange?logo=ko-fi&logoColor=white" alt="Ko-fi">
 </a>
 
 ## License
