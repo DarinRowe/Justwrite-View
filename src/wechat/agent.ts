@@ -4,6 +4,7 @@
  */
 
 import { TFile } from "obsidian";
+import { removeCapturedMemo, type CapturedMemo } from "../memos/core/memoCapture";
 import type MemosViewPlugin from "../main";
 import { isZhLocale } from "../i18n";
 import { clipWechatArticle } from "./articleClipper";
@@ -32,7 +33,7 @@ function escapeRegExp(input: string): string {
 
 export class WechatAgent {
 	/** 最近一次写入的 memo（供「撤回」定位）。 */
-	private lastMemo: { filePath: string; payload: string } | null = null;
+	private lastMemo: CapturedMemo | null = null;
 
 	constructor(private ctx: WechatAgentContext) {}
 
@@ -228,15 +229,15 @@ export class WechatAgent {
 			return tr("没有可撤回的记录", "Nothing to undo");
 		}
 		try {
-			const raw = await plugin.app.vault.cachedRead(file);
-			if (!raw.includes(last.payload)) {
-				this.lastMemo = null;
-				return tr("该记录已被修改，无法撤回", "The memo was modified, cannot undo");
-			}
-			const next = raw.replace(last.payload, "").replace(/\n{3,}/g, "\n\n");
-			plugin.suppressVaultRefresh(file.path);
-			await plugin.app.vault.modify(file, next);
-			this.lastMemo = null;
+			let removed = false;
+			await plugin.app.vault.process(file, raw => {
+				const next = removeCapturedMemo(raw, last);
+				removed = next !== null;
+				return next ?? raw;
+			});
+			if (this.lastMemo === last) this.lastMemo = null;
+			if (!removed) return tr("该记录已变更或不唯一，无法撤回", "Cannot undo: the memo changed or is ambiguous");
+			plugin.invalidateMemoFile(file.path);
 			await plugin.refreshAllMemosViews();
 			return tr("已撤回上一条记录", "The last memo was removed");
 		} catch (err) {

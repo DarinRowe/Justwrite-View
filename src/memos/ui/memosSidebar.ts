@@ -14,9 +14,6 @@ import { MemosView } from "./memosView";
  * 仅通过 forceCompactLayout 切换布局,并覆盖视图标识。
  */
 export class MemosSidebarView extends MemosView {
-	/** 是否正在锁定滚动到底部(覆盖异步分批渲染) */
-	private isPinnedToBottom = false;
-
 	constructor(leaf: WorkspaceLeaf, plugin: MemosViewPlugin) {
 		super(leaf, plugin);
 		this.forceCompactLayout = true;
@@ -49,33 +46,17 @@ export class MemosSidebarView extends MemosView {
 		}
 	}
 
-	/**
-	 * 将容器锁定在底部:每帧直接设置 scrollTop,覆盖异步分批渲染
-	 * (setTimeout 批次 + await MarkdownRenderer),
-	 * 不产生滚动动画,避免"先跳顶再滚回"的闪烁。
-	 */
+	/** Follow async layout changes without polling every frame. */
 	private pinScrollToBottom(): void {
 		const container = this.memoStreamContainerEl;
 		if (!container) {
 			return;
 		}
 
-		this.isPinnedToBottom = true;
-		// 立即同步设置,确保在浏览器下一次绘制前就到位
-		container.scrollTop = container.scrollHeight;
-
-		let frames = 0;
-		const maxFrames = 60; // ~1s,覆盖大量卡片的异步分批渲染
-		const pin = (): void => {
-			if (!this.isPinnedToBottom || frames >= maxFrames) {
-				this.isPinnedToBottom = false;
-				return;
-			}
-			container.scrollTop = container.scrollHeight;
-			frames++;
-			this.scheduleFrame(pin);
-		};
-		this.scheduleFrame(pin);
+		this.trackMemoStreamLayout(() => {
+			const bottom = Math.max(0, container.scrollHeight - container.clientHeight);
+			if (Math.abs(container.scrollTop - bottom) > 1) container.scrollTop = bottom;
+		});
 	}
 
 	protected createBackToTopButton(parentEl: HTMLElement, bodyEl: HTMLElement): HTMLButtonElement {

@@ -2,6 +2,7 @@ import esbuild from "esbuild";
 import process from "process";
 import { builtinModules } from 'node:module';
 import fs from "node:fs/promises";
+import { brotliCompressSync } from "node:zlib";
 
 const banner =
 `/*
@@ -19,6 +20,10 @@ const prod = (process.argv[2] === "production");
 const silkWasmUrlPatch = {
 	name: "silk-wasm-url-patch",
 	setup(build) {
+		build.onLoad({ filter: /silk-wasm[\\/]lib[\\/]silk\.wasm$/ }, async ({ path }) => ({
+			contents: brotliCompressSync(await fs.readFile(path)).toString("base64"),
+			loader: "text",
+		}));
 		build.onLoad({ filter: /silk-wasm[\\/]lib[\\/]index\.mjs$/ }, async (args) => {
 			const contents = await fs.readFile(args.path, "utf8");
 			const needle = 'new URL("silk.wasm",import.meta.url).href';
@@ -59,8 +64,6 @@ const context = await esbuild.context({
 		...builtinModules],
 	format: "cjs",
 	target: "es2018",
-	// .wasm 文件内联为 base64 文本（供 silk.ts 生成 blob URL）
-	loader: { ".wasm": "base64" },
 	plugins: [silkWasmUrlPatch],
 	logLevel: "info",
 	sourcemap: prod ? false : "inline",

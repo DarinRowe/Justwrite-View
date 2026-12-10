@@ -1,5 +1,6 @@
 import type { WechatSettings } from "../wechat/types";
 
+// Stable workspace compatibility keys, independent of the new plugin manifest ID.
 export const VIEW_TYPE_MEMOS = "memos-view";
 export const VIEW_TYPE_MEMOS_SIDEBAR = "memos-view-sidebar";
 

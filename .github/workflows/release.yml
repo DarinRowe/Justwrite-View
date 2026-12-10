@@ -6,7 +6,7 @@ on:
       - "*"
 
 env:
-  PLUGIN_NAME: memos-view # Change this to match the id of your plugin.
+  PLUGIN_NAME: justwrite-view
 
 jobs:
   build:

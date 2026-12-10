@@ -107,3 +107,15 @@ test('date-only memo keeps its unknown time through reads and edits',()=>{
  const memo=p.parseDailyNoteToMemos(file,'## Memos\n'+raw,'HH:mm','Memos')[0];
  assert.equal(memo.createdLabel,'--:--');assert.equal(memo.dayKey,'2026-12-09');
 });
+test('bulk removal validates duplicates, mixed sections and stale markers before writing',()=>{
+ const mark='20261209150000';
+ const block=p.serializeMemoBlock('same','12:00',{deletedAt:mark});
+ const live=p.serializeMemoBlock('same','12:00');
+ const raw='## A\n'+live+'\n## B\n'+block+'\n### Child\n'+p.serializeMemoBlock('other','15:00',{deletedAt:mark});
+ const selected=p.parseDailyNoteToMemos(file,raw,'HH:mm','B');
+ const result=writer.removeMarkedMemoContent(raw,[...selected,selected[0]],'HH:mm');
+ assert.ok(result.includes('## A\n'+live));assert.equal(p.parseDailyNoteToMemos(file,result,'HH:mm','B').length,0);
+ assert.equal(writer.removeMarkedMemoContent(raw+'\n'+live,selected,'HH:mm'),null);
+ assert.equal(writer.removeMarkedMemoContent(raw,[{...selected[0],deletedAt:'changed'}],'HH:mm'),null);
+ assert.equal(writer.removeMarkedMemoContent(raw,[{...selected[0],sourceSection:'## Missing'}],'HH:mm'),null);
+});

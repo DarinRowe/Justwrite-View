@@ -1,10 +1,11 @@
-# Memos View
+# Justwrite-View
 
 A [flomo](https://flomoapp.com/)-inspired memos stream plugin for [Obsidian](https://obsidian.md). It turns your daily notes (or yearly files) into a beautiful, searchable, and filterable memo timeline — all stored locally in your vault as plain Markdown.
 
-![Obsidian Downloads](https://img.shields.io/badge/dynamic/json?logo=obsidian&color=%23483699&query=%24%5B%22memos-view%22%5D.downloads&url=https%3A%2F%2Fraw.githubusercontent.com%2Fobsidianmd%2Fobsidian-releases%2Fmaster%2Fcommunity-plugin-stats.json)
 
-## Personal long-memo build
+Based on [Memos View](https://github.com/likemuuxi/obsidian-memos-view), with upstream attribution and license retained.
+
+## Long-memo build
 
 This fork adds 320px memo previews with in-place expansion, a compact composer on desktop,
 and an optional capture time zone. Markdown storage remains compatible with upstream.
@@ -13,10 +14,9 @@ read heading `Memos`, store heading `Memos`, and timestamp format `HH:mm`. The c
 use the explicit `--:--` timestamp and display “Time not recorded”; they never acquire a fabricated time.
 
 Build with `npm ci && npm run build`; run regression tests with `npm test`. Install only
-`main.js`, `manifest.json` and `styles.css` into `.obsidian/plugins/memos-view/`, then reload
-the plugin. Keep local `data.json`; the official community update can replace custom code,
-so reinstall from this fork when updating the custom build. The plugin ID stays `memos-view`;
-load one build at a time.
+`main.js`, `manifest.json` and `styles.css` into `.obsidian/plugins/justwrite-view/`, then reload
+the plugin. Keep local `data.json` when updating this build. The plugin ID is
+`justwrite-view`; see the migration instructions below before replacing an older build.
 
 Includes fixes for heading-filtered edit targets, exact heading matching, bulk deletion
 offsets and draft retention after failed saves. UI-only disclosure does not modify memo files.
@@ -92,18 +92,22 @@ Status markers (archived, deleted, pinned) are stored inline using Obsidian's pr
 
 ## Installation
 
-### From Obsidian Community Plugins
+### Build and install
 
-1. Open **Settings → Community plugins**
-2. Disable **Restricted mode** if prompted
-3. Click **Browse** and search for "Memos View"
-4. Click **Install**, then **Enable**
+This renamed fork is installed from this repository. Build with `npm ci && npm run build`,
+then copy `main.js`, `styles.css`, and `manifest.json` to
+`<vault>/.obsidian/plugins/justwrite-view/`. Enable **Justwrite-View** in Community plugins.
+Keep an existing `data.json` when updating. The internal plugin ID is `justwrite-view`.
 
-### Manual installation
+### Upgrade from the old `memos-view` ID
 
-1. Download `main.js`, `styles.css`, and `manifest.json` from the [latest release](https://github.com/likemuuxi/obsidian-memos-view/releases)
-2. Copy them to `<vault>/.obsidian/plugins/memos-view/`
-3. Enable the plugin in **Settings → Community plugins**
+1. Back up `.obsidian/plugins/memos-view/` and your Obsidian configuration.
+2. Disable the old plugin, leaving its `data.json` in place for the first new-plugin load.
+3. Install this build into `.obsidian/plugins/justwrite-view/` and enable **Justwrite-View**.
+4. If the new plugin has no `data.json`, it copies the complete old settings and any WeChat receive state once. Existing new settings always take priority; invalid settings are preserved and reported instead of overwritten.
+5. Check the memo folder and existing entries, then archive the disabled old plugin folder outside `.obsidian/plugins/`.
+
+No Markdown or attachments are moved or rewritten. View-type identifiers remain stable so saved workspace tabs/sidebar layouts continue to open. Plugin command IDs now start with `justwrite-view:`; custom shortcuts or command links that use `memos-view:` must be migrated to the corresponding new prefix. Never enable the old and new plugin simultaneously.
 
 ## Development
 

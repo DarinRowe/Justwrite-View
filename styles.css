@@ -1262,6 +1262,20 @@ body.is-mobile .memos-inline-editor-input {
 	border: 1px solid var(--interactive-accent);
 }
 
+.memos-card.is-editing {
+	border-color: color-mix(in srgb, var(--interactive-accent) 55%, var(--background-modifier-border));
+	background: var(--background-primary);
+	box-shadow: none;
+}
+
+.memos-card.is-editing:focus-within {
+	border-color: var(--interactive-accent);
+}
+
+.memos-card.is-editing .memos-card-meta {
+	margin-bottom: 12px;
+}
+
 .memos-empty {
 	padding: 32px 16px;
 	text-align: center;
@@ -1348,11 +1362,15 @@ body.is-mobile .memos-inline-editor-input {
 	word-break: break-word;
 }
 
-.memos-card-content > :first-child {
+.memos-markdown-body {
+	display: flow-root;
+}
+
+.memos-markdown-body > :first-child {
 	margin-top: 0;
 }
 
-.memos-card-content > :last-child {
+.memos-markdown-body > :last-child {
 	margin-bottom: 0;
 }
 
@@ -1371,36 +1389,53 @@ body.is-mobile .memos-inline-editor-input {
 .memos-inline-editor {
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
+	gap: 16px;
+	min-width: 0;
 }
 
-.memos-inline-editor-input {
+.memos-inline-editor textarea.memos-inline-editor-input {
+	display: block;
+	box-sizing: border-box;
 	width: 100%;
+	max-width: 100%;
 	min-height: 200px;
-	padding: 0;
+	max-height: min(52vh, 560px);
+	padding: 0 4px 8px 0;
 	resize: none;
+	overflow-y: auto;
+	border: 0 !important;
+	outline: none !important;
 	/* 覆盖移动端默认 textarea 圆角,避免内容按圆角曲线被裁剪遮挡文字 */
 	border-radius: 0;
 	background: transparent !important;
 	box-shadow: none !important;
 	font: inherit;
-	line-height: 1.6;
+	line-height: 1.75;
 	color: var(--text-normal) !important;
+	caret-color: var(--interactive-accent);
 }
 
-.memos-inline-editor-input:focus {
-	outline: none;
+body.is-mobile .memos-inline-editor textarea.memos-inline-editor-input {
+	min-height: 120px;
+	max-height: 35vh;
 }
 
-.memos-inline-editor-input.is-hidden {
+.memos-inline-editor textarea.memos-inline-editor-input.is-hidden {
 	display: none;
 }
 
 .memos-inline-editor-preview {
 	display: none;
 	min-height: 200px;
-	padding: 8px 0;
+	max-height: min(52vh, 560px);
+	overflow-y: auto;
+	padding: 0 4px 8px 0;
 	line-height: 1.6;
+}
+
+body.is-mobile .memos-inline-editor-preview {
+	min-height: 120px;
+	max-height: 35vh;
 }
 
 .memos-inline-editor-preview.is-visible {
@@ -1409,9 +1444,12 @@ body.is-mobile .memos-inline-editor-input {
 
 .memos-inline-editor-footer {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
-	gap: 8px;
+	gap: 12px;
+	padding-top: 12px;
+	border-top: 1px solid var(--background-modifier-border);
 }
 
 .memos-inline-editor-tools,
@@ -1421,14 +1459,32 @@ body.is-mobile .memos-inline-editor-input {
 	gap: 6px;
 }
 
+.memos-inline-editor-tools {
+	flex-wrap: wrap;
+	min-width: 0;
+}
+
+.memos-inline-editor-actions {
+	margin-left: auto;
+	flex-shrink: 0;
+}
+
+.memos-inline-editor-tools .memos-tool-button {
+	width: 32px;
+	height: 32px;
+}
+
 .memos-inline-editor-count {
-	font-size: 11px;
-	color: var(--text-faint);
+	margin-right: 6px;
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	color: var(--text-muted);
 }
 
 .memos-inline-editor-cancel,
 .memos-inline-editor-submit {
-	padding: 4px 8px;
+	min-height: 32px;
+	padding: 6px 12px;
 	border: 0;
 	border-radius: 6px;
 	box-shadow: none !important;
@@ -1437,11 +1493,12 @@ body.is-mobile .memos-inline-editor-input {
 }
 
 .memos-inline-editor-cancel {
-	background: var(--background-modifier-hover) !important;
+	background: transparent !important;
 	color: var(--text-muted) !important;
 }
 
 .memos-inline-editor-cancel:hover {
+	background: var(--background-modifier-hover) !important;
 	color: var(--text-normal) !important;
 }
 
@@ -1449,11 +1506,26 @@ body.is-mobile .memos-inline-editor-input {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	padding: 4px 12px;
+	padding: 6px 16px;
 	background: var(--interactive-accent) !important;
 	color: var(--text-on-accent) !important;
 	font-size: 12px;
 	font-weight: 500;
+}
+
+body.is-mobile .memos-inline-editor-tools .memos-tool-button,
+body.is-mobile .memos-inline-editor-cancel,
+body.is-mobile .memos-inline-editor-submit {
+	min-width: 44px;
+	min-height: 44px;
+}
+
+body.is-mobile .memos-inline-editor-tools {
+	gap: 4px;
+}
+
+body.is-mobile .memos-inline-editor-tools .memos-tool-divider {
+	display: none;
 }
 
 .memos-tag {

@@ -6,10 +6,8 @@
  * 懒加载依赖：加载失败或解码失败时调用方回退保留原始 .silk。
  */
 
-// esbuild 把 wasm 以 base64 文本内联进 main.js（loader: {".wasm": "base64"}），
-// 因为 silk-wasm 自带的 new URL(..., import.meta.url) 定位在 CJS bundle 中不可用
-// （构建时已把该表达式改写为读取 globalThis.__SILK_WASM_URL__）。
-import silkWasmBase64 from "silk-wasm/lib/silk.wasm";
+// This desktop-only codec is compressed at build time and inflated on first use.
+import compressedSilkWasm from "silk-wasm/lib/silk.wasm";
 
 /** 微信语音标准采样率。 */
 const SILK_SAMPLE_RATE = 24_000;
@@ -22,7 +20,9 @@ function ensureSilkWasmUrl(): void {
 	if (globalScope.__SILK_WASM_URL__) {
 		return;
 	}
-	const bytes = Uint8Array.from(atob(silkWasmBase64), (ch) => ch.charCodeAt(0));
+	// eslint-disable-next-line @typescript-eslint/no-require-imports -- Keep Node built-ins off the mobile startup path.
+	const { brotliDecompressSync } = require("zlib") as typeof import("zlib");
+	const bytes = brotliDecompressSync(Buffer.from(compressedSilkWasm, "base64"));
 	globalScope.__SILK_WASM_URL__ = URL.createObjectURL(
 		new Blob([bytes], { type: "application/wasm" }),
 	);
@@ -76,7 +76,7 @@ export async function silkToWav(silk: Buffer): Promise<Buffer | null> {
 	try {
 		ensureSilkWasmUrl();
 		const { decode } = await import("silk-wasm");
-		const result = await decode(new Uint8Array(silk), SILK_SAMPLE_RATE);
+		const result = await decode(silk, SILK_SAMPLE_RATE);
 		if (!result?.data?.length) {
 			return null;
 		}

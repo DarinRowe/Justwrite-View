@@ -7,7 +7,21 @@ const TOP_LEVEL_LIST_ITEM_PATTERN = /^[-*+]\s+/m;
 const STATUS_MARKER_PATTERN = /\[(deleted|archived|pinned)::(\d{14})\]/gi;
 
 export function normalizeMemoBody(value: string): string {
-	return trimEmptyLines(value.replace(/\r\n/g, "\n").split("\n")).join("\n");
+	const body = value.replace(/\r\n/g, "\n");
+	let start = 0;
+	let end = body.length;
+	while (start < end) {
+		const newline = body.indexOf("\n", start);
+		const lineEnd = newline < 0 ? end : newline;
+		if (body.slice(start, lineEnd).trim()) break;
+		start = lineEnd + 1;
+	}
+	while (end > start) {
+		const lineStart = body.lastIndexOf("\n", end - 1) + 1;
+		if (body.slice(lineStart, end).trim()) break;
+		end = lineStart - 1;
+	}
+	return body.slice(start, end);
 }
 
 export type MemoStatusKey = "deleted" | "archived" | "pinned";
@@ -29,147 +43,76 @@ export function parseDailyNoteToMemos(file: TFile, content: string, timestampFor
 	const { body } = splitFrontmatter(content);
 	const normalizedBody = normalizeMemoBody(body);
 	if (!normalizedBody) return [];
-	const section = readHeading?.trim() ? findHeadingSection(normalizedBody, readHeading.trim()) : null;
-	if (readHeading?.trim() && !section) return [];
-
+	const heading = readHeading?.trim();
+	const sourceSection = heading ? (heading.startsWith("#") ? heading : "## " + heading) : undefined;
+	const section = sourceSection ? findHeadingSection(normalizedBody, sourceSection) : null;
+	if (sourceSection && !section) return [];
 	const fileDayTimestamp = getFileDayTimestamp(file);
 	const dayKey = formatDayKey(fileDayTimestamp);
 	const bodyLineOffset = getBodyLineOffset(content);
-	const blocks = getMemoBlockRanges(content)
-		.map((block, sourceIndex) => {
-			if (section && (block.start < section.headingEnd || block.start >= section.end)) return null;
-			const parsedBlock = parseMemoBlock(block.raw, timestampFormat);
-			if (!parsedBlock) {
-				return null;
-			}
-
-			const createdAt = createMemoTimestamp(fileDayTimestamp, parsedBlock.timestampLabel);
-			return {
-				sourceIndex,
-				sourceLine: bodyLineOffset + block.line,
-				content: parsedBlock.content,
-				timestampLabel: parsedBlock.timestampLabel,
-				createdAt,
-				deletedAt: parsedBlock.deletedAt,
-				archivedAt: parsedBlock.archivedAt,
-				pinnedAt: parsedBlock.pinnedAt,
-			};
-		})
-		.filter(
-			(
-				block,
-			): block is {
-				sourceIndex: number;
-				sourceLine: number;
-				content: string;
-				timestampLabel: string;
-				createdAt: number;
-				deletedAt: string | null;
-				archivedAt: string | null;
-				pinnedAt: string | null;
-			} => Boolean(block),
-		);
-
-	return blocks.map((block, index) => ({
-		id: `${file.path}::${index}`,
-		content: block.content,
-		sourcePath: file.path,
-		sourceSection: readHeading?.trim() ? (readHeading.trim().startsWith("#") ? readHeading.trim() : `## ${readHeading.trim()}`) : undefined,
-		sourceBasename: file.basename,
-		sourceIndex: block.sourceIndex,
-		sourceLine: block.sourceLine,
-		tags: extractTags(block.content),
-		createdAt: block.createdAt,
-		createdLabel: block.timestampLabel,
-		updatedAt: file.stat.mtime,
-		dayKey,
-		deletedAt: block.deletedAt,
-		archivedAt: block.archivedAt,
-		pinnedAt: block.pinnedAt,
-	}));
+	const memos: MemoEntry[] = [];
+	for (const [sourceIndex, range] of getNormalizedMemoBlockRanges(section ? normalizedBody.slice(0, section.end) : normalizedBody).entries()) {
+		if (section && range.start < section.headingEnd) continue;
+		const block = parseMemoBlock(range.raw, timestampFormat);
+		if (!block) continue;
+		memos.push({
+			id: file.path + "::" + memos.length,
+			sourcePath: file.path, sourceSection, sourceBasename: file.basename, sourceIndex,
+			sourceLine: bodyLineOffset + range.line,
+			content: block.content, tags: extractTags(block.content),
+			createdAt: createMemoTimestamp(fileDayTimestamp, block.timestampLabel), createdLabel: block.timestampLabel,
+			updatedAt: file.stat.mtime, dayKey,
+			deletedAt: block.deletedAt, archivedAt: block.archivedAt, pinnedAt: block.pinnedAt,
+		});
+	}
+	return memos;
 }
 
-const YEARLY_DAY_HEADING = /^## (\d{4})-(\d{2})-(\d{2})/;
+export function yearlyHeadingDay(heading: string): string | undefined {
+	return /^## (\d{4}-\d{2}-\d{2})(?=\s|$)/.exec(heading)?.[1];
+}
 
 export function parseYearlyNoteToMemos(file: TFile, content: string, timestampFormat: string): MemoEntry[] {
-	const { body } = splitFrontmatter(content);
-	const normalizedBody = normalizeMemoBody(body);
-	if (!normalizedBody) {
-		return [];
-	}
-
-	const sections: Array<{ dayKey: string; dayTimestamp: number; text: string; startLine: number; heading: string }> = [];
-	const lines = normalizedBody.split("\n");
-	let currentDayKey = "";
-	let currentHeading = "";
-	let currentDayTimestamp = 0;
-	let currentStartLine = 0;
-	let currentLines: string[] = [];
-
-	const flushSection = (endLine: number): void => {
-		if (currentDayKey && currentLines.length) {
-			sections.push({
-				dayKey: currentDayKey,
-				heading: currentHeading,
-				dayTimestamp: currentDayTimestamp,
-				text: currentLines.join("\n"),
-				startLine: currentStartLine,
+	const body = normalizeMemoBody(splitFrontmatter(content).body);
+	const lineOffset = getBodyLineOffset(content);
+	const entries: MemoEntry[] = [];
+	let day: { key: string; stamp: number; heading: string; start: number; firstLine: number } | undefined;
+	const finish = (end: number) => {
+		if (!day) return;
+		for (const range of getNormalizedMemoBlockRanges(body.slice(day.start, end))) {
+			const parsed = parseMemoBlock(range.raw, timestampFormat);
+			if (!parsed) continue;
+			const index = entries.length;
+			entries.push({
+				id: file.path + "::" + index, sourceIndex: index, sourcePath: file.path, sourceBasename: file.basename,
+				sourceLine: lineOffset + day.firstLine + range.line, sourceSection: day.heading,
+				content: parsed.content, tags: extractTags(parsed.content), dayKey: day.key,
+				createdAt: createMemoTimestamp(day.stamp, parsed.timestampLabel), createdLabel: parsed.timestampLabel,
+				updatedAt: file.stat.mtime, deletedAt: parsed.deletedAt, archivedAt: parsed.archivedAt, pinnedAt: parsed.pinnedAt,
 			});
 		}
-		currentStartLine = endLine + 1;
-		currentLines = [];
 	};
-
-	for (let i = 0; i < lines.length; i++) {
-		const line = lines[i] ?? "";
-		const headingMatch = line.match(YEARLY_DAY_HEADING);
-		if (headingMatch) {
-			flushSection(i);
-			const [, year, month, day] = headingMatch;
-			currentDayKey = `${year}-${month}-${day}`;
-			currentHeading = line.trimEnd();
-			currentDayTimestamp = new Date(`${year}-${month}-${day}T00:00:00`).getTime();
-		} else {
-			currentLines.push(line);
-		}
+	for (const h of documentHeadings(body)) {
+		if (h.level > 2) continue;
+		finish(h.offset);
+		const key = yearlyHeadingDay(h.name);
+		day = key ? { key, stamp: new Date(key + "T00:00:00").getTime(), heading: h.name, start: h.after, firstLine: h.line + 1 } : undefined;
 	}
-	flushSection(lines.length);
+	finish(body.length);
+	return entries;
+}
 
-	const bodyLineOffset = getBodyLineOffset(content);
-	let globalSourceIndex = 0;
-	const allMemos: MemoEntry[] = [];
-
-	for (const section of sections) {
-		const leadingBlanks = countLeadingBlankLines(section.text);
-		const ranges = getMemoBlockRanges(section.text);
-		for (const block of ranges) {
-			const parsedBlock = parseMemoBlock(block.raw, timestampFormat);
-			if (!parsedBlock) {
-				continue;
-			}
-			const createdAt = createMemoTimestamp(section.dayTimestamp, parsedBlock.timestampLabel);
-			allMemos.push({
-				id: `${file.path}::${globalSourceIndex}`,
-				content: parsedBlock.content,
-				sourcePath: file.path,
-				sourceSection: section.heading,
-				sourceBasename: file.basename,
-				sourceIndex: globalSourceIndex,
-				sourceLine: bodyLineOffset + section.startLine + leadingBlanks + block.line,
-				tags: extractTags(parsedBlock.content),
-				createdAt,
-				createdLabel: parsedBlock.timestampLabel,
-				updatedAt: file.stat.mtime,
-				dayKey: section.dayKey,
-				deletedAt: parsedBlock.deletedAt,
-				archivedAt: parsedBlock.archivedAt,
-				pinnedAt: parsedBlock.pinnedAt,
-			});
-			globalSourceIndex++;
-		}
+/** Offsets refer to the supplied body, including its original line endings. */
+export function* documentHeadings(body: string, configured?: ReadonlySet<string>) {
+	let index = -1;
+	for (const { line, root, offset, after } of scanNoteLines(body)) {
+		index++;
+		if (!root || !line.startsWith("#")) continue;
+		const level = /^(#{1,6})\s/.exec(line)?.[1]?.length;
+		const name = line.trimEnd();
+		if (!level && !configured?.has(name)) continue;
+		yield {name, level: level ?? 0, offset, after, headingEnd: offset + line.length, line: index};
 	}
-
-	return allMemos;
 }
 
 export function splitFrontmatter(content: string): { frontmatter: string; body: string } {
@@ -190,14 +133,17 @@ export function splitFrontmatter(content: string): { frontmatter: string; body: 
 }
 
 /** Track root fences separately from code nested in a list item. */
-function* scanNoteLines(body: string): Generator<{ line: string; offset: number; root: boolean; literal: boolean }> {
+function* scanNoteLines(body: string): Generator<{ line: string; offset: number; after: number; root: boolean; literal: boolean }> {
 	let offset = 0;
 	let inList = false;
 	let fence: { char: string; length: number } | null = null;
-	for (const line of body.split("\n")) {
+	while (offset <= body.length) {
+		const newline = body.indexOf("\n", offset);
+		const end = newline < 0 ? body.length : newline;
+		const line = body.slice(offset, newline >= 0 && body.charCodeAt(end - 1) === 13 ? end - 1 : end);
 		const continuation = inList && (!line.trim() || /^\s/.test(line));
 		if (!continuation) inList = false;
-		const marker = !continuation ? line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/) : null;
+		const marker = !continuation ? line.match(/^ {0,3}(`{3,}|~{3,})([^\r\n]*)\r?$/) : null;
 		let literal = !!fence;
 		if (fence) {
 			if (marker && marker[1]![0] === fence.char && marker[1]!.length >= fence.length && !marker[2]!.trim()) fence = null;
@@ -205,76 +151,43 @@ function* scanNoteLines(body: string): Generator<{ line: string; offset: number;
 			fence = { char: marker[1]![0]!, length: marker[1]!.length };
 			literal = true;
 		} else if (!continuation && TOP_LEVEL_LIST_ITEM_PATTERN.test(line)) inList = true;
-		yield { line, offset, root: !continuation && !literal, literal };
-		offset += line.length + 1;
+		yield { line, offset, after: newline < 0 ? end : newline + 1, root: !continuation && !literal, literal };
+		offset = end + 1;
 	}
 }
 
 export function getMemoBlockRanges(content: string): MemoBlockRange[] {
-	const normalizedBody = normalizeMemoBody(splitFrontmatter(content).body);
+	return getNormalizedMemoBlockRanges(normalizeMemoBody(splitFrontmatter(content).body));
+}
+
+export function getNormalizedMemoBlockRanges(normalizedBody: string): MemoBlockRange[] {
 	if (!normalizedBody) {
 		return [];
 	}
 
 	const ranges: MemoBlockRange[] = [];
-	let offset = 0;
 	let lineNumber = 0;
-	let currentStart = -1;
-	let currentLine = 0;
-	let currentLines: string[] = [];
-
+	let start = -1;
+	let end = 0;
+	let firstLine = 0;
 	const flush = (): void => {
-		if (currentStart === -1 || !currentLines.length) {
-			currentStart = -1;
-			currentLines = [];
-			return;
-		}
-
-		while (currentLines.length) {
-			const lastLine = currentLines.at(-1);
-			if (lastLine === undefined || lastLine.trim()) {
-				break;
-			}
-
-			currentLines.pop();
-		}
-
-		if (!currentLines.length) {
-			currentStart = -1;
-			currentLines = [];
-			return;
-		}
-
-		const raw = currentLines.join("\n");
-		ranges.push({
-			raw,
-			start: currentStart,
-			end: currentStart + raw.length,
-			line: currentLine,
-		});
-		currentStart = -1;
-		currentLines = [];
+		if (start < 0) return;
+		ranges.push({ raw: normalizedBody.slice(start, end), start, end, line: firstLine });
+		start = -1;
 	};
-
-	for (const { line, root, literal } of scanNoteLines(normalizedBody)) {
-		const isTopLevelListItem = root && TOP_LEVEL_LIST_ITEM_PATTERN.test(line);
-		const isContinuationLine = !literal && currentStart !== -1 && (!line.trim() || /^\s+/.test(line));
-
-		if (isTopLevelListItem) {
+	for (const { line, offset, root, literal } of scanNoteLines(normalizedBody)) {
+		if (root && TOP_LEVEL_LIST_ITEM_PATTERN.test(line)) {
 			flush();
-			currentStart = offset;
-			currentLine = lineNumber;
-			currentLines = [line];
-		} else if (isContinuationLine) {
-			currentLines.push(line);
+			start = offset;
+			end = offset + line.length;
+			firstLine = lineNumber;
+		} else if (start >= 0 && !literal && (!line || /^\s/.test(line))) {
+			if (line.trim()) end = offset + line.length;
 		} else {
 			flush();
 		}
-
-		offset += line.length + 1;
-		lineNumber += 1;
+		lineNumber++;
 	}
-
 	flush();
 	return ranges;
 }
@@ -283,12 +196,8 @@ export function parseMemoBlock(
 	block: string,
 	timestampFormat = "HH:mm",
 ): { timestampLabel: string; content: string } & MemoStatusState | null {
-	const trimmed = trimEmptyLines(block.replace(/\r\n/g, "\n").split("\n")).join("\n");
-	if (!trimmed) {
-		return null;
-	}
-
-	const [firstLine = "", ...restLines] = trimmed.split("\n");
+	const lines = trimEmptyLines(block.replace(/\r\n/g, "\n").split("\n"));
+	const firstLine = lines[0] ?? "";
 	const markerMatch = firstLine.match(/^[-*+]\s+(.*)$/);
 	if (!markerMatch) {
 		return null;
@@ -310,17 +219,12 @@ export function parseMemoBlock(
 		return null;
 	}
 	const firstLineContent = timestampMatch.groups?.content ?? "";
-	const contentLines = [
-		firstLineContent,
-		...restLines.map((line) => {
-			if (!line.trim()) {
-				return "";
-			}
-
-			return line.replace(/^(?: {2}|\t)/, "");
-		}),
-	];
-	const cleaned = trimEmptyLines(contentLines).join("\n");
+	lines[0] = firstLineContent;
+	for (let index = 1; index < lines.length; index++) {
+		const line = lines[index]!;
+		lines[index] = line.trim() ? line.replace(/^(?: {2}|\t)/, "") : "";
+	}
+	const cleaned = trimEmptyLines(lines).join("\n");
 	const parsedContent = stripMemoStatusMarkers(cleaned);
 	if (!parsedContent.content) {
 		return null;
@@ -341,21 +245,17 @@ export function serializeMemoBlock(
 	status: Partial<MemoStatusState> = {},
 ): string {
 	const normalizedContent = buildMemoContentWithStatus(content, status);
-	const indentedContent = normalizedContent
-		.split("\n")
-		.map((line) => `  ${line}`)
-		.join("\n");
-
-	return `- ${timestampLabel}\n${indentedContent}`;
+	return `- ${timestampLabel}\n  ${normalizedContent.replace(/\n/g, "\n  ")}`;
 }
 
 export function buildMemoContentWithStatus(
 	content: string,
 	status: Partial<MemoStatusState> = {},
 ): string {
-	const normalizedContent = trimEmptyLines(content.replace(/\r\n/g, "\n").split("\n")).join("\n");
+	const normalizedContent = normalizeMemoBody(content);
 	const markers = buildStatusMarkers(status);
-	return [normalizedContent, ...markers].filter(Boolean).join("\n");
+	if (!markers.length) return normalizedContent;
+	return normalizedContent ? normalizedContent + "\n" + markers.join("\n") : markers.join("\n");
 }
 
 export function setMemoStatusValue(
@@ -398,6 +298,7 @@ export function createMemoStatusTimestamp(date: Date = new Date()): string {
 }
 
 function extractTags(content: string): string[] {
+	if (!content.includes("#")) return [];
 	const tags = new Set<string>();
 	for (const match of content.matchAll(TAG_PATTERN)) {
 		const tag = match[2];
@@ -415,19 +316,28 @@ function stripMemoStatusMarkers(content: string): { content: string } & MemoStat
 		archivedAt: null,
 		pinnedAt: null,
 	};
+	// The caller already trimmed outer blank lines. Most entries have no status metadata.
+	if (!STATUS_MARKER_PATTERN.test(content)) return { content, ...status };
+	STATUS_MARKER_PATTERN.lastIndex = 0;
 	let fence: string | null = null;
-	const contentWithoutMarkers = content.split("\n").map(line => {
+	let changed = false;
+	const strip = (part: string): string => part.replace(STATUS_MARKER_PATTERN, (_, key: string, value: string) => {
+		changed = true;
+		status[`${key.toLowerCase()}At` as keyof MemoStatusState] = value;
+		return "";
+	});
+	const lines = content.split("\n");
+	for (let i = 0; i < lines.length; i++) {
+		const line = lines[i]!;
 		const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
 		if (fence) {
 			if (marker && marker[1]![0] === fence[0] && marker[1]!.length >= fence.length && !marker[2]!.trim()) fence = null;
-			return line;
+			continue;
 		}
-		if (marker) { fence = marker[1]!; return line; }
-		return line.split(/(`+[^`]*`+)/).map((part, index) => index % 2 ? part : part.replace(STATUS_MARKER_PATTERN, (_, rawKey: string, rawValue: string) => {
-			status[`${rawKey.toLowerCase()}At` as keyof MemoStatusState] = rawValue;
-			return "";
-		})).join("");
-	}).join("\n");
+		if (marker) { fence = marker[1]!; continue; }
+		if (!line.includes("::")) continue;
+		lines[i] = line.includes("`") ? line.split(/(`+[^`]*`+)/).map((part, n) => n % 2 ? part : strip(part)).join("") : strip(line);
+	}
 
 	// 归档与删除状态互斥:旧数据两者同时存在时保留删除状态
 	if (status.deletedAt && status.archivedAt) {
@@ -435,7 +345,7 @@ function stripMemoStatusMarkers(content: string): { content: string } & MemoStat
 	}
 
 	return {
-		content: trimEmptyLines(contentWithoutMarkers.split("\n")).join("\n"),
+		content: changed ? trimEmptyLines(lines).join("\n") : content,
 		deletedAt: status.deletedAt,
 		archivedAt: status.archivedAt,
 		pinnedAt: status.pinnedAt,
@@ -505,14 +415,21 @@ function getBodyLineOffset(content: string): number {
 	return countNewlines(normalizedContent.slice(0, bodyStart + removedPrefixLength));
 }
 
+// A vault typically uses one format. Bound reuse to the most recently requested pattern.
+let lastTimeFormat: string | undefined;
+let lastTimePattern: RegExp;
+
 function createTimestampPattern(timestampFormat: string): RegExp {
 	const normalizedFormat = timestampFormat || "HH:mm";
+	if (lastTimeFormat === normalizedFormat) return lastTimePattern;
 	const escaped = normalizedFormat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 	const pattern = escaped
 		.replace(/HH/g, "(?<HH>\\d{1,2})")
 		.replace(/mm/g, "(?<mm>\\d{2})")
 		.replace(/ss/g, "(?<ss>\\d{2})");
-	return new RegExp(`^${pattern}(?:\\s+(?<content>.*))?$`);
+	lastTimePattern = new RegExp(`^${pattern}(?:\\s+(?<content>.*))?$`);
+	lastTimeFormat = normalizedFormat;
+	return lastTimePattern;
 }
 
 function extractTimestampLabel(
@@ -558,7 +475,7 @@ function trimEmptyLines(lines: string[]): string[] {
 		end -= 1;
 	}
 
-	return lines.slice(start, end);
+	return start === 0 && end === lines.length ? lines : lines.slice(start, end);
 }
 
 function countNewlines(value: string): number {
@@ -569,32 +486,44 @@ function countNewlines(value: string): number {
 	return value.split("\n").length - 1;
 }
 
-function countLeadingBlankLines(text: string): number {
-	const lines = text.split("\n");
-	let count = 0;
-	for (const line of lines) {
-		if (line.trim() === "") {
-			count++;
-		} else {
+type Section = { headingEnd: number; end: number };
+
+export function findHeadingSection(body: string, heading: string): Section | null {
+	const key = heading.startsWith("#") ? heading : "## " + heading;
+	let section: Section | null = null;
+	let level = 0;
+	for (const h of documentHeadings(body, new Set([key]))) {
+		if (section && h.level && h.level <= level) {
+			section.end = h.offset;
 			break;
 		}
-	}
-	return count;
-}
-
-/** Exact, top-level section bounds in normalized body coordinates. */
-export function findHeadingSection(body: string, heading: string): { headingEnd: number; end: number } | null {
-	const headingLine = heading.startsWith("#") ? heading : `## ${heading}`;
-	const level = headingLine.match(/^(#{1,6})\s/)?.[1]?.length ?? 2;
-	let headingEnd: number | null = null;
-	for (const {line, offset, root} of scanNoteLines(body)) {
-		if (!root) continue;
-		if (headingEnd === null) {
-			if (line.trimEnd() === headingLine) headingEnd = offset + line.length;
-		} else {
-			const next = line.match(/^(#{1,6})\s/);
-			if (next && next[1]!.length <= level) return { headingEnd, end: offset };
+		if (!section && h.name === key) {
+			section = { headingEnd: h.headingEnd, end: body.length };
+			level = h.level || 2;
 		}
 	}
-	return headingEnd === null ? null : { headingEnd, end: body.length };
+	return section;
+}
+
+/** Keep every matching section in document order. Yearly files may repeat a date heading. */
+export function findSelectedSections(body: string, headings: Set<string>): Map<string, Section[]> {
+	const matches = new Map<string, Section[]>();
+	const open: Array<{level: number; section: Section}> = [];
+	if (!headings.size) return matches;
+	for (const h of documentHeadings(body, headings)) {
+		if (h.level) {
+			for (let i = open.length - 1; i >= 0; i--) {
+				if (open[i]!.level < h.level) continue;
+				open[i]!.section.end = h.offset;
+				open.splice(i, 1);
+			}
+		}
+		if (!headings.has(h.name)) continue;
+		const section = {headingEnd: h.headingEnd, end: body.length};
+		const sections = matches.get(h.name);
+		if (sections) sections.push(section);
+		else matches.set(h.name, [section]);
+		open.push({level: h.level || 2, section});
+	}
+	return matches;
 }

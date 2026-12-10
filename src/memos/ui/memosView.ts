@@ -2,17 +2,19 @@ import { ItemView, MarkdownRenderer, Menu, Notice, Platform, WorkspaceLeaf, setI
 import { Component, Scope } from "obsidian";
 import type MemosViewPlugin from "../../main";
 import { TFile } from "obsidian";
-import { VIEW_TYPE_MEMOS } from "../../types";
+import { VIEW_TYPE_MEMOS, VIEW_TYPE_MEMOS_SIDEBAR } from "../../types";
 import type { MemosViewFilter, MemosSortOrder, MemosStatusFilter } from "../core/viewModel";
 import { t, isZhLocale } from "../../i18n";
 import type { MemoEntry, MemosViewState } from "../../types";
 import { loadMemosFromDailyNotes } from "../core/memoStore";
-import { buildViewModel } from "../core/viewModel";
+import { buildMemoHeatmap, buildViewModel, compareTagNames, filterMemos } from "../core/viewModel";
 import type { HeatmapWeek, HeatmapMonthLabel } from "../core/viewModel";
 import { createBlockId, type WikilinkSuggestion } from "../wikilink";
 import { openMemoShareModal } from "../share";
 import { buildAttachmentEmbedLink } from "../../utils/embed";
-import { WikilinkSuggestController } from "../../editor/wikilinkSuggest";
+import { wikilinkSource } from "../../editor/wikilinkSuggest";
+import { CompletionPanel, measureTextareaCaretOffset } from "../../editor/completionPanel";
+import { tagSource } from "../../editor/tagSuggest";
 import { insertTextAtCaret } from "../../utils/text";
 import { MemosRandomWalkModal } from "./modals/randomWalkModal";
 import { AttachmentPickerModal } from "./modals/attachmentPickerModal";
@@ -41,9 +43,11 @@ export class MemosView extends ItemView {
 	private state: MemosViewState = {};
 	private memos: MemoEntry[] = [];
 	protected memoStreamContainerEl: HTMLElement | null = null;
+	private dayHeads: HTMLElement[] = [];
 	private stickyDayHeadEl: HTMLElement | null = null;
 	private collapsedTagPaths = new Set<string>();
 	private searchTerm = "";
+	private suggestionTags: string[] | null = null;
 	private isSearchComposing = false;
 	private activeTag: string | null = null;
 	private activeDayKey: string | null = null;
@@ -56,7 +60,15 @@ export class MemosView extends ItemView {
 	private isSavingComposer = false;
 	private isComposerExpanded = false;
 	private expandedMemoIds = new Set<string>();
+	private renderedCards = new WeakMap<MemoEntry, { card: HTMLElement; owner: Component }>();
 	private memoRenderOwner = new Component();
+	private shellRenderOwner = new Component();
+	private heatmapOwner: Component | null = null;
+	private renderGeneration = 0;
+	private renderedSettingsKey = "";
+	private scrollFramePending = false;
+	private previewOwners = new WeakMap<HTMLElement, { owner: Component; parent: Component }>();
+	private stopScrollTracking: (() => void) | null = null;
 	private isComposerPreview = false;
 	private hasScrolledMemoStream = false;
 	private editingMemo: MemoEntry | null = null;
@@ -65,6 +77,7 @@ export class MemosView extends ItemView {
 	private isSavingInline = false;
 	private inlineEditorValue = "";
 	private isInlineEditorPreview = false;
+	private inlineFocus: "end" | { start: number; end: number; scrollTop: number } | null = null;
 	private sidebarEl: HTMLElement | null = null;
 	private sidebarOverlayEl: HTMLElement | null = null;
 	private isSidebarOpen = false;
@@ -73,13 +86,14 @@ export class MemosView extends ItemView {
 	/** 异步渲染/滚动恢复的定时器与 rAF id,在 onClose 中统一清理 */
 	private pendingFrameIds = new Set<number>();
 	private isClosed = false;
-	private wikilinkControllers: WikilinkSuggestController[] = [];
+	private completionPanels: CompletionPanel[] = [];
 	private voiceRecorder = new VoiceRecorder();
 
 	constructor(leaf: WorkspaceLeaf, plugin: MemosViewPlugin) {
 		super(leaf);
 		this.plugin = plugin;
 		this.addChild(this.memoRenderOwner);
+		this.addChild(this.shellRenderOwner);
 	}
 
 	getViewType(): string {
@@ -97,13 +111,21 @@ export class MemosView extends ItemView {
 	async onOpen(): Promise<void> {
 		this.containerEl.addClass("memos-view");
 		this.scope = new Scope(this.app.scope);
-		this.scope.register([], "Escape", () => {
+		this.scope.register([], "Escape", event => {
+			if (event.isComposing) return;
+			if (this.completionPanels.some(panel => panel.dismiss(this.containerEl.ownerDocument.activeElement))) return false;
 			if (this.inlineEditingMemoId) {
 				this.cancelInlineEditing();
 			}
 			return false;
 		});
 		this.registerDomEvent(window, "keydown", (event: KeyboardEvent) => {
+			if (event.isComposing) return;
+			if (isEscapeKey(event) && this.completionPanels.some(panel => panel.dismiss(event.target as Element))) {
+				event.preventDefault();
+				event.stopImmediatePropagation();
+				return;
+			}
 			if (this.handleInlineEditorEscape(event)) {
 				return;
 			}
@@ -132,7 +154,7 @@ export class MemosView extends ItemView {
 			void this.saveActiveTextareaMemo(textareaEl);
 		}, { capture: true });
 		this.registerDomEvent(this.containerEl, "keydown", (event: KeyboardEvent) => {
-			if (!isEscapeKey(event)) {
+			if (event.isComposing || !isEscapeKey(event)) {
 				return;
 			}
 
@@ -153,7 +175,7 @@ export class MemosView extends ItemView {
 			event.stopPropagation();
 		}, { capture: true });
 		this.registerDomEvent(this.containerEl, "keyup", (event: KeyboardEvent) => {
-			if (!isEscapeKey(event)) {
+			if (event.isComposing || !isEscapeKey(event)) {
 				return;
 			}
 
@@ -170,17 +192,24 @@ export class MemosView extends ItemView {
 
 	async onClose(): Promise<void> {
 		this.isClosed = true;
+		this.renderGeneration++;
 		this.voiceRecorder.cancel();
-		this.wikilinkControllers.forEach((c) => c.destroy());
-		this.wikilinkControllers = [];
+		this.shellRenderOwner.unload();
 		this.pendingFrameIds.forEach((id) => {
 			window.clearTimeout(id);
 			window.cancelAnimationFrame(id);
 		});
 		this.pendingFrameIds.clear();
 		this.memoRenderOwner.unload();
+		this.suggestionTags = null;
+		this.memos = [];
+		this.dayHeads = [];
 		this.contentEl.empty();
-		document.body.querySelectorAll(".memos-heatmap-preview").forEach((el) => el.remove());
+		this.renderedCards = new WeakMap();
+		this.memoStreamContainerEl = this.stickyDayHeadEl = this.sidebarEl = this.sidebarOverlayEl = null;
+		this.heatmapOwner = null;
+		const others = [...this.app.workspace.getLeavesOfType(VIEW_TYPE_MEMOS), ...this.app.workspace.getLeavesOfType(VIEW_TYPE_MEMOS_SIDEBAR)].some(leaf => leaf.view !== this);
+		if (!others) this.plugin.memoStoreCache.clear();
 	}
 
 	/** 注册一个延迟回调,视图关闭时自动清理 */
@@ -225,7 +254,35 @@ export class MemosView extends ItemView {
 		await this.render();
 	}
 
+	private readSnapshot(): Promise<MemoEntry[]> {
+		const folder = this.plugin.getMemoFolder();
+		return folder ? loadMemosFromDailyNotes(this.app, folder, this.plugin.settings.timestampFormat,
+			this.plugin.settings.memoReadMode, this.plugin.settings.memoReadHeading,
+			this.plugin.settings.boundFilePath || undefined, this.plugin.memoStoreCache) : Promise.resolve([]);
+	}
+
 	protected async render(): Promise<void> {
+		if (this.isClosed) return;
+		const generation = ++this.renderGeneration;
+		const memos = await this.readSnapshot();
+		if (generation !== this.renderGeneration || this.isClosed) return;
+		const settingsKey = JSON.stringify([this.plugin.settings, this.state,
+			this.forceCompactLayout || this.isSidebarLeaf(), new Date().toDateString()]);
+		if (this.memoStreamContainerEl?.isConnected && settingsKey === this.renderedSettingsKey) {
+			if (!this.snapshotMatches(memos)) this.applySnapshot(memos);
+			return;
+		}
+		this.suggestionTags = null;
+		this.memos = memos;
+		this.renderedSettingsKey = settingsKey;
+		this.rememberInlineFocus(this.contentEl);
+		this.removeChild(this.shellRenderOwner);
+		this.shellRenderOwner = new Component();
+		this.addChild(this.shellRenderOwner);
+		this.removeChild(this.memoRenderOwner);
+		this.memoRenderOwner = new Component();
+		this.addChild(this.memoRenderOwner);
+		this.heatmapOwner = null;
 		const { contentEl } = this;
 		contentEl.empty();
 
@@ -253,7 +310,7 @@ export class MemosView extends ItemView {
 		this.sidebarEl = sidebarEl;
 		sidebarEl.createEl("div", {
 			cls: "memos-brand",
-			text: this.plugin.settings.displayName || "memos",
+			text: this.plugin.settings.displayName || t("view.displayName"),
 		});
 
 		const mainEl = layoutEl.createDiv({ cls: "memos-main" });
@@ -282,33 +339,16 @@ export class MemosView extends ItemView {
 		this.stickyDayHeadEl = stickyDayHeadEl;
 		this.bindMainInteractions(shellEl, composerEl, bodyEl, backToTopButtonEl);
 
-		// 检查日记插件路径是否已设置
-		const dailyNotesFolder = this.plugin.getMemoFolder();
-		if (!dailyNotesFolder) {
-			// 未设置日记目录:清空备忘录数据,跳过磁盘加载
-			this.memos = [];
+
+		let filtered: MemoEntry[];
+		if (isCompact) {
+			filtered = this.getFilteredMemos();
 		} else {
-			this.memos = await loadMemosFromDailyNotes(
-				this.app,
-				dailyNotesFolder,
-				this.plugin.settings.timestampFormat,
-				this.plugin.settings.memoReadMode,
-				this.plugin.settings.memoReadHeading,
-				this.plugin.settings.boundFilePath || undefined,
+			const viewModel = buildViewModel(
+				this.memos, this.searchTerm, this.activeTag, this.activeDayKey,
+				this.sortOrder, this.statusFilter, this.viewFilter,
 			);
-		}
-
-		const viewModel = buildViewModel(
-			this.memos,
-			this.searchTerm,
-			this.activeTag,
-			this.activeDayKey,
-			this.sortOrder,
-			this.statusFilter,
-			this.viewFilter,
-		);
-
-		if (!isCompact) {
+			filtered = viewModel.filteredMemos;
 			this.populateSidebar(
 				sidebarEl,
 				viewModel.totalMemos,
@@ -320,7 +360,7 @@ export class MemosView extends ItemView {
 				this.getStatusCounts(),
 			);
 		}
-		this.renderMemoStream(bodyEl, viewModel.filteredMemos);
+		this.renderMemoStream(bodyEl, filtered);
 		this.updateStickyDayHead();
 		if (this.isSidebarOpen) {
 			this.openSidebar();
@@ -362,7 +402,7 @@ export class MemosView extends ItemView {
 		sidebarEl.style.setProperty("--memos-heatmap-columns", String(heatmap.length));
 		sidebarEl.createEl("div", {
 			cls: "memos-brand",
-			text: this.plugin.settings.displayName || "memos",
+			text: this.plugin.settings.displayName || t("view.displayName"),
 		});
 
 		const statsEl = sidebarEl.createDiv({ cls: "memos-stats" });
@@ -642,6 +682,9 @@ export class MemosView extends ItemView {
 			this.updateSearch(searchEl.value);
 		});
 		let searchDebounceTimer: number | null = null;
+		this.shellRenderOwner.register(() => {
+			if (searchDebounceTimer !== null) window.clearTimeout(searchDebounceTimer);
+		});
 		searchEl.addEventListener("input", () => {
 			if (this.isSearchComposing) {
 				return;
@@ -809,7 +852,7 @@ export class MemosView extends ItemView {
 				textareaEl.removeClass("is-hidden");
 				selectionToolbar.removeClass("is-hidden");
 				previewEl.removeClass("is-visible");
-				previewEl.empty();
+				this.clearMarkdownPreview(previewEl);
 			}
 		};
 
@@ -862,17 +905,8 @@ export class MemosView extends ItemView {
 				).open();
 			});
 		}
-		this.bindTextareaWikilinkSuggest(
-			textareaEl,
-			wikilinkSuggestEl,
-			this.editingMemo?.sourcePath ?? this.plugin.getTodayDailyNotePath(),
-			(value) => {
-				this.composerValue = value;
-			},
-		);
-		this.bindTextareaTagSuggest(textareaEl, tagSuggestEl, (value) => {
-			this.composerValue = value;
-		});
+		this.bindEditorCompletion(textareaEl, wikilinkSuggestEl, tagSuggestEl,
+			this.editingMemo?.sourcePath ?? this.plugin.getTodayDailyNotePath(), value => { this.composerValue = value; });
 
 		void renderPreviewState();
 
@@ -889,32 +923,48 @@ export class MemosView extends ItemView {
 	}
 
 	private async renderComposerPreview(previewEl: HTMLElement): Promise<void> {
-		previewEl.empty();
+		this.clearMarkdownPreview(previewEl);
 		if (!this.composerValue.trim()) {
 			previewEl.createDiv({ cls: "memos-composer-preview-empty", text: t("view.composerPlaceholder") });
 			return;
 		}
-		await MarkdownRenderer.render(
-			this.app,
-			this.composerValue,
-			previewEl,
-			this.editingMemo?.sourcePath ?? this.plugin.getTodayDailyNotePath(),
-			this,
-		);
+		await this.renderOwnedPreview(previewEl, this.composerValue,
+			this.editingMemo?.sourcePath ?? this.plugin.getTodayDailyNotePath(), this.shellRenderOwner);
+	}
+
+	private clearMarkdownPreview(element: HTMLElement): void {
+		const previous = this.previewOwners.get(element);
+		if (previous) previous.parent.removeChild(previous.owner);
+		this.previewOwners.delete(element);
+		element.empty();
+	}
+
+	private async renderOwnedPreview(element: HTMLElement, content: string, sourcePath: string, parent: Component): Promise<void> {
+		if (this.isClosed || !element.isConnected) return;
+		this.clearMarkdownPreview(element);
+		const owner = new Component();
+		parent.addChild(owner);
+		const container = element.createDiv();
+		this.previewOwners.set(element, { owner, parent });
+		owner.register(() => { container.remove(); this.previewOwners.delete(element); });
+		await MarkdownRenderer.render(this.app, content, container, sourcePath, owner);
 	}
 
 	private renderMemoStream(parentEl: HTMLElement, memos: MemoEntry[]): void {
+		this.rememberInlineFocus(parentEl);
 		this.removeChild(this.memoRenderOwner);
 		this.memoRenderOwner = new Component();
 		this.addChild(this.memoRenderOwner);
 		// 先创建新容器再删除旧 DOM,避免高度坍缩导致的闪动
+		this.dayHeads = [];
+		this.renderedCards = new WeakMap();
 		const oldStreams = parentEl.querySelectorAll(".memos-stream");
 		const listEl = parentEl.createDiv({ cls: "memos-stream" });
 		// 新容器已插入 DOM,现在安全删除旧容器
 		oldStreams.forEach((el) => el.remove());
 		const pending = this.inlineEditingTarget;
 		if (pending && !memos.some(memo => memoDisclosureKey(memo) === this.inlineEditingMemoId)) {
-			void this.renderMemoCard(listEl, pending);
+			void this.renderMemoCard(listEl, pending, undefined, true);
 		}
 		if (!memos.length && !pending) {
 			const emptyEl = listEl.createDiv({ cls: "memos-empty" });
@@ -925,26 +975,28 @@ export class MemosView extends ItemView {
 			return;
 		}
 
-		const visibleMemos = memos.slice(0, this.visibleMemoCount);
+		let visibleEnd = Math.min(memos.length, this.visibleMemoCount);
 		const batchSize = 10;
 		let lastDayKey = "";
 		let index = 0;
 
 		const renderBatch = (): void => {
 			if (this.isClosed || !listEl.isConnected) return;
-			const end = Math.min(index + batchSize, visibleMemos.length);
+			const end = Math.min(index + batchSize, visibleEnd);
 			for (; index < end; index++) {
-				const memo = visibleMemos[index]!;
+				const memo = memos[index]!;
 				if (memo.dayKey !== lastDayKey) {
 					lastDayKey = memo.dayKey;
 					const dayHeadEl = listEl.createDiv({ cls: "memos-day-head" });
+					this.dayHeads.push(dayHeadEl);
 					dayHeadEl.createSpan({ cls: "memos-day-head-label", text: formatReadableDay(memo.dayKey) });
 				}
 				void this.renderMemoCard(listEl, memo);
 			}
-			if (index < visibleMemos.length) {
+			if (index < visibleEnd) {
 				this.scheduleTimeout(renderBatch, 0);
 			} else if (this.forceCompactLayout) {
+				listEl.querySelector(".memos-new-memo-hint")?.remove();
 				// 所有卡片渲染完成后,在列表底部添加虚线框占位符
 				const hintEl = listEl.createDiv({ cls: "memos-new-memo-hint" });
 				setIcon(hintEl, "plus");
@@ -954,13 +1006,13 @@ export class MemosView extends ItemView {
 					parentEl.appendChild(scrollBtn);
 				}
 			}
+			if (index === visibleEnd) renderLoadMore();
 		};
 
-		renderBatch();
-
-		if (visibleMemos.length < memos.length) {
+		const renderLoadMore = (): void => {
+		if (visibleEnd < memos.length) {
 			const loadMoreWrapEl = listEl.createDiv({ cls: "memos-load-more-wrap" });
-			const remainingCount = memos.length - visibleMemos.length;
+			const remainingCount = memos.length - visibleEnd;
 			const loadMoreButtonEl = loadMoreWrapEl.createEl("button", {
 				cls: "memos-load-more-button",
 				text: t("view.loadMore", remainingCount),
@@ -970,10 +1022,15 @@ export class MemosView extends ItemView {
 				},
 			});
 			loadMoreButtonEl.addEventListener("click", () => {
+				loadMoreWrapEl.remove();
+				listEl.querySelector(".memos-new-memo-hint")?.remove();
 				this.visibleMemoCount += MEMOS_PAGE_SIZE;
-				this.renderFilteredMemoStream();
+				visibleEnd = Math.min(memos.length, this.visibleMemoCount);
+				renderBatch();
 			});
 		}
+		};
+		renderBatch();
 	}
 
 	private renderFilteredMemoStream(): void {
@@ -984,7 +1041,7 @@ export class MemosView extends ItemView {
 		// 保存滚动位置(重建 .memos-stream DOM 会丢失 scrollTop)
 		const savedScrollTop = this.memoStreamContainerEl.scrollTop;
 
-		const viewModel = buildViewModel(
+		const filteredMemos = filterMemos(
 			this.memos,
 			this.searchTerm,
 			this.activeTag,
@@ -993,26 +1050,43 @@ export class MemosView extends ItemView {
 			this.statusFilter,
 			this.viewFilter,
 		);
-		this.renderMemoStream(this.memoStreamContainerEl, viewModel.filteredMemos);
+		this.renderMemoStream(this.memoStreamContainerEl, filteredMemos);
 		this.updateStickyDayHead();
 
-		// 同步恢复,但卡片是异步分批渲染(setTimeout),后续帧会撑高容器
-		this.memoStreamContainerEl.scrollTop = savedScrollTop;
-		// 用 rAF 在异步渲染期间持续恢复,直到渲染稳定
 		const container = this.memoStreamContainerEl;
-		let frames = 0;
-		const restore = (): void => {
-			if (frames >= 12) {
-				return;
-			}
-			container.scrollTop = savedScrollTop;
-			frames++;
-			this.scheduleFrame(restore);
-		};
-		this.scheduleFrame(restore);
+		this.trackMemoStreamLayout(() => {
+			if (container.scrollTop !== savedScrollTop) container.scrollTop = savedScrollTop;
+		}, 250);
 	}
 
-	private async refreshMemoStream(): Promise<void> {
+	/** Adjust only when async Markdown changes layout, and stop on user navigation. */
+	protected trackMemoStreamLayout(adjust: () => void, durationMs = 1000): void {
+		this.stopScrollTracking?.();
+		const container = this.memoStreamContainerEl;
+		const stream = container?.querySelector(".memos-stream");
+		if (!container || !stream) return;
+		adjust();
+		const observer = new ResizeObserver(adjust);
+		observer.observe(stream);
+		const events = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+		const stop = (): void => {
+			observer.disconnect();
+			window.clearTimeout(timer);
+			for (const event of events) container.removeEventListener(event, stop);
+			if (this.stopScrollTracking === stop) this.stopScrollTracking = null;
+		};
+		const timer = window.setTimeout(stop, durationMs);
+		for (const event of events) container.addEventListener(event, stop, { passive: true });
+		this.stopScrollTracking = stop;
+		this.memoRenderOwner.register(stop);
+	}
+
+	private async refreshAfterMutation(): Promise<void> {
+		await Promise.all([this.refreshMemoStream(), this.plugin.refreshOtherMemosViews(this)]);
+	}
+
+	async refreshMemoStream(followNewMemo = true): Promise<void> {
+		if (this.isClosed) return;
 		if (!this.memoStreamContainerEl) {
 			await this.render();
 			return;
@@ -1022,19 +1096,25 @@ export class MemosView extends ItemView {
 		const container = this.memoStreamContainerEl;
 		const wasNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 100;
 
-		this.memos = await loadMemosFromDailyNotes(
-			this.app,
-			this.plugin.getMemoFolder(),
-			this.plugin.settings.timestampFormat,
-			this.plugin.settings.memoReadMode,
-			this.plugin.settings.memoReadHeading,
-			this.plugin.settings.boundFilePath || undefined,
-		);
+		const generation = ++this.renderGeneration;
+		const memos = await this.readSnapshot();
+		if (generation !== this.renderGeneration || this.isClosed) return;
+		if (!followNewMemo && this.snapshotMatches(memos)) return;
+		this.applySnapshot(memos);
+		if (followNewMemo) this.scrollToNewMemo(wasNearBottom);
+	}
+
+	private snapshotMatches(memos: MemoEntry[]): boolean {
+		return memos.length === this.memos.length && memos.every((memo, i) => memo === this.memos[i]);
+	}
+
+	private applySnapshot(memos: MemoEntry[]): void {
+		this.suggestionTags = null;
+		this.memos = memos;
 		this.refreshSidebarStatusCounts();
 		this.refreshSidebarTagTree();
 		this.refreshSidebarHeatmap();
 		this.renderFilteredMemoStream();
-		this.scrollToNewMemo(wasNearBottom);
 	}
 
 	/** 保存 memo 后滚动到新内容;主视图无操作,紧凑视图重写为滚到底部 */
@@ -1047,19 +1127,7 @@ export class MemosView extends ItemView {
 		if (!(sectionEl instanceof HTMLElement)) {
 			return;
 		}
-		const viewModel = buildViewModel(
-			this.memos,
-			this.searchTerm,
-			this.activeTag,
-			this.activeDayKey,
-			this.sortOrder,
-			this.statusFilter,
-			this.viewFilter,
-		);
-		const previewEl = document.body.querySelector(".memos-heatmap-preview");
-		if (previewEl instanceof HTMLElement) {
-			previewEl.remove();
-		}
+		const viewModel = buildMemoHeatmap(this.memos);
 		sectionEl.empty();
 		this.populateHeatmapSection(sectionEl, viewModel.heatmap, viewModel.heatmapMonths);
 	}
@@ -1069,12 +1137,32 @@ export class MemosView extends ItemView {
 		heatmap: HeatmapWeek[],
 		heatmapMonths: HeatmapMonthLabel[],
 	): void {
+		if (this.heatmapOwner) this.shellRenderOwner.removeChild(this.heatmapOwner);
+		const owner = new Component();
+		this.heatmapOwner = owner;
+		this.shellRenderOwner.addChild(owner);
 		const heatmapPreviewEl = document.body.createDiv({ cls: "memos-heatmap-preview" });
 		let heatmapPreviewTimer: ReturnType<typeof setTimeout> | null = null;
+		let previewGeneration = 0;
+		let previewOwner: Component | null = null;
+		const clearPreview = (): void => {
+			previewGeneration++;
+			if (previewOwner) owner.removeChild(previewOwner);
+			previewOwner = null;
+			heatmapPreviewEl.removeClass("is-visible");
+			heatmapPreviewEl.empty();
+		};
+		owner.register(() => {
+			if (heatmapPreviewTimer !== null) clearTimeout(heatmapPreviewTimer);
+			clearPreview();
+			heatmapPreviewEl.remove();
+		});
 
 		const scheduleHideHeatmapPreview = (): void => {
+			if (heatmapPreviewTimer !== null) clearTimeout(heatmapPreviewTimer);
 			heatmapPreviewTimer = setTimeout(() => {
-				heatmapPreviewEl.removeClass("is-visible");
+				heatmapPreviewTimer = null;
+				clearPreview();
 			}, 150);
 		};
 
@@ -1089,7 +1177,7 @@ export class MemosView extends ItemView {
 			cancelHideHeatmapPreview();
 		});
 		heatmapPreviewEl.addEventListener("mouseleave", () => {
-			heatmapPreviewEl.removeClass("is-visible");
+			clearPreview();
 		});
 
 		const heatmapGridEl = heatmapSectionEl.createDiv({ cls: "memos-heatmap-grid" });
@@ -1111,13 +1199,18 @@ export class MemosView extends ItemView {
 					if (cell.count === 0) {
 						return;
 					}
-					heatmapPreviewEl.empty();
+					clearPreview();
+					const currentGeneration = previewGeneration;
+					const renderOwner = new Component();
+					previewOwner = renderOwner;
+					owner.addChild(renderOwner);
 					heatmapPreviewEl.createDiv({ cls: "memos-heatmap-preview-date", text: `${cell.dayKey} · ${cell.count}` });
 					for (const preview of cell.previews) {
 						const itemEl = heatmapPreviewEl.createDiv({ cls: "memos-heatmap-preview-item" });
 						itemEl.createDiv({ cls: "memos-heatmap-preview-time", text: preview.time });
 						const contentEl = itemEl.createDiv({ cls: "memos-heatmap-preview-content" });
-						await MarkdownRenderer.render(this.app, preview.content, contentEl, "", this);
+						await MarkdownRenderer.render(this.app, preview.content, contentEl, "", renderOwner);
+						if (currentGeneration !== previewGeneration || !heatmapPreviewEl.isConnected) return;
 					}
 					const cellRect = cellEl.getBoundingClientRect();
 					const previewWidth = 280;
@@ -1142,7 +1235,7 @@ export class MemosView extends ItemView {
 				});
 				cellEl.addEventListener("click", () => {
 					cancelHideHeatmapPreview();
-					heatmapPreviewEl.removeClass("is-visible");
+					clearPreview();
 					this.activeDayKey = this.activeDayKey === cell.dayKey ? null : cell.dayKey;
 					this.viewFilter = "none";
 					this.activeTag = null;
@@ -1167,6 +1260,7 @@ export class MemosView extends ItemView {
 	}
 
 	private refreshSidebarStatusCounts(): void {
+		if (!this.sidebarEl?.querySelector(".memos-stats")) return;
 		const statusCounts = this.getStatusCounts();
 		this.sidebarEl?.querySelectorAll(".memos-status-filter-button").forEach((buttonEl) => {
 			if (!(buttonEl instanceof HTMLElement)) {
@@ -1220,7 +1314,7 @@ export class MemosView extends ItemView {
 		}
 		const tagStats = [...tagCounts.entries()]
 			.map(([tag, count]) => ({ tag, count }))
-			.sort((left, right) => left.tag.localeCompare(right.tag, undefined, { numeric: true }));
+			.sort((left, right) => compareTagNames(left.tag, right.tag));
 		treeEl.empty();
 		this.renderTagTree(treeEl as HTMLElement, buildTagTree(tagStats), 0);
 	}
@@ -1385,7 +1479,7 @@ export class MemosView extends ItemView {
 			toolbarEl.removeClass("is-visible");
 			return;
 		}
-		const caretOffset = this.measureTextareaCaretOffset(textareaEl);
+		const caretOffset = measureTextareaCaretOffset(textareaEl);
 		const toolbarHeight = 36;
 		const gap = 6;
 		const top = caretOffset.top - toolbarHeight - gap;
@@ -1786,9 +1880,15 @@ export class MemosView extends ItemView {
 
 		bodyEl.addEventListener("scroll", () => {
 			this.hasScrolledMemoStream = true;
-			this.updateBackToTopButtonState(backToTopButtonEl, this.isScrollButtonVisible(bodyEl));
-			this.updateStickyDayHead();
-		});
+			if (this.scrollFramePending) return;
+			this.scrollFramePending = true;
+			this.scheduleFrame(() => {
+				this.scrollFramePending = false;
+				if (!bodyEl.isConnected) return;
+				this.updateBackToTopButtonState(backToTopButtonEl, this.isScrollButtonVisible(bodyEl));
+				this.updateStickyDayHead();
+			});
+		}, { passive: true });
 	}
 
 	private updateBackToTopButtonState(buttonEl: HTMLElement, visible: boolean): void {
@@ -1800,23 +1900,14 @@ export class MemosView extends ItemView {
 			return;
 		}
 		const containerTop = this.memoStreamContainerEl.getBoundingClientRect().top;
-		const dayHeads = this.memoStreamContainerEl.querySelectorAll<HTMLElement>(".memos-day-head");
-		let currentLabel = "";
-		for (let i = 0; i < dayHeads.length; i++) {
-			const head = dayHeads.item(i);
-			if (!head) {
-				continue;
-			}
-			const rect = head.getBoundingClientRect();
-			if (rect.top <= containerTop + 4) {
-				const labelEl = head.querySelector(".memos-day-head-label");
-				if (labelEl) {
-					currentLabel = labelEl.textContent ?? "";
-				}
-			} else {
-				break;
-			}
+		let low = 0;
+		let high = this.dayHeads.length;
+		while (low < high) {
+			const mid = Math.floor((low + high) / 2);
+			if (this.dayHeads[mid]!.getBoundingClientRect().top <= containerTop + 4) low = mid + 1;
+			else high = mid;
 		}
+		const currentLabel = this.dayHeads[low - 1]?.textContent ?? "";
 		const labelEl = this.stickyDayHeadEl.querySelector(".memos-sticky-day-head-label");
 		if (labelEl && labelEl.textContent !== currentLabel) {
 			labelEl.textContent = currentLabel;
@@ -1839,12 +1930,27 @@ export class MemosView extends ItemView {
 
 			const labelEl = button.createSpan({ cls: "memos-filter-label" });
 			const iconEl = labelEl.createSpan({ cls: "memos-filter-icon" });
+			let childrenEl: HTMLElement | null = null;
+			const expand = (): void => {
+				childrenEl = parentEl.createDiv({ cls: "memos-filter-tree-children" });
+				button.after(childrenEl);
+				this.renderTagTree(childrenEl, node.children, depth + 1);
+			};
 			if (hasChildren) {
 				iconEl.addClass("has-toggle", isCollapsed ? "is-collapsed" : "is-expanded");
 				iconEl.addEventListener("click", (event) => {
 					event.preventDefault();
 					event.stopPropagation();
-					this.toggleTagTreeNode(node.path);
+					if (childrenEl) {
+						childrenEl.remove();
+						childrenEl = null;
+						this.collapsedTagPaths.add(node.path);
+					} else {
+						this.collapsedTagPaths.delete(node.path);
+						expand();
+					}
+					iconEl.toggleClass("is-collapsed", !childrenEl);
+					iconEl.toggleClass("is-expanded", !!childrenEl);
 				});
 			} else {
 				setIcon(iconEl, "tag");
@@ -1869,21 +1975,8 @@ export class MemosView extends ItemView {
 				button.disabled = true;
 			}
 
-			if (hasChildren && !isCollapsed) {
-				const childrenEl = parentEl.createDiv({ cls: "memos-filter-tree-children" });
-				this.renderTagTree(childrenEl, node.children, depth + 1);
-			}
+			if (hasChildren && !isCollapsed) expand();
 		});
-	}
-
-	private toggleTagTreeNode(path: string): void {
-		if (this.collapsedTagPaths.has(path)) {
-			this.collapsedTagPaths.delete(path);
-		} else {
-			this.collapsedTagPaths.add(path);
-		}
-
-		this.refreshSidebarTagTree();
 	}
 
 	private expandTagAncestors(tagPath: string): void {
@@ -1897,7 +1990,7 @@ export class MemosView extends ItemView {
 	}
 
 	private getFilteredMemos(): MemoEntry[] {
-		return buildViewModel(
+		return filterMemos(
 			this.memos,
 			this.searchTerm,
 			this.activeTag,
@@ -1905,7 +1998,7 @@ export class MemosView extends ItemView {
 			this.sortOrder,
 			this.statusFilter,
 			this.viewFilter,
-		).filteredMemos;
+		);
 	}
 
 	async startRandomWalk(): Promise<void> {
@@ -2018,8 +2111,11 @@ export class MemosView extends ItemView {
 		menu.showAtMouseEvent(event);
 	}
 
-	private async renderMemoCard(parentEl: HTMLElement, memo: MemoEntry): Promise<void> {
+	private async renderMemoCard(parentEl: HTMLElement, memo: MemoEntry, previous?: HTMLElement, outsideFilter = false): Promise<void> {
 		const cardEl = parentEl.createDiv({ cls: "memos-card" });
+		if (previous) previous.replaceWith(cardEl);
+		const renderOwner = this.memoRenderOwner.addChild(new Component());
+		if (!outsideFilter) this.renderedCards.set(memo, { card: cardEl, owner: renderOwner });
 		cardEl.addEventListener("dblclick", (event) => {
 			const target = event.target as HTMLElement | null;
 			if (target?.closest("button, a, input, textarea")) {
@@ -2073,21 +2169,23 @@ export class MemosView extends ItemView {
 			this.openMemoMenu(event, memo, menuButton);
 		});
 
-		if (this.inlineEditingMemoId === memoDisclosureKey(memo)) {
-			this.renderInlineMemoEditor(cardEl, memo);
+		let key: string | undefined;
+		const disclosureKey = (): string => key ??= memoDisclosureKey(memo);
+		if (this.inlineEditingMemoId !== null && this.inlineEditingMemoId === disclosureKey()) {
+			cardEl.addClass("is-editing");
+			this.renderInlineMemoEditor(cardEl, memo, renderOwner);
 			return;
 		}
 
 		const contentEl = cardEl.createDiv({ cls: "memos-card-content markdown-rendered" });
-		const renderOwner = this.memoRenderOwner;
-		await MarkdownRenderer.render(this.app, memo.content, contentEl, memo.sourcePath, renderOwner);
-		if (!cardEl.isConnected || renderOwner !== this.memoRenderOwner || this.isClosed) return;
-		const disclosureKey = memoDisclosureKey(memo);
-		attachMemoDisclosure(renderOwner, cardEl, contentEl,
-			() => this.expandedMemoIds.has(disclosureKey),
+		const body = contentEl.createDiv({ cls: "memos-markdown-body" });
+		await MarkdownRenderer.render(this.app, memo.content, body, memo.sourcePath, renderOwner);
+		if (!cardEl.isConnected || this.isClosed) return;
+		attachMemoDisclosure(this.memoRenderOwner, renderOwner, cardEl, contentEl, body,
+			() => this.expandedMemoIds.size > 0 && this.expandedMemoIds.has(disclosureKey()),
 			(expanded) => {
-				if (expanded) this.expandedMemoIds.add(disclosureKey);
-				else this.expandedMemoIds.delete(disclosureKey);
+				if (expanded) this.expandedMemoIds.add(disclosureKey());
+				else this.expandedMemoIds.delete(disclosureKey());
 			});
 		this.bindRenderedInternalLinks(contentEl, memo.sourcePath);
 		this.bindCardTagClick(contentEl);
@@ -2235,7 +2333,14 @@ export class MemosView extends ItemView {
 		});
 	}
 
-	private renderInlineMemoEditor(parentEl: HTMLElement, memo: MemoEntry): void {
+	private rememberInlineFocus(parent: HTMLElement): void {
+		const input = parent.ownerDocument?.activeElement;
+		if (input?.tagName !== "TEXTAREA" || !input.classList.contains("memos-inline-editor-input") || !parent.contains(input)) return;
+		const textarea = input as HTMLTextAreaElement;
+		this.inlineFocus = { start: textarea.selectionStart, end: textarea.selectionEnd, scrollTop: textarea.scrollTop };
+	}
+
+	private renderInlineMemoEditor(parentEl: HTMLElement, memo: MemoEntry, owner: Component): void {
 		const editorEl = parentEl.createDiv({ cls: "memos-inline-editor" });
 		const editorWrapEl = editorEl.createDiv({ cls: "memos-inline-editor-body" });
 		const textareaEl = editorWrapEl.createEl("textarea", {
@@ -2267,12 +2372,12 @@ export class MemosView extends ItemView {
 				textareaEl.addClass("is-hidden");
 				selectionToolbar.addClass("is-hidden");
 				previewEl.addClass("is-visible");
-				await this.renderInlineEditorPreview(previewEl, memo);
+				await this.renderInlineEditorPreview(previewEl, memo, owner);
 			} else {
 				textareaEl.removeClass("is-hidden");
 				selectionToolbar.removeClass("is-hidden");
 				previewEl.removeClass("is-visible");
-				previewEl.empty();
+				this.clearMarkdownPreview(previewEl);
 			}
 		};
 
@@ -2322,18 +2427,14 @@ export class MemosView extends ItemView {
 						this.autosizeTextarea(textareaEl);
 						counterEl.setText(String(value.length));
 						if (this.isInlineEditorPreview) {
-							void this.renderInlineEditorPreview(previewEl, memo);
+							void this.renderInlineEditorPreview(previewEl, memo, owner);
 						}
 					},
 				).open();
 			});
 		}
-		this.bindTextareaWikilinkSuggest(textareaEl, wikilinkSuggestEl, memo.sourcePath, (value) => {
-			this.inlineEditorValue = value;
-		});
-		this.bindTextareaTagSuggest(textareaEl, tagSuggestEl, (value) => {
-			this.inlineEditorValue = value;
-		});
+		this.bindEditorCompletion(textareaEl, wikilinkSuggestEl, tagSuggestEl, memo.sourcePath,
+			value => { this.inlineEditorValue = value; }, owner);
 
 		const actionsEl = footerEl.createDiv({ cls: "memos-inline-editor-actions" });
 		const counterEl = actionsEl.createDiv({
@@ -2362,46 +2463,52 @@ export class MemosView extends ItemView {
 			void this.saveInlineEditedMemo(memo);
 		});
 
-		window.setTimeout(() => {
-			textareaEl.focus();
-			textareaEl.setSelectionRange(textareaEl.value.length, textareaEl.value.length);
+		if (this.isInlineEditorPreview) void renderPreviewState();
+		const focus = this.inlineFocus;
+		this.inlineFocus = null;
+		if (focus && !this.isInlineEditorPreview) this.scheduleTimeout(() => {
+			if (!textareaEl.isConnected) return;
+			const doc = textareaEl.ownerDocument;
+			if (focus !== "end" && doc.activeElement !== doc.body && doc.activeElement !== textareaEl) return;
+			textareaEl.focus({ preventScroll: true });
+			if (focus === "end") textareaEl.setSelectionRange(textareaEl.value.length, textareaEl.value.length);
+			else {
+				textareaEl.setSelectionRange(focus.start, focus.end);
+				textareaEl.scrollTop = focus.scrollTop;
+			}
 		}, 0);
 	}
 
-	private async renderInlineEditorPreview(previewEl: HTMLElement, memo: MemoEntry): Promise<void> {
-		previewEl.empty();
+	private async renderInlineEditorPreview(previewEl: HTMLElement, memo: MemoEntry, owner: Component): Promise<void> {
+		this.clearMarkdownPreview(previewEl);
 		if (!this.inlineEditorValue.trim()) {
 			previewEl.createDiv({ cls: "memos-composer-preview-empty", text: t("view.composerPlaceholder") });
 			return;
 		}
-		await MarkdownRenderer.render(
-			this.app,
-			this.inlineEditorValue,
-			previewEl,
-			memo.sourcePath,
-			this,
-		);
+		await this.renderOwnedPreview(previewEl, this.inlineEditorValue, memo.sourcePath, owner);
 	}
 
-	private bindTextareaWikilinkSuggest(
-		textareaEl: HTMLTextAreaElement,
-		panelEl: HTMLElement,
-		sourcePath: string,
-		onChange: (value: string) => void,
+	private bindEditorCompletion(
+		input: HTMLTextAreaElement, wikiPanel: HTMLElement, tagPanel: HTMLElement,
+		sourcePath: string, onChange: (value: string) => void, owner = this.shellRenderOwner,
 	): void {
-		const controller = new WikilinkSuggestController(
-			this.app,
-			textareaEl,
-			panelEl,
-			sourcePath,
-			onChange,
-			{ ensureParagraphBlockId: (item) => this.ensureParagraphBlockId(item) },
-		);
-		this.registerWikilinkController(controller);
+		const controller = new CompletionPanel(input, [
+			wikilinkSource(this.app, input, wikiPanel, sourcePath, onChange, item => this.ensureParagraphBlockId(item)),
+			tagSource(input, tagPanel, () => this.getSuggestionTags(), onChange),
+		]);
+		this.completionPanels.push(controller);
+		owner.register(() => {
+			controller.destroy();
+			const index = this.completionPanels.indexOf(controller);
+			if (index >= 0) this.completionPanels.splice(index, 1);
+		});
 	}
 
-	private registerWikilinkController(controller: WikilinkSuggestController): void {
-		this.wikilinkControllers.push(controller);
+	private getSuggestionTags(): string[] {
+		if (this.suggestionTags) return this.suggestionTags;
+		const tags = new Set<string>();
+		for (const memo of this.memos) for (const tag of memo.tags) tags.add(tag);
+		return this.suggestionTags = [...tags].sort();
 	}
 
 	private async ensureParagraphBlockId(
@@ -2422,202 +2529,11 @@ export class MemosView extends ItemView {
 		const existingIds = Object.keys(this.app.metadataCache.getFileCache(file)?.blocks ?? {});
 		const blockId = createBlockId(existingIds);
 		const nextContent = `${rawContent.slice(0, item.appendOffset)} ^${blockId}${rawContent.slice(item.appendOffset)}`;
-		this.plugin.suppressVaultRefresh(file.path);
+		this.plugin.invalidateMemoFile(file.path);
 		await this.app.vault.modify(file, nextContent);
 		return blockId;
 	}
 
-	private measureTextareaCaretOffset(
-		textareaEl: HTMLTextAreaElement,
-	): { left: number; top: number; lineHeight: number } {
-		const mirrorEl = document.createElement("div");
-		const style = window.getComputedStyle(textareaEl);
-		const textareaRect = textareaEl.getBoundingClientRect();
-		const cursor = textareaEl.selectionStart ?? textareaEl.value.length;
-		const contentBeforeCursor = textareaEl.value.slice(0, cursor);
-		const contentAfterCursor = textareaEl.value.slice(cursor) || ".";
-
-		mirrorEl.setCssStyles({
-			position: "absolute",
-			visibility: "hidden",
-			pointerEvents: "none",
-			whiteSpace: "pre-wrap",
-			wordBreak: "break-word",
-			overflowWrap: "anywhere",
-			boxSizing: "border-box",
-			left: "-9999px",
-			top: "0",
-		});
-		mirrorEl.style.width = `${textareaRect.width}px`;
-		mirrorEl.style.font = style.font;
-		mirrorEl.style.fontFamily = style.fontFamily;
-		mirrorEl.style.fontFeatureSettings = style.fontFeatureSettings;
-		mirrorEl.style.fontKerning = style.fontKerning;
-		mirrorEl.style.fontSize = style.fontSize;
-		mirrorEl.style.fontStretch = style.fontStretch;
-		mirrorEl.style.fontStyle = style.fontStyle;
-		mirrorEl.style.fontVariant = style.fontVariant;
-		mirrorEl.style.fontWeight = style.fontWeight;
-		mirrorEl.style.letterSpacing = style.letterSpacing;
-		mirrorEl.style.lineHeight = style.lineHeight;
-		mirrorEl.style.padding = style.padding;
-		mirrorEl.style.border = style.border;
-
-		const beforeEl = document.createElement("span");
-		beforeEl.textContent = contentBeforeCursor;
-		mirrorEl.appendChild(beforeEl);
-
-		const caretEl = document.createElement("span");
-		caretEl.textContent = "\u200b";
-		mirrorEl.appendChild(caretEl);
-
-		const afterEl = document.createElement("span");
-		afterEl.textContent = contentAfterCursor;
-		mirrorEl.appendChild(afterEl);
-
-		document.body.appendChild(mirrorEl);
-
-		const lineHeight = Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.6 || 22;
-		const left = caretEl.offsetLeft - textareaEl.scrollLeft;
-		const top = caretEl.offsetTop - textareaEl.scrollTop;
-
-		mirrorEl.remove();
-
-		return {
-			left,
-			top,
-			lineHeight,
-		};
-	}
-
-	private bindTextareaTagSuggest(
-		textareaEl: HTMLTextAreaElement,
-		panelEl: HTMLElement,
-		onChange: (value: string) => void,
-	): void {
-		let selectedIndex = 0;
-		let matchingTags: string[] = [];
-		let tagStart = -1;
-		let isComposing = false;
-
-		const getTags = (): string[] => [...new Set(this.memos.flatMap((m) => m.tags))].sort();
-
-		const hidePanel = (): void => {
-			matchingTags = [];
-			selectedIndex = 0;
-			tagStart = -1;
-			panelEl.empty();
-			panelEl.setAttr("hidden", "hidden");
-		};
-
-		const positionPanel = (): void => {
-			const caretOffset = this.measureTextareaCaretOffset(textareaEl);
-			const verticalGap = 8;
-			const maxPanelWidth = Math.min(260, textareaEl.clientWidth);
-			const maxLeft = Math.max(0, textareaEl.clientWidth - maxPanelWidth);
-			const nextLeft = Math.min(Math.max(caretOffset.left, 0), maxLeft);
-			const nextTop = Math.min(
-				Math.max(caretOffset.top + caretOffset.lineHeight + verticalGap, verticalGap),
-				Math.max(verticalGap, textareaEl.clientHeight - 16),
-			);
-			panelEl.style.width = `${maxPanelWidth}px`;
-			panelEl.style.left = `${nextLeft}px`;
-			panelEl.style.top = `${nextTop}px`;
-		};
-
-		const updatePanel = (): void => {
-			panelEl.empty();
-			if (!matchingTags.length) {
-				panelEl.removeAttribute("hidden");
-				positionPanel();
-				const emptyEl = panelEl.createDiv({ cls: "memos-tag-suggest-empty" });
-				emptyEl.setText(t("view.noTags"));
-				return;
-			}
-			panelEl.removeAttribute("hidden");
-			positionPanel();
-			matchingTags.forEach((tag, index) => {
-				const itemEl = panelEl.createEl("button", {
-					cls: `memos-tag-suggest-item${index === selectedIndex ? " is-selected" : ""}`,
-					attr: { type: "button" },
-				});
-				itemEl.createSpan({ cls: "memos-tag-suggest-hash", text: "#" });
-				itemEl.createSpan({ cls: "memos-tag-suggest-name", text: tag.slice(1) });
-				itemEl.addEventListener("mousedown", (event) => {
-					event.preventDefault();
-					applyTag(tag);
-				});
-			});
-		};
-
-		const applyTag = (tag: string): void => {
-			if (tagStart < 0) {
-				return;
-			}
-			const replacement = `${tag} `;
-			textareaEl.focus();
-			textareaEl.setSelectionRange(tagStart, textareaEl.selectionStart ?? tagStart);
-			insertTextAtCaret(textareaEl, replacement);
-			onChange(textareaEl.value);
-			hidePanel();
-		};
-
-		const handleInput = (): void => {
-			if (isComposing) {
-				return;
-			}
-			const cursor = textareaEl.selectionStart ?? 0;
-			const textBefore = textareaEl.value.slice(0, cursor);
-			const hashMatch = textBefore.match(/(^|\s)#([\p{L}\p{N}_/-]*)$/u);
-			if (!hashMatch) {
-				hidePanel();
-				return;
-			}
-			const query = hashMatch[2] ?? "";
-			tagStart = cursor - query.length - 1;
-			const allTags = getTags();
-			matchingTags = query
-				? allTags.filter((tag) => tag.toLowerCase().includes(query)).slice(0, 8)
-				: allTags.slice(0, 8);
-			selectedIndex = 0;
-			updatePanel();
-		};
-
-		textareaEl.addEventListener("input", handleInput);
-		textareaEl.addEventListener("compositionstart", () => {
-			isComposing = true;
-		});
-		textareaEl.addEventListener("compositionend", () => {
-			isComposing = false;
-			handleInput();
-		});
-		textareaEl.addEventListener("keydown", (event) => {
-			if (panelEl.hasAttribute("hidden") || !matchingTags.length) {
-				return;
-			}
-			if (event.key === "ArrowDown") {
-				event.preventDefault();
-				selectedIndex = (selectedIndex + 1) % matchingTags.length;
-				updatePanel();
-			} else if (event.key === "ArrowUp") {
-				event.preventDefault();
-				selectedIndex = (selectedIndex - 1 + matchingTags.length) % matchingTags.length;
-				updatePanel();
-			} else if (event.key === "Enter" || event.key === "Tab") {
-				event.preventDefault();
-				if (matchingTags[selectedIndex]) {
-					applyTag(matchingTags[selectedIndex]!);
-				}
-			} else if (event.key === "Escape") {
-				event.preventDefault();
-				event.stopPropagation();
-				hidePanel();
-			}
-		});
-		textareaEl.addEventListener("blur", () => {
-			hidePanel();
-		});
-	}
 
 	private openMemoMenu(event: MouseEvent, memo: MemoEntry, anchorEl: HTMLElement): void {
 		const menu = new Menu();
@@ -2704,10 +2620,14 @@ export class MemosView extends ItemView {
 	}
 
 	private async beginInlineEditingMemo(memo: MemoEntry): Promise<void> {
+		if (this.inlineEditingTarget === memo) return;
+		const previous = this.inlineEditingTarget;
 		this.inlineEditingMemoId = memoDisclosureKey(memo);
 		this.inlineEditingTarget = memo;
 		this.inlineEditorValue = memo.content;
-		this.renderFilteredMemoStream();
+		this.inlineFocus = "end";
+		this.isInlineEditorPreview = false;
+		if ((previous && !this.replaceVisibleCard(previous)) || !this.replaceVisibleCard(memo)) this.renderFilteredMemoStream();
 	}
 
 	private async saveActiveTextareaMemo(textareaEl: HTMLTextAreaElement): Promise<void> {
@@ -2760,7 +2680,7 @@ export class MemosView extends ItemView {
 				this.editingMemo = {...memoBeingEdited, content};
 			}
 			new Notice(t(memoBeingEdited ? "notices.memoUpdated" : "notices.savedToToday"));
-			await this.refreshMemoStream();
+			await this.refreshAfterMutation();
 		} finally {
 			this.isSavingComposer = false;
 			unlock();
@@ -2806,7 +2726,7 @@ export class MemosView extends ItemView {
 				this.inlineEditingMemoId = memoDisclosureKey(this.inlineEditingTarget);
 			}
 			new Notice(t("notices.memoUpdated"));
-			await this.refreshMemoStream();
+			await this.refreshAfterMutation();
 		} finally {
 			this.isSavingInline = false;
 			unlock();
@@ -2817,11 +2737,20 @@ export class MemosView extends ItemView {
 		if (!this.inlineEditingMemoId) {
 			return;
 		}
+		const target = this.inlineEditingTarget;
 		this.inlineEditingMemoId = null;
 		this.inlineEditingTarget = null;
 		this.inlineEditorValue = "";
 		this.isInlineEditorPreview = false;
-		this.renderFilteredMemoStream();
+		if (!target || !this.replaceVisibleCard(target)) this.renderFilteredMemoStream();
+	}
+
+	private replaceVisibleCard(memo: MemoEntry): boolean {
+		const item = this.renderedCards.get(memo);
+		if (!item?.card.isConnected || !item.card.parentElement) return false;
+		this.memoRenderOwner.removeChild(item.owner);
+		void this.renderMemoCard(item.card.parentElement, memo, item.card);
+		return true;
 	}
 
 	private renderStatusBadge(parentEl: HTMLElement, label: string, icon: string): void {
@@ -2832,20 +2761,20 @@ export class MemosView extends ItemView {
 	}
 
 	private async toggleArchiveMemo(memo: MemoEntry): Promise<void> {
-		await this.plugin.archiveMemoEntry(memo, { refresh: false });
+		if (!await this.plugin.archiveMemoEntry(memo, { refresh: false })) return;
 		if (this.inlineEditingMemoId === memoDisclosureKey(memo)) {
 			this.inlineEditingMemoId = null;
-		this.inlineEditingTarget = null;
+			this.inlineEditingTarget = null;
 			this.inlineEditorValue = "";
 		}
 		new Notice(memo.archivedAt ? t("notices.memoUnarchived") : t("notices.memoArchived"));
-		await this.refreshMemoStream();
+		await this.refreshAfterMutation();
 	}
 
 	private async togglePinMemo(memo: MemoEntry): Promise<void> {
-		await this.plugin.pinMemoEntry(memo, { refresh: false });
+		if (!await this.plugin.pinMemoEntry(memo, { refresh: false })) return;
 		new Notice(memo.pinnedAt ? t("notices.memoUnpinned") : t("notices.memoPinned"));
-		await this.refreshMemoStream();
+		await this.refreshAfterMutation();
 	}
 
 	private quoteMemo(memo: MemoEntry): void {
@@ -2863,14 +2792,14 @@ export class MemosView extends ItemView {
 	}
 
 	private async deleteMemo(memo: MemoEntry): Promise<void> {
-		await this.plugin.deleteMemoEntry(memo, { refresh: false });
+		if (!await this.plugin.deleteMemoEntry(memo, { refresh: false })) return;
 		if (this.inlineEditingMemoId === memoDisclosureKey(memo)) {
 			this.inlineEditingMemoId = null;
-		this.inlineEditingTarget = null;
+			this.inlineEditingTarget = null;
 			this.inlineEditorValue = "";
 		}
 		new Notice(memo.deletedAt ? t("notices.memoRestored") : t("notices.memoDeleted"));
-		await this.refreshMemoStream();
+		await this.refreshAfterMutation();
 	}
 }
 
@@ -2997,5 +2926,5 @@ function mapToNodes(nodes: Map<string, MutableTagTreeNode>): TagTreeNode[] {
 		};
 	});
 
-	return result.sort((left, right) => left.name.localeCompare(right.name, undefined, { numeric: true }));
+	return result.sort((left, right) => compareTagNames(left.name, right.name));
 }
