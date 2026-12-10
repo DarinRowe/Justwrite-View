@@ -86,3 +86,17 @@ test('bulk deletion preserves neighboring diary text and refuses restored target
  assert.ok(!result.includes('  one'));assert.ok(!result.includes('  two'));
  assert.equal(writer.removeMarkedMemoContent(raw.replaceAll(`[deleted::${mark}]`,''),selected,'HH:mm'),null);
 });
+test('removed scoped memo cannot retarget same-text diary or another yearly day',async()=>{
+ const daily='## Diary\n- 09:00\n  same\n\n## Memos\n- 09:00\n  same';
+ const memo=p.parseDailyNoteToMemos(file,daily,'HH:mm','Memos')[0];
+ assert.equal(writer.findCurrentMemoRange('## Diary\n- 09:00\n  same\n\n## Memos',memo,'HH:mm'),null);
+ const yearly='## 2026-12-08\n- 09:00\n  same\n\n## 2026-12-09\n- 09:00\n  same';
+ const selected=p.parseYearlyNoteToMemos(file,yearly,'HH:mm')[1];
+ assert.equal(writer.findCurrentMemoRange('## 2026-12-08\n- 09:00\n  same\n\n## 2026-12-09',selected,'HH:mm'),null);
+});
+test('last-line Markdown hard-break spaces survive file parsing and status writes',()=>{
+ const raw='## Memos\n- 09:00\n  last  \n';
+ const memo=p.parseDailyNoteToMemos(file,raw,'HH:mm','Memos')[0];
+ assert.equal(memo.content,'last  ');
+ assert.equal(p.parseMemoBlock(p.serializeMemoBlock(memo.content,'09:00',{pinnedAt:'20261209100000'}),'HH:mm').content,'last  ');
+});

@@ -6,6 +6,10 @@ const TAG_PATTERN = /(^|\s)#([\p{L}\p{N}_/-]+)/gu;
 const TOP_LEVEL_LIST_ITEM_PATTERN = /^[-*+]\s+/m;
 const STATUS_MARKER_PATTERN = /\[(deleted|archived|pinned)::(\d{14})\]/gi;
 
+export function normalizeMemoBody(value: string): string {
+	return trimEmptyLines(value.replace(/\r\n/g, "\n").split("\n")).join("\n");
+}
+
 export type MemoStatusKey = "deleted" | "archived" | "pinned";
 
 export interface MemoStatusState {
@@ -23,7 +27,7 @@ export interface MemoBlockRange {
 
 export function parseDailyNoteToMemos(file: TFile, content: string, timestampFormat: string, readHeading?: string): MemoEntry[] {
 	const { body } = splitFrontmatter(content);
-	const normalizedBody = body.replace(/\r\n/g, "\n").trim();
+	const normalizedBody = normalizeMemoBody(body);
 	if (!normalizedBody) return [];
 	const section = readHeading?.trim() ? findHeadingSection(normalizedBody, readHeading.trim()) : null;
 	if (readHeading?.trim() && !section) return [];
@@ -70,6 +74,7 @@ export function parseDailyNoteToMemos(file: TFile, content: string, timestampFor
 		id: `${file.path}::${index}`,
 		content: block.content,
 		sourcePath: file.path,
+		sourceSection: readHeading?.trim() ? (readHeading.trim().startsWith("#") ? readHeading.trim() : `## ${readHeading.trim()}`) : undefined,
 		sourceBasename: file.basename,
 		sourceIndex: block.sourceIndex,
 		sourceLine: block.sourceLine,
@@ -88,14 +93,15 @@ const YEARLY_DAY_HEADING = /^## (\d{4})-(\d{2})-(\d{2})/;
 
 export function parseYearlyNoteToMemos(file: TFile, content: string, timestampFormat: string): MemoEntry[] {
 	const { body } = splitFrontmatter(content);
-	const normalizedBody = body.replace(/\r\n/g, "\n").trim();
+	const normalizedBody = normalizeMemoBody(body);
 	if (!normalizedBody) {
 		return [];
 	}
 
-	const sections: Array<{ dayKey: string; dayTimestamp: number; text: string; startLine: number }> = [];
+	const sections: Array<{ dayKey: string; dayTimestamp: number; text: string; startLine: number; heading: string }> = [];
 	const lines = normalizedBody.split("\n");
 	let currentDayKey = "";
+	let currentHeading = "";
 	let currentDayTimestamp = 0;
 	let currentStartLine = 0;
 	let currentLines: string[] = [];
@@ -104,6 +110,7 @@ export function parseYearlyNoteToMemos(file: TFile, content: string, timestampFo
 		if (currentDayKey && currentLines.length) {
 			sections.push({
 				dayKey: currentDayKey,
+				heading: currentHeading,
 				dayTimestamp: currentDayTimestamp,
 				text: currentLines.join("\n"),
 				startLine: currentStartLine,
@@ -120,6 +127,7 @@ export function parseYearlyNoteToMemos(file: TFile, content: string, timestampFo
 			flushSection(i);
 			const [, year, month, day] = headingMatch;
 			currentDayKey = `${year}-${month}-${day}`;
+			currentHeading = line.trimEnd();
 			currentDayTimestamp = new Date(`${year}-${month}-${day}T00:00:00`).getTime();
 		} else {
 			currentLines.push(line);
@@ -144,6 +152,7 @@ export function parseYearlyNoteToMemos(file: TFile, content: string, timestampFo
 				id: `${file.path}::${globalSourceIndex}`,
 				content: parsedBlock.content,
 				sourcePath: file.path,
+				sourceSection: section.heading,
 				sourceBasename: file.basename,
 				sourceIndex: globalSourceIndex,
 				sourceLine: bodyLineOffset + section.startLine + leadingBlanks + block.line,
@@ -176,7 +185,7 @@ export function splitFrontmatter(content: string): { frontmatter: string; body: 
 	const bodyStart = frontmatterEnd + 4;
 	return {
 		frontmatter: content.slice(0, bodyStart).trimEnd(),
-		body: content.slice(bodyStart).trimStart(),
+		body: content.slice(bodyStart).replace(/^(?:[ \t]*\r?\n)+/, ""),
 	};
 }
 
@@ -202,7 +211,7 @@ function* scanNoteLines(body: string): Generator<{ line: string; offset: number;
 }
 
 export function getMemoBlockRanges(content: string): MemoBlockRange[] {
-	const normalizedBody = splitFrontmatter(content).body.replace(/\r\n/g, "\n").trim();
+	const normalizedBody = normalizeMemoBody(splitFrontmatter(content).body);
 	if (!normalizedBody) {
 		return [];
 	}

@@ -1,6 +1,8 @@
 import { App, Notice, TFile } from "obsidian";
 import {
 	createMemoStatusTimestamp,
+	findHeadingSection,
+	normalizeMemoBody,
 	getMemoBlockRanges,
 	parseMemoBlock,
 	type MemoStatusKey,
@@ -58,7 +60,7 @@ export function replaceBlockInRange(
 	end: number,
 	nextBlock: string,
 ): string {
-	return `${normalizedBody.slice(0, start)}${nextBlock}${normalizedBody.slice(end)}`.trim();
+	return normalizeMemoBody(`${normalizedBody.slice(0, start)}${nextBlock}${normalizedBody.slice(end)}`);
 }
 
 /** 从 body 中删除指定范围的块,并清理多余空行 */
@@ -85,7 +87,7 @@ export async function readFileForRewrite(
 
 	const rawContent = await app.vault.cachedRead(file);
 	const { frontmatter, body } = splitFrontmatter(rawContent);
-	const normalizedBody = body.replace(/\r\n/g, "\n").trim();
+	const normalizedBody = normalizeMemoBody(body);
 	return { file, rawContent, frontmatter, normalizedBody };
 }
 
@@ -112,7 +114,11 @@ type MemoTransform = (parsed: NonNullable<ReturnType<typeof parseMemoBlock>>, ra
 
 /** Resolve a cached card by content + time, never by its old position alone. */
 export function findCurrentMemoRange(raw: string, memo: MemoEntry, timestampFormat: string) {
+	const body = normalizeMemoBody(splitFrontmatter(raw).body);
+	const section = memo.sourceSection ? findHeadingSection(body, memo.sourceSection) : null;
+	if (memo.sourceSection && !section) return null;
 	const matches = getMemoBlockRanges(raw).flatMap(range => {
+		if (section && (range.start < section.headingEnd || range.start >= section.end)) return [];
 		const parsed = parseMemoBlock(range.raw, timestampFormat);
 		return parsed && parsed.content === memo.content && parsed.timestampLabel === memo.createdLabel ? [{range, parsed}] : [];
 	});
@@ -123,7 +129,7 @@ function transformMemoContent(raw: string, memo: MemoEntry, timestampFormat: str
 	const current = findCurrentMemoRange(raw, memo, timestampFormat);
 	if (!current) { new Notice(t("notices.couldNotLocateBlock")); return null; }
 	const {frontmatter, body} = splitFrontmatter(raw);
-	const normalized = body.replace(/\r\n/g, "\n").trim();
+	const normalized = normalizeMemoBody(body);
 	return composeFileContent(frontmatter, replaceBlockInRange(normalized, current.range.start, current.range.end,
 		transform(current.parsed, current.range)));
 }
@@ -136,7 +142,7 @@ export function removeMarkedMemoContent(raw: string, memos: MemoEntry[], timesta
 	});
 	if (selected.some(range => !range)) return null;
 	const {frontmatter, body} = splitFrontmatter(raw);
-	let next = body.replace(/\r\n/g, "\n").trim();
+	let next = normalizeMemoBody(body);
 	const ranges = [...new Map(selected.map(range => [range!.start, range!])).values()].sort((a,b) => b.start-a.start);
 	for (const range of ranges) next = next.slice(0, range.start) + next.slice(range.end);
 	return composeFileContent(frontmatter, next);

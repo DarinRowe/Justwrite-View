@@ -1,6 +1,7 @@
 import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf, normalizePath } from "obsidian";
 import {
 	findHeadingSection,
+	normalizeMemoBody,
 	serializeMemoBlock,
 	splitFrontmatter,
 } from "./memos/core/parser";
@@ -326,7 +327,7 @@ export default class MemosViewPlugin extends Plugin {
 		content: string,
 		options: { refresh?: boolean; timestamp?: Date } = {},
 	): Promise<{ filePath: string; payload: string } | null> {
-		const normalized = content.trim();
+		const normalized = normalizeMemoBody(content);
 		if (!normalized) {
 			return null;
 		}
@@ -350,7 +351,7 @@ export default class MemosViewPlugin extends Plugin {
 				this.suppressVaultRefresh(existing.path);
 				await this.app.vault.process(existing, rawContent => {
 				const { frontmatter, body } = splitFrontmatter(rawContent);
-				const normalizedBody = body.replace(/\r\n/g, "\n").trim();
+				const normalizedBody = normalizeMemoBody(body);
 				let nextBody: string;
 				const storeHeading = this.settings.memoStoreHeading.trim();
 				if (storeHeading) {
@@ -368,7 +369,7 @@ export default class MemosViewPlugin extends Plugin {
 				const template = await readDailyNoteTemplate(this.app, this.dailyNotesConfig?.template);
 				const renderedTemplate = renderDailyNoteTemplate(template, now, fileName, true);
 				const { frontmatter, body } = splitFrontmatter(renderedTemplate);
-				const normalizedBody = body.replace(/\r\n/g, "\n").trim();
+				const normalizedBody = normalizeMemoBody(body);
 				const storeHeading = this.settings.memoStoreHeading.trim();
 				let nextBody: string;
 				if (storeHeading) {
@@ -406,7 +407,7 @@ export default class MemosViewPlugin extends Plugin {
 			if (existing instanceof TFile) {
 				const rawContent = await this.app.vault.cachedRead(existing);
 				const { frontmatter, body } = splitFrontmatter(rawContent);
-				const normalizedBody = body.replace(/\r\n/g, "\n").trim();
+				const normalizedBody = normalizeMemoBody(body);
 				const sectionBlock = `\n${payload}\n`;
 				const headingIndex = normalizedBody.indexOf(dayHeading);
 				let nextBody: string;
@@ -464,7 +465,7 @@ export default class MemosViewPlugin extends Plugin {
 		nextContent: string,
 		options: { refresh?: boolean } = {},
 	): Promise<boolean> {
-		const normalized = nextContent.trim();
+		const normalized = normalizeMemoBody(nextContent);
 		if (!normalized) {
 			return false;
 		}

@@ -18,6 +18,8 @@ export interface MemosPluginSettings {
 }
 
 export interface MemoEntry {
+	/** Exact source section captured by the reader; prevents cross-section edits. */
+	sourceSection?: string;
 	id: string;
 	content: string;
 	sourcePath: string;
