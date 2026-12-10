@@ -55,6 +55,56 @@ export type MemosViewFilter =
 	| "has-file"
 	| "has-link";
 
+export interface ViewFilterCounts {
+	today: number;
+	week: number;
+	todo: number;
+	tagged: number;
+	"has-link": number;
+	"has-attachment": number;
+	"has-image": number;
+	"has-audio": number;
+	"has-video": number;
+	"has-file": number;
+}
+
+/** Single-pass lazy counter for the collapsible All sub-filters; never allocates per-memo copies. */
+export function computeViewFilterCounts(memos: MemoEntry[], now = new Date()): ViewFilterCounts {
+	const counts: ViewFilterCounts = {
+		today: 0,
+		week: 0,
+		todo: 0,
+		tagged: 0,
+		"has-link": 0,
+		"has-attachment": 0,
+		"has-image": 0,
+		"has-audio": 0,
+		"has-video": 0,
+		"has-file": 0,
+	};
+	const today = formatLocalDayKey(now);
+	const weekStart = startOfWeek(now);
+	const firstDay = formatLocalDayKey(weekStart);
+	const lastDay = formatLocalDayKey(addDays(weekStart, 6));
+	for (const memo of memos) {
+		if (memo.archivedAt || memo.deletedAt) continue;
+		if (memo.dayKey === today) counts.today++;
+		if (memo.dayKey >= firstDay && memo.dayKey <= lastDay) counts.week++;
+		if (hasTodo(memo.content)) counts.todo++;
+		if (memo.tags.length > 0) counts.tagged++;
+		if (hasLink(memo.content)) counts["has-link"]++;
+		const mask = attachmentMask(memo);
+		if (mask !== 0) {
+			counts["has-attachment"]++;
+			if (mask & Attachment.image) counts["has-image"]++;
+			if (mask & Attachment.audio) counts["has-audio"]++;
+			if (mask & Attachment.video) counts["has-video"]++;
+			if (mask & Attachment.file) counts["has-file"]++;
+		}
+	}
+	return counts;
+}
+
 export interface MemosViewModel {
 	filteredMemos: MemoEntry[];
 	tagStats: TagStat[];
