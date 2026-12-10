@@ -7,7 +7,7 @@ Based on [Memos View](https://github.com/likemuuxi/obsidian-memos-view), with up
 
 ## Long-memo build
 
-This fork adds 320px memo previews with in-place expansion, a compact composer on desktop,
+This fork adds 320px memo previews with in-place expansion, a collapsible composer,
 and an optional capture time zone. Markdown storage remains compatible with upstream.
 For diary isolation, set the independent memo folder to `Memos`, daily storage,
 read heading `Memos`, store heading `Memos`, and timestamp format `HH:mm`. The companion JustWrite Memo route uses the same contract. Historical date-only records
@@ -24,7 +24,7 @@ offsets and draft retention after failed saves. UI-only disclosure does not modi
 ## Features
 
 - **Memo stream view** — A dedicated view that displays all your memos in a chronological stream, grouped by day.
-- **Quick capture** — Write and save memos directly from the composer. New memos are appended to today's daily note (or yearly file) as timestamped list items.
+- **Quick capture** — The composer opens expanded so you can write immediately. Use the collapse button to make more room for reading, then select the collapsed bar to write again. New memos are appended to today's daily note (or yearly file) as timestamped list items.
 - **Daily notes & yearly files** — Choose between storing memos in daily note files (`YYYY-MM-DD.md`) or yearly files (`YYYY.md`) organized by date headings.
 - **Heatmap calendar** — A GitHub-style contribution heatmap in the sidebar shows your memo activity over the past 12 weeks. Hover to preview, click to filter.
 - **Tag tree** — A collapsible nested tag tree in the sidebar for quick tag-based filtering.
