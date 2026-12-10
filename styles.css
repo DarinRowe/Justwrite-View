@@ -19,6 +19,8 @@
 	display: flex;
 	flex-direction: column;
 	position: relative;
+	container-type: inline-size;
+	container-name: memos-shell;
 }
 
 .memos-layout {
@@ -683,6 +685,7 @@ body.is-mobile .memos-composer {
 
 /* 展开态上限取宽松值(输入框已被限制在 35vh 内,实际不会触顶);
    稳态保持 overflow:visible,避免裁剪 absolute 定位的 wikilink 建议面板 */
+body.is-mobile .memos-composer-journal-header,
 body.is-mobile .memos-composer-editor,
 body.is-mobile .memos-composer-footer {
 	max-height: 45vh;
@@ -690,12 +693,16 @@ body.is-mobile .memos-composer-footer {
 	transition: max-height 200ms ease, opacity 200ms ease, margin-top 200ms ease;
 }
 
+body.is-mobile .memos-composer.is-collapsed .memos-composer-journal-header,
 body.is-mobile .memos-composer.is-collapsed .memos-composer-editor,
 body.is-mobile .memos-composer.is-collapsed .memos-composer-footer {
 	overflow: hidden;
 	max-height: 0;
 	opacity: 0;
 	margin-top: 0;
+	margin-bottom: 0;
+	padding-bottom: 0;
+	border-bottom: 0;
 	pointer-events: none;
 }
 
@@ -1069,6 +1076,24 @@ body.is-mobile .memos-inline-editor-input {
 	display: flex;
 	align-items: center;
 	gap: 4px;
+	min-width: 0;
+}
+
+.memos-composer-tools {
+	flex: 1 1 auto;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+
+.memos-composer-tools::-webkit-scrollbar {
+	display: none;
+}
+
+.memos-composer-footer-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex: 0 0 auto;
 }
 
 .memos-tool-button {
@@ -2603,15 +2628,18 @@ body.is-mobile .memos-inline-editor-tools .memos-tool-divider {
 	width: 100%;
 	min-height: 40px;
 	padding: 0 8px;
-	box-shadow: none;
+	border: 0;
+	background: transparent !important;
+	box-shadow: none !important;
 	color: var(--text-muted);
 	text-align: start;
+	cursor: pointer;
 }
 .memos-composer:not(.is-collapsed) .memos-composer-collapsed-bar {
-	display: none;
+	display: none !important;
 }
 .memos-composer-collapse {
-	margin-inline-start: auto;
+	flex: 0 0 auto;
 }
 
 
@@ -3025,6 +3053,10 @@ body.is-mobile .memos-inline-editor-tools .memos-tool-divider {
 }
 
 /* ===== Phone & iPad touch ergonomics ===== */
+body.is-mobile .memos-card-actions {
+	opacity: 0.78;
+}
+
 @media (hover: none), (pointer: coarse), (max-width: 768px) {
 	.memos-card-actions {
 		opacity: 0.78;
@@ -3086,6 +3118,132 @@ body.is-mobile .memos-inline-editor-tools .memos-tool-divider {
 }
 
 @media (min-width: 769px) and (max-width: 1024px) {
+	.memos-source-switcher-button {
+		padding: 3px 4px;
+		font-size: 11.5px;
+	}
+}
+
+
+/* ===== Container-query responsive layout (works on mobile, iPad Split View & desktop split panes) ===== */
+@container memos-shell (max-width: 768px) {
+	.memos-sidebar-toggle {
+		display: inline-flex;
+	}
+
+	.memos-layout {
+		grid-template-columns: 1fr;
+	}
+
+	.memos-sidebar {
+		display: none;
+		position: absolute;
+		top: 0;
+		left: 0;
+		bottom: 0;
+		width: min(280px, 82cqi);
+		z-index: 20;
+		padding: 16px;
+		border-right: 1px solid var(--background-modifier-border);
+		border-radius: 0;
+		background: var(--background-primary);
+		overflow-y: auto;
+	}
+
+	.memos-sidebar.is-open {
+		display: block;
+	}
+
+	.memos-sidebar-overlay.is-visible {
+		display: block;
+	}
+
+	.memos-main {
+		padding: 10px 6px;
+	}
+
+	.memos-search {
+		max-width: none;
+	}
+
+	.memos-topbar {
+		flex-wrap: wrap;
+	}
+
+	.memos-source-switcher.is-mobile {
+		display: inline-grid;
+	}
+
+	.memos-card-actions {
+		opacity: 0.78;
+	}
+}
+
+@container memos-shell (max-width: 560px) {
+	.memos-topbar {
+		row-gap: 6px;
+	}
+
+	.memos-topbar .memos-sidebar-toggle,
+	.memos-topbar .memos-title-home,
+	.memos-topbar .memos-title-menu-button,
+	.memos-topbar .memos-topbar-icon-button {
+		height: 32px;
+		min-height: 32px;
+	}
+
+	.memos-source-switcher.is-mobile {
+		margin-inline-start: auto;
+		padding: 2px;
+	}
+
+	.memos-source-switcher.is-mobile .memos-source-switcher-button {
+		height: 28px;
+		min-height: 28px;
+		padding: 2px 8px;
+	}
+
+	.memos-topbar-actions {
+		flex-basis: 100%;
+		justify-content: stretch;
+	}
+
+	.memos-search {
+		flex: 1 1 auto;
+		height: 34px;
+		min-height: 34px;
+		padding: 4px 10px;
+	}
+
+	.memos-composer-tools .memos-tool-divider {
+		display: none;
+	}
+}
+
+@container memos-shell (max-width: 520px) {
+	.memos-journal-open-today-ghost span:last-child {
+		display: none;
+	}
+
+	.memos-journal-open-today-ghost {
+		padding: 0 7px;
+	}
+
+	.memos-journal-section-select {
+		max-width: 100%;
+		flex: 1 1 auto;
+	}
+}
+
+@container memos-shell (min-width: 769px) and (max-width: 1024px) {
+	.memos-layout {
+		grid-template-columns: 200px minmax(0, 1fr);
+	}
+
+	.memos-sidebar {
+		padding: 12px 8px 12px 0;
+	}
+
 	.memos-source-switcher-button {
 		padding: 3px 4px;
 		font-size: 11.5px;
