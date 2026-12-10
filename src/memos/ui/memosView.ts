@@ -1092,13 +1092,22 @@ export class MemosView extends ItemView {
 			this.isComposerExpanded = true;
 			this.setComposerCollapsed(false);
 		});
+		let lastComposerInteractionAt = 0;
+		const markComposerInteraction = (): void => {
+			lastComposerInteractionAt = Date.now();
+		};
+		composerEl.addEventListener("pointerdown", markComposerInteraction, { capture: true, passive: true });
+		composerEl.addEventListener("touchstart", markComposerInteraction, { capture: true, passive: true });
 		textareaEl.addEventListener("blur", () => {
-			if (!Platform.isPhone) {
+			if (!Platform?.isPhone) {
 				return;
 			}
-			// 延迟检查:点击工具栏按钮会造成瞬时失焦,此时不应收缩
+			// 延迟检查:点击工具栏按钮或分区下拉框会造成瞬时失焦,此时不应收缩
 			this.scheduleTimeout(() => {
-				if (this.editingMemo || this.composerValue.trim()) {
+				if (this.editingMemo || this.composerValue.trim() || this.isComposerPreview) {
+					return;
+				}
+				if (Date.now() - lastComposerInteractionAt < 600) {
 					return;
 				}
 				if (composerEl.contains(document.activeElement)) {
@@ -1143,11 +1152,6 @@ export class MemosView extends ItemView {
 		};
 
 		const footerEl = composerEl.createDiv({ cls: "memos-composer-footer" });
-		const collapseButton = footerEl.createEl("button", { cls: "memos-composer-collapse", text: t("view.collapseComposer"), attr: { type: "button" } });
-		collapseButton.addEventListener("click", () => {
-			this.setComposerCollapsed(true);
-			collapsedBarEl.focus();
-		});
 		const toolsEl = footerEl.createDiv({ cls: "memos-composer-tools" });
 		this.createFormattingTools(toolsEl, textareaEl, (value) => {
 			this.composerValue = value;
@@ -1173,7 +1177,7 @@ export class MemosView extends ItemView {
 			}
 		}
 		// 移动端:全屏编辑,缓解小输入框编辑长文本的体验问题
-		if (Platform.isPhone) {
+		if (Platform?.isPhone) {
 			this.createToolDivider(toolsEl);
 			this.createToolButton(toolsEl, "maximize", t("view.expandEditor"), () => {
 				new MemosFullscreenEditorModal(
@@ -1196,8 +1200,23 @@ export class MemosView extends ItemView {
 
 		void renderPreviewState();
 
+		const footerActionsEl = footerEl.createDiv({ cls: "memos-composer-footer-actions" });
+		const collapseButton = footerActionsEl.createEl("button", {
+			cls: "memos-tool-button memos-composer-collapse",
+			attr: {
+				type: "button",
+				"aria-label": t("view.collapseComposer"),
+				title: t("view.collapseComposer"),
+			},
+		});
+		setIcon(collapseButton, "chevron-up");
+		collapseButton.addEventListener("click", () => {
+			this.setComposerCollapsed(true);
+			collapsedBarEl.focus();
+		});
+
 		const submitLabel = isJournalMode ? t("view.saveJournal") : t("view.saveMemo");
-		const submitButton = footerEl.createEl("button", {
+		const submitButton = footerActionsEl.createEl("button", {
 			cls: "memos-submit",
 			text: submitLabel,
 		});
