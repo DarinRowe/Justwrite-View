@@ -58,7 +58,7 @@ export class MemosView extends ItemView {
 	private visibleMemoCount = MEMOS_PAGE_SIZE;
 	private composerValue = "";
 	private isSavingComposer = false;
-	private isComposerExpanded = false;
+	private isComposerExpanded = true;
 	private expandedMemoIds = new Set<string>();
 	private renderedCards = new WeakMap<MemoEntry, { card: HTMLElement; owner: Component }>();
 	private memoRenderOwner = new Component();
