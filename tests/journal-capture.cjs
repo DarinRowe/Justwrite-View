@@ -528,3 +528,84 @@ test('collapsible All sub-filters stay lazy until expanded and share structure i
   assert.equal(tree.hidden, true);
   assert.equal(tree.children.length, 0);
 });
+
+test('composer collapsed bar surfaces unsent quote/draft and supports one-tap clear', () => {
+  class Component {
+    addChild(c) { return c; }
+    removeChild(c) { return c; }
+    unload() {}
+  }
+  const { MemosView } = load('src/memos/ui/memosView.ts', {
+    obsidian: { ItemView: Component, Component, TFile, Platform: { isPhone: true }, setIcon() {} },
+    '../../i18n': { t: (k, arg) => (arg !== undefined ? `${k}:${arg}` : k) },
+    '../core/memoStore': { loadMemosFromDailyNotes: async () => [] },
+    '../core/journalStore': { loadJournalEntries: async () => [] },
+    '../core/journalCapture': journalCapture,
+    '../core/viewModel': {},
+    './voiceRecorder': { VoiceRecorder: class { cancel() {} } },
+    './memoDisclosure': { memoDisclosureKey: (m) => m.id },
+  });
+
+  const makeEl = (tag, cls = '') => {
+    const el = {
+      tag,
+      classes: new Set(cls ? cls.split(' ') : []),
+      dataset: {},
+      hidden: false,
+      textContent: '',
+      value: '',
+      scrollHeight: 60,
+      scrollTop: 0,
+      children: [],
+      setCssStyles() {},
+      focus() {},
+      toggleClass(name, force) {
+        if (force) this.classes.add(name);
+        else this.classes.delete(name);
+      },
+      setAttribute() {},
+      querySelector(sel) {
+        if (sel.startsWith('.')) {
+          const name = sel.slice(1);
+          for (const child of this.children) {
+            if (child.classes.has(name)) return child;
+            const nested = child.querySelector(sel);
+            if (nested) return nested;
+          }
+        }
+        return null;
+      },
+    };
+    return el;
+  };
+
+  const composer = makeEl('div', 'memos-composer is-collapsed');
+  const collapsedBar = makeEl('button', 'memos-composer-collapsed-bar');
+  collapsedBar.dataset.placeholder = 'Type your thoughts here...';
+  const collapsedIcon = makeEl('span', 'memos-composer-collapsed-icon');
+  const collapsedText = makeEl('span', 'memos-composer-collapsed-text');
+  const collapsedClear = makeEl('button', 'memos-composer-collapsed-clear');
+  const footerClear = makeEl('button', 'memos-composer-clear');
+  const textarea = makeEl('textarea', 'memos-composer-input');
+  composer.children.push(collapsedBar, collapsedIcon, collapsedText, collapsedClear, footerClear, textarea);
+
+  const view = new MemosView(null, { settings: { defaultSourceMode: 'memos' } });
+  assert.equal(view.isComposerExpanded, false, 'composer starts collapsed on phone');
+  view.contentEl = { querySelector: (sel) => (sel === '.memos-composer' ? composer : composer.querySelector(sel)) };
+
+  // Quoted draft populates collapsed preview & reveals clear buttons
+  view.composerValue = '> [!quote] 2026-08-12 16:32\n> \n> Ray Dalio interview\n';
+  view.syncComposerDraftUI(composer);
+  assert.equal(composer.classes.has('has-draft'), true);
+  assert.equal(collapsedText.textContent, 'view.draftPrefix:2026-08-12 16:32');
+  assert.equal(collapsedClear.hidden, false);
+  assert.equal(footerClear.hidden, false);
+
+  // Clearing draft resets text, hides clear buttons, and restores placeholder
+  view.clearComposerDraft(false);
+  assert.equal(view.composerValue, '');
+  assert.equal(composer.classes.has('has-draft'), false);
+  assert.equal(collapsedText.textContent, 'Type your thoughts here...');
+  assert.equal(collapsedClear.hidden, true);
+  assert.equal(footerClear.hidden, true);
+});

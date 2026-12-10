@@ -351,7 +351,7 @@ test('main vault watcher stays silent on Journal edits in Memo-only mode and ref
   assert.equal(plugin.getJournalExcludedHeading(), 'Memos');
 });
 
-test('MemosView lazy-loads sources by mode, preserves search on switch, and blocks editing on journal cards', async () => {
+test('MemosView lazy-loads sources by mode, preserves search on switch, and supports inline editing on journal cards', async () => {
   let memoLoads = 0;
   let journalLoads = 0;
   const memoEntry = {
@@ -445,11 +445,200 @@ test('MemosView lazy-loads sources by mode, preserves search on switch, and bloc
   assert.equal(memoLoads, 2);
   assert.equal(journalLoads, 2);
 
-  // Guardrails: journal cards cannot enter Memo editors
+  // Inline editing works on journal cards, while top composer editing remains memo-only
+  view.renderFilteredMemoStream = () => {};
+  view.replaceVisibleCard = () => true;
   await view.beginInlineEditingMemo(journalEntry);
+  assert.equal(view.inlineEditingTarget, journalEntry);
+  assert.equal(view.inlineEditorValue, journalEntry.content);
+
+  // Switching from All -> Journal preserves active journal inline edit; switching to Memos clears it
+  view.setSourceMode('journal');
+  assert.equal(view.inlineEditingTarget, journalEntry);
+  view.setSourceMode('memos');
   assert.equal(view.inlineEditingTarget, null);
+
+  // Top composer editing still blocks journal cards
   await view.beginEditingMemo(journalEntry);
   assert.equal(view.editingMemo, null);
+});
+
+test('replaceJournalBody preserves frontmatter, EOL, excluded Memos section, and guards external conflicts', () => {
+  const { parseDailyNoteToJournal, replaceJournalBody } = journalParser;
+  const file = new TFile('Journal/2026-12-10.md', 5000, 300);
+
+  // 1. Frontmatter + CRLF + trailing newline + excluded ## Memos at bottom + fenced ## Memos
+  const rawBottom = [
+    '---',
+    'mood: calm',
+    'tags:',
+    '  - daily',
+    '---',
+    '',
+    '## 📝 What happened today?',
+    'Original journal line',
+    '',
+    '```md',
+    '## Memos',
+    '- 09:00 literal fence example',
+    '```',
+    '',
+    '## Memos',
+    '- 10:00 Keep this memo intact',
+    '  second line of memo',
+    '',
+  ].join('\r\n');
+
+  const parsed = parseDailyNoteToJournal(file, rawBottom, '2026-12-10', 'Memos');
+  assert.ok(parsed);
+  const editedBody = parsed.content.replace('Original journal line', 'Updated journal line #edited');
+  const next = replaceJournalBody(rawBottom, parsed.content, editedBody, 'Memos');
+  assert.ok(next !== null);
+  assert.ok(next.startsWith('---\r\nmood: calm\r\ntags:\r\n  - daily\r\n---\r\n\r\n'));
+  assert.ok(next.includes('Updated journal line #edited\r\n'));
+  assert.ok(next.includes('- 09:00 literal fence example\r\n'));
+  assert.ok(next.includes('## Memos\r\n- 10:00 Keep this memo intact\r\n  second line of memo\r\n'));
+  assert.ok(next.endsWith('\r\n'));
+  assert.equal(next.replace(/\r\n/g, '').includes('\n'), false);
+
+  // 2. Excluded ## Memos at top stays at top, no trailing newline stays without trailing newline
+  const rawTop = '## Memos\n- 08:00 Top memo\n\n## 📝 Today\nBody A';
+  const parsedTop = parseDailyNoteToJournal(file, rawTop, '2026-12-10', 'Memos');
+  const nextTop = replaceJournalBody(rawTop, parsedTop.content, '## 📝 Today\nBody B', 'Memos');
+  assert.equal(nextTop, '## Memos\n- 08:00 Top memo\n\n## 📝 Today\nBody B');
+
+  // 3. No-op edit returns exact original string
+  assert.equal(replaceJournalBody(rawBottom, parsed.content, parsed.content, 'Memos'), rawBottom);
+
+  // 4. External edit triggers conflict (returns null) and empty edit returns null
+  const externalRaw = rawBottom.replace('Original journal line', 'Edited on another device');
+  assert.equal(replaceJournalBody(externalRaw, parsed.content, editedBody, 'Memos'), null);
+  assert.equal(replaceJournalBody(rawBottom, parsed.content, '   \n\t  ', 'Memos'), null);
+});
+
+test('plugin.updateJournalEntry updates atomically, invalidates only the edited file, and MemosView routes journal inline save safely', async () => {
+  const notices = [];
+  class Notice {
+    constructor(msg) { notices.push(msg); }
+  }
+  const Plugin = load('src/main.ts', {
+    obsidian: { Plugin: class {}, Notice, TFile, TFolder, normalizePath: (p) => p },
+    './settings': { DEFAULT_SETTINGS: { defaultSourceMode: 'journal', memoFolder: 'Memos', memoReadHeading: 'Memos' } },
+    './wechat/wechatPlugin': { WechatIntegration: class { stop() {} } },
+    './memos/core/memoStore': memoStore,
+    './memos/core/journalStore': journalStore,
+    './memos/core/journalParser': journalParser,
+    './memos/core/parser': parser,
+    './memos/ui/memosView': { MemosView: class {} },
+    './i18n': { t: (k) => k },
+    './types': { VIEW_TYPE_MEMOS: 'main', VIEW_TYPE_MEMOS_SIDEBAR: 'side' },
+  }).default;
+
+  const fileA = new TFile('Journal/2026-12-09.md', 1000, 80);
+  const fileB = new TFile('Journal/2026-12-10.md', 1000, 80);
+  const files = new Map([
+    [fileA.path, { file: fileA, text: '---\ndate: 2026-12-09\n---\n\n## 📝 Today\nDay 9\n' }],
+    [fileB.path, { file: fileB, text: '---\ndate: 2026-12-10\n---\n\n## 📝 Today\nDay 10\n' }],
+  ]);
+  const reads = new Map();
+  const plugin = new Plugin();
+  plugin.settings = { memoFolder: 'Memos', memoReadHeading: 'Memos', boundFilePath: '' };
+  plugin.dailyNotesConfig = { folder: 'Journal', format: 'YYYY-MM-DD' };
+  plugin.app = {
+    vault: {
+      getFolderByPath: (name) => (name === 'Journal' ? new TFolder('Journal', [fileA, fileB]) : null),
+      getAbstractFileByPath: (p) => files.get(p)?.file ?? null,
+      cachedRead: async (file) => {
+        reads.set(file.path, (reads.get(file.path) ?? 0) + 1);
+        return files.get(file.path).text;
+      },
+      process: async (file, fn) => {
+        const entry = files.get(file.path);
+        entry.text = fn(entry.text);
+        entry.file.stat.mtime += 10;
+        entry.file.stat.size = entry.text.length;
+        return entry.text;
+      },
+    },
+  };
+
+  // Warm cache for both files
+  const cache = plugin.getJournalStoreCache();
+  const initial = await journalStore.loadJournalEntries(plugin.app, 'Journal', 'YYYY-MM-DD', '', undefined, cache);
+  assert.equal(initial.length, 2);
+  assert.equal(reads.get(fileA.path), 1);
+  assert.equal(reads.get(fileB.path), 1);
+
+  const day10 = initial.find((e) => e.sourcePath === fileB.path);
+  const ok = await plugin.updateJournalEntry(day10, '## 📝 Today\nDay 10 updated #focus', { refresh: false });
+  assert.equal(ok, true);
+  assert.equal(files.get(fileB.path).text, '---\ndate: 2026-12-10\n---\n\n## 📝 Today\nDay 10 updated #focus\n');
+
+  // Re-loading hits cache for fileA (0 extra reads) and re-reads ONLY fileB
+  const after = await journalStore.loadJournalEntries(plugin.app, 'Journal', 'YYYY-MM-DD', '', undefined, cache);
+  assert.equal(reads.get(fileA.path), 1);
+  assert.equal(reads.get(fileB.path), 2);
+  const day10After = after.find((e) => e.sourcePath === fileB.path);
+  assert.equal(day10After.content, '## 📝 Today\nDay 10 updated #focus');
+  assert.deepEqual([...day10After.tags], ['#focus']);
+
+  // Stale entry fails with conflict notice and preserves newer file content
+  const staleOk = await plugin.updateJournalEntry(day10, '## 📝 Today\nStale overwrite', { refresh: false });
+  assert.equal(staleOk, false);
+  assert.equal(notices.at(-1), 'notices.journalChangedExternally');
+  assert.equal(files.get(fileB.path).text, '---\ndate: 2026-12-10\n---\n\n## 📝 Today\nDay 10 updated #focus\n');
+
+  // MemosView.saveInlineEditedMemo routes journal to updateJournalEntry and preserves draft on conflict
+  class Component {
+    addChild(c) { return c; }
+    removeChild(c) { return c; }
+    unload() {}
+  }
+  const viewNotices = [];
+  const { MemosView } = load('src/memos/ui/memosView.ts', {
+    obsidian: { ItemView: Component, Component, Notice: class { constructor(m) { viewNotices.push(m); } }, TFile, Platform: { isPhone: false } },
+    '../../i18n': { t: (k) => k },
+    '../core/memoStore': { loadMemosFromDailyNotes: async () => [] },
+    '../core/journalStore': { loadJournalEntries: async () => [] },
+    '../core/viewModel': viewModel,
+    './voiceRecorder': { VoiceRecorder: class { cancel() {} } },
+    './memoDisclosure': { memoDisclosureKey: (m) => `${m.sourcePath}:${m.content}` },
+  });
+
+  let journalCalls = 0;
+  let memoCalls = 0;
+  let refreshed = 0;
+  let nextResult = false;
+  const view = new MemosView(null, {
+    settings: { defaultSourceMode: 'journal' },
+    updateJournalEntry: async () => { journalCalls++; return nextResult; },
+    updateMemoEntry: async () => { memoCalls++; return true; },
+  });
+  view.contentEl = { querySelectorAll: () => [] };
+  view.refreshAfterMutation = async () => { refreshed++; };
+  view.replaceVisibleCard = () => true;
+
+  // Conflict preserves draft
+  await view.beginInlineEditingMemo(day10After);
+  view.expandedMemoIds.add(`${day10After.sourcePath}:${day10After.content}`);
+  view.inlineEditorValue = '## 📝 Today\nMy unsaved draft';
+  await view.saveInlineEditedMemo(day10After);
+  assert.equal(journalCalls, 1);
+  assert.equal(memoCalls, 0);
+  assert.equal(refreshed, 0);
+  assert.equal(view.inlineEditingTarget, day10After);
+  assert.equal(view.inlineEditorValue, '## 📝 Today\nMy unsaved draft');
+
+  // Success clears editor, transfers expanded state, notifies journalUpdated, refreshes once
+  nextResult = true;
+  await view.saveInlineEditedMemo(day10After);
+  assert.equal(journalCalls, 2);
+  assert.equal(memoCalls, 0);
+  assert.equal(refreshed, 1);
+  assert.equal(view.inlineEditingTarget, null);
+  assert.equal(view.inlineEditorValue, '');
+  assert.equal(viewNotices.at(-1), 'notices.journalUpdated');
+  assert.equal(view.expandedMemoIds.has(`${day10After.sourcePath}:## 📝 Today\nMy unsaved draft`), true);
 });
 
 test('extractTags ignores pure-numeric PR numbers and fenced code tags', () => {

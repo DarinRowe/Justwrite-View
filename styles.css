@@ -789,6 +789,10 @@
 
 /* ===== 移动端:composer 空闲时收缩为一行假输入栏,点击展开 ===== */
 /* 状态类由 memosView.ts 在聚焦/失焦/发送时切换(Platform.isMobile) */
+.memos-composer-collapsed-row {
+	display: none;
+}
+
 .memos-composer-collapsed-bar {
 	display: none;
 }
@@ -798,7 +802,7 @@ body.is-mobile .memos-composer {
 	transition: padding 200ms ease;
 }
 
-/* 展开态上限取宽松值(输入框已被限制在 35vh 内,实际不会触顶);
+/* 展开态上限取宽松值(输入框已被限制在 26dvh/210px 内,确保底部按钮不被软键盘遮挡);
    稳态保持 overflow:visible,避免裁剪 absolute 定位的 wikilink 建议面板 */
 body.is-mobile .memos-composer-journal-header,
 body.is-mobile .memos-composer-editor,
@@ -825,9 +829,27 @@ body.is-mobile .memos-composer.is-collapsed {
 	padding: 4px 8px;
 }
 
+body.is-mobile .memos-composer-collapsed-row {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	overflow: hidden;
+	max-height: 0;
+	opacity: 0;
+	transition: max-height 200ms ease, opacity 200ms ease;
+}
+
+body.is-mobile .memos-composer.is-collapsed .memos-composer-collapsed-row {
+	min-height: 36px;
+	max-height: 44px;
+	opacity: 1;
+}
+
 body.is-mobile .memos-composer-collapsed-bar {
 	display: flex;
 	align-items: center;
+	flex: 1 1 auto;
+	min-width: 0;
 	gap: 8px;
 	padding: 0 8px;
 	border-radius: 8px;
@@ -848,6 +870,7 @@ body.is-mobile .memos-composer.is-collapsed .memos-composer-collapsed-bar {
 .memos-composer-collapsed-icon {
 	display: inline-flex;
 	align-items: center;
+	flex-shrink: 0;
 }
 
 .memos-composer-collapsed-icon svg {
@@ -862,8 +885,48 @@ body.is-mobile .memos-composer.is-collapsed .memos-composer-collapsed-bar {
 	white-space: nowrap;
 }
 
-/* 移动端:限制输入框最大高度,长文本改为内部滚动而非无限撑开 */
-body.is-mobile .memos-composer-input,
+.memos-composer-collapsed-clear {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 auto;
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	background: transparent !important;
+	box-shadow: none !important;
+	color: var(--text-muted);
+	cursor: pointer;
+}
+
+.memos-composer-collapsed-clear:hover {
+	background: var(--background-modifier-hover) !important;
+	color: var(--text-normal);
+}
+
+.memos-composer-collapsed-clear[hidden],
+.memos-composer-clear[hidden] {
+	display: none !important;
+}
+
+.memos-composer.has-draft.is-collapsed .memos-composer-collapsed-bar {
+	color: var(--text-accent);
+}
+
+body.is-mobile .memos-composer-collapsed-clear {
+	width: 36px;
+	height: 36px;
+}
+
+/* 移动端:限制输入框最大高度,确保长文本或引用草稿时底部工具栏和发送按钮仍留在软键盘上方 */
+body.is-mobile .memos-composer-input {
+	max-height: 26vh;
+	max-height: min(26dvh, 210px);
+	overflow-y: auto;
+}
+
 body.is-mobile .memos-inline-editor-input {
 	max-height: 35vh;
 	overflow-y: auto;
@@ -871,7 +934,8 @@ body.is-mobile .memos-inline-editor-input {
 
 /* 预览区同样限高滚动,保证展开态内容不会超过过渡动画的 45vh 上限 */
 body.is-mobile .memos-composer-preview {
-	max-height: 35vh;
+	max-height: 26vh;
+	max-height: min(26dvh, 210px);
 	overflow-y: auto;
 }
 
@@ -1293,6 +1357,7 @@ body.is-mobile .memos-inline-editor-input {
 	align-self: start;
 	width: fit-content;
 	height: 26px;
+	margin-bottom: -26px;
 	padding: 0 12px;
 	background: var(--background-secondary);
 	border: 1px solid var(--background-modifier-border);
@@ -2424,7 +2489,19 @@ body.is-mobile .memos-inline-editor-tools .memos-tool-divider {
 		padding: 14px;
 	}
 
-	.memos-random-walk-title-row,
+	.memos-random-walk-header {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 8px;
+		padding-right: 36px;
+	}
+
+	.memos-random-walk-title-row {
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+	}
+
 	.memos-random-walk-footer {
 		flex-direction: column;
 		align-items: stretch;
@@ -2737,11 +2814,22 @@ body.is-mobile .memos-inline-editor-tools .memos-tool-divider {
 .memos-composer.is-collapsed .memos-composer-footer {
 	display: none;
 }
+.memos-composer.is-collapsed .memos-composer-collapsed-row {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	width: 100%;
+}
+.memos-composer:not(.is-collapsed) .memos-composer-collapsed-row {
+	display: none !important;
+}
 .memos-composer.is-collapsed .memos-composer-collapsed-bar {
 	display: flex;
 	align-items: center;
+	justify-content: flex-start;
+	flex: 1 1 auto;
+	min-width: 0;
 	gap: 8px;
-	width: 100%;
 	min-height: 40px;
 	padding: 0 8px;
 	border: 0;
@@ -2946,11 +3034,37 @@ body.is-mobile .memos-inline-editor-tools .memos-tool-divider {
 	align-items: center;
 	gap: 4px;
 	padding: 2px 7px;
+	border: 0;
 	border-radius: 6px;
-	background: color-mix(in srgb, var(--interactive-accent) 13%, transparent);
-	color: var(--interactive-accent);
+	background: color-mix(in srgb, var(--interactive-accent) 13%, transparent) !important;
+	box-shadow: none !important;
+	color: var(--interactive-accent) !important;
 	font-size: 11px;
 	font-weight: 600;
+	line-height: 1.4;
+}
+
+.memos-journal-badge.is-clickable {
+	cursor: pointer;
+	transition: background-color 120ms ease;
+}
+
+.memos-journal-badge.is-clickable:hover {
+	background: color-mix(in srgb, var(--interactive-accent) 22%, transparent) !important;
+}
+
+.memos-journal-card-date {
+	padding: 0;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--text-normal) !important;
+}
+
+.memos-journal-card-date .memos-day-head-label {
+	padding-left: 0;
+	font-size: inherit;
+	font-weight: inherit;
+	color: inherit;
 }
 
 .memos-card.is-journal .memos-markdown-body h1 {
@@ -3013,6 +3127,7 @@ body.is-mobile .memos-inline-editor-tools .memos-tool-divider {
 	--checklist-done-decoration: none;
 	--checklist-done-color: color-mix(in srgb, var(--text-normal) 86%, var(--text-muted));
 	--checkbox-radius: 50%;
+	--checkbox-size: 15px;
 }
 
 .memos-card-content li.task-list-item,
@@ -3082,6 +3197,21 @@ body.is-mobile .memos-inline-editor-tools .memos-tool-divider {
 	border-color: color-mix(in srgb, var(--color-green, #2ea043) 82%, var(--text-muted));
 	background-color: color-mix(in srgb, var(--color-green, #2ea043) 82%, var(--text-muted));
 	box-shadow: 0 1px 2px color-mix(in srgb, var(--color-green, #2ea043) 20%, transparent);
+}
+
+.memos-card-content input.task-list-item-checkbox:checked::after,
+.memos-composer-preview input.task-list-item-checkbox:checked::after,
+.memos-inline-editor-preview input.task-list-item-checkbox:checked::after,
+.memos-random-walk-body input.task-list-item-checkbox:checked::after,
+.memos-heatmap-preview-content input.task-list-item-checkbox:checked::after,
+.memos-share-card-content input.task-list-item-checkbox:checked::after {
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	-webkit-mask-position: center;
+	mask-position: center;
+	-webkit-mask-size: 76%;
+	mask-size: 76%;
 }
 
 
@@ -3171,6 +3301,66 @@ body.is-mobile .memos-inline-editor-tools .memos-tool-divider {
 /* ===== Phone & iPad touch ergonomics ===== */
 body.is-mobile .memos-card-actions {
 	opacity: 0.78;
+}
+
+body.is-mobile .memos-main {
+	padding: 6px 6px 0;
+}
+
+body.is-mobile .memos-main-header {
+	padding-bottom: 4px;
+}
+
+body.is-mobile .memos-topbar {
+	row-gap: 5px;
+	column-gap: 6px;
+}
+
+body.is-mobile .memos-topbar-actions {
+	gap: 6px;
+}
+
+body.is-mobile input.memos-search {
+	height: 32px !important;
+	min-height: 32px !important;
+	padding: 2px 10px !important;
+	border-radius: 9px;
+	font-size: 13px;
+}
+
+body.is-mobile .memos-composer {
+	margin-top: 6px;
+}
+
+body.is-mobile .memos-composer.is-collapsed {
+	padding: 2px 6px;
+	border-radius: 10px;
+}
+
+body.is-mobile .memos-composer.is-collapsed .memos-composer-collapsed-row {
+	min-height: 32px;
+	max-height: 34px;
+}
+
+body.is-mobile .memos-composer.is-collapsed .memos-composer-collapsed-bar {
+	min-height: 32px;
+	height: 32px;
+	max-height: 34px;
+	padding: 0 6px;
+	gap: 6px;
+}
+
+body.is-mobile .memos-composer-collapsed-text {
+	font-size: 13px;
+}
+
+body.is-mobile .memos-composer-collapsed-clear {
+	width: 30px;
+	height: 30px;
+}
+
+body.is-mobile .memos-stream {
+	padding-top: 4px;
 }
 
 body.is-mobile .memos-main-body {
@@ -3360,6 +3550,126 @@ body.is-mobile .memos-sidebar {
 
 	.memos-composer-tools .memos-tool-divider {
 		display: none;
+	}
+
+	/* Mobile single-row [ Search... ] + [ + Write... ] compact header (2 rows total) */
+	body.is-mobile .memos-shell:not(.is-compact) .memos-main-header {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		row-gap: 6px;
+		column-gap: 6px;
+		padding-bottom: 4px;
+	}
+
+	body.is-mobile .memos-shell:not(.is-compact) .memos-topbar,
+	body.is-mobile .memos-shell:not(.is-compact) .memos-topbar-actions {
+		display: contents;
+	}
+
+	body.is-mobile .memos-shell:not(.is-compact) .memos-sidebar-toggle,
+	body.is-mobile .memos-shell:not(.is-compact) .memos-title,
+	body.is-mobile .memos-shell:not(.is-compact) .memos-topbar-icon-button {
+		order: 1;
+	}
+
+	body.is-mobile .memos-shell:not(.is-compact) .memos-title {
+		gap: 2px;
+	}
+
+	body.is-mobile .memos-shell:not(.is-compact) .memos-sidebar-toggle,
+	body.is-mobile .memos-shell:not(.is-compact) .memos-title-home.is-icon,
+	body.is-mobile .memos-shell:not(.is-compact) .memos-title-menu-button,
+	body.is-mobile .memos-shell:not(.is-compact) .memos-topbar-icon-button {
+		width: 28px;
+		height: 28px;
+		min-height: 28px;
+	}
+
+	body.is-mobile .memos-shell:not(.is-compact) .memos-source-switcher.is-mobile {
+		display: inline-flex;
+		order: 2;
+		margin-inline-start: auto;
+	}
+
+	body.is-mobile .memos-shell:not(.is-compact) .memos-source-switcher.is-mobile .memos-source-switcher-button {
+		padding: 2px 8px;
+		font-size: 12px;
+	}
+
+	body.is-mobile .memos-shell:not(.is-compact) .memos-main-header::after {
+		content: "";
+		order: 2;
+		flex: 0 0 100%;
+		height: 0;
+		margin-top: -6px;
+	}
+
+	body.is-mobile .memos-shell:not(.is-compact) input.memos-search {
+		order: 3;
+		flex: 1 1 0;
+		min-width: 0;
+		max-width: none;
+		height: 34px !important;
+		min-height: 34px !important;
+		padding: 2px 10px !important;
+		border-radius: 10px;
+		font-size: 13px;
+	}
+
+	body.is-mobile .memos-shell:not(.is-compact) .memos-composer {
+		margin-top: 0;
+		transition: none;
+	}
+
+	body.is-mobile .memos-shell:not(.is-compact) .memos-composer.is-collapsed {
+		order: 4;
+		flex: 1.32 1 0;
+		min-width: 0;
+		height: 34px;
+		padding: 0 4px;
+		box-sizing: border-box;
+		border-radius: 10px;
+	}
+
+	body.is-mobile .memos-shell:not(.is-compact) .memos-composer.is-collapsed.has-draft {
+		flex: 1.65 1 0;
+	}
+
+	body.is-mobile .memos-shell:not(.is-compact) .memos-composer.is-collapsed .memos-composer-collapsed-row {
+		min-height: 32px;
+		height: 32px;
+		max-height: 32px;
+	}
+
+	body.is-mobile .memos-shell:not(.is-compact) .memos-composer.is-collapsed .memos-composer-collapsed-bar {
+		min-height: 32px;
+		height: 32px;
+		max-height: 32px;
+		padding: 0 6px;
+		gap: 5px;
+	}
+
+	body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(input.memos-search:focus) .memos-composer.is-collapsed {
+		flex: 0 0 34px;
+		padding: 0;
+	}
+
+	body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(input.memos-search:focus) .memos-composer.is-collapsed .memos-composer-collapsed-bar {
+		justify-content: center;
+		padding: 0;
+	}
+
+	body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(input.memos-search:focus) .memos-composer.is-collapsed .memos-composer-collapsed-text,
+	body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(input.memos-search:focus) .memos-composer.is-collapsed .memos-composer-collapsed-clear {
+		display: none !important;
+	}
+
+	body.is-mobile .memos-shell:not(.is-compact) .memos-composer:not(.is-collapsed) {
+		order: 5;
+		flex: 1 0 100%;
+		width: 100%;
+		box-sizing: border-box;
 	}
 }
 

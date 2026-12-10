@@ -25,10 +25,13 @@ interface TranslationStrings {
 		composerPlaceholder: string;
 		togglePreview: string;
 		saveMemo: string;
+		save: string;
 		expandMemo: string;
 		collapseMemo: string;
 		timeUnknown: string;
 		collapseComposer: string;
+		clearDraft: string;
+		draftPrefix: string;
 		noMatchingMemos: string;
 		noMatchingMemosDesc: string;
 		newMemoHint: string;
@@ -162,7 +165,9 @@ interface TranslationStrings {
 		voiceMicDenied: string;
 		memoUpdateFailed: string;
 		journalSaved: string;
+		journalUpdated: string;
 		journalSaveFailed: string;
+		journalChangedExternally: string;
 		wechatDesktopOnly: string;
 		wechatStarted: string;
 		wechatStopped: string;
@@ -269,10 +274,13 @@ const en: TranslationStrings = {
 		composerPlaceholder: "Type your thoughts here...",
 		togglePreview: "Toggle preview",
 		saveMemo: "Send",
+		save: "Save",
 		expandMemo: "Read more",
 		collapseMemo: "Show less",
 		timeUnknown: "Time not recorded",
 		collapseComposer: "Hide composer",
+		clearDraft: "Clear draft",
+		draftPrefix: "Draft: {}",
 		noMatchingMemos: "No matching memos",
 		noMatchingMemosDesc: "Check your Daily notes setup, search keyword, or tag filter.",
 		newMemoHint: "New memo will appear here",
@@ -406,7 +414,9 @@ const en: TranslationStrings = {
 		voiceMicDenied: "Microphone access was denied.",
 		memoUpdateFailed: "Failed to update the memo file.",
 		journalSaved: "Saved to today's journal.",
+		journalUpdated: "Journal updated.",
 		journalSaveFailed: "Failed to update today's journal.",
+		journalChangedExternally: "Journal changed externally; refresh before saving.",
 		wechatDesktopOnly: "WeChat integration is only available on desktop.",
 		wechatStarted: "WeChat receiver started.",
 		wechatStopped: "WeChat receiver stopped.",
@@ -513,10 +523,13 @@ const zhCN: TranslationStrings = {
 		composerPlaceholder: "在此记录你的想法...",
 		togglePreview: "切换预览",
 		saveMemo: "发送",
+		save: "保存",
 		expandMemo: "展开全文",
 		collapseMemo: "收起正文",
 		timeUnknown: "时间未记录",
 		collapseComposer: "收起输入框",
+		clearDraft: "清空草稿",
+		draftPrefix: "草稿：{}",
 		noMatchingMemos: "没有匹配的备忘录",
 		noMatchingMemosDesc: "请检查日记设置、搜索关键词或标签筛选。",
 		newMemoHint: "新条目会出现在这里",
@@ -650,7 +663,9 @@ const zhCN: TranslationStrings = {
 		voiceMicDenied: "麦克风访问被拒绝。",
 		memoUpdateFailed: "更新备忘录文件失败。",
 		journalSaved: "已写入今日日记。",
+		journalUpdated: "日记已更新。",
 		journalSaveFailed: "写入今日日记失败。",
+		journalChangedExternally: "日记已被外部修改，请刷新后再保存（当前草稿已保留）。",
 		wechatDesktopOnly: "微信功能仅支持桌面端。",
 		wechatStarted: "已开始接收微信消息。",
 		wechatStopped: "已停止接收微信消息。",

@@ -64,7 +64,7 @@ export class MemosView extends ItemView {
 	private visibleMemoCount = MEMOS_PAGE_SIZE;
 	private composerValue = "";
 	private isSavingComposer = false;
-	private isComposerExpanded = true;
+	private isComposerExpanded = !Platform?.isPhone;
 	private journalSections: JournalSectionOption[] = DEFAULT_JOURNAL_HEADINGS
 		? DEFAULT_JOURNAL_HEADINGS.map((item) => ({ ...item }))
 		: [];
@@ -328,13 +328,22 @@ export class MemosView extends ItemView {
 		}
 		this.state = { ...this.state, sourceMode: nextMode };
 		if (nextMode === "journal") {
-			this.inlineEditingMemoId = null;
-			this.inlineEditingTarget = null;
-			this.inlineEditorValue = "";
+			if (this.inlineEditingTarget && this.inlineEditingTarget.kind !== "journal") {
+				this.inlineEditingMemoId = null;
+				this.inlineEditingTarget = null;
+				this.inlineEditorValue = "";
+			}
 			this.editingMemo = null;
 			if (this.statusFilter === "archived" || this.statusFilter === "deleted") {
 				this.statusFilter = "all";
 			}
+		} else if (nextMode === "memos" && this.inlineEditingTarget?.kind === "journal") {
+			this.inlineEditingMemoId = null;
+			this.inlineEditingTarget = null;
+			this.inlineEditorValue = "";
+		}
+		if (Platform?.isPhone && !this.composerValue.trim() && !this.editingMemo) {
+			this.isComposerExpanded = false;
 		}
 		this.resetVisibleMemoCount();
 		this.closeSidebar();
@@ -380,8 +389,12 @@ export class MemosView extends ItemView {
 		if (textareaEl) {
 			textareaEl.placeholder = placeholder;
 		}
+		const collapsedBarEl = this.contentEl?.querySelector<HTMLElement>(".memos-composer-collapsed-bar");
+		if (collapsedBarEl) {
+			collapsedBarEl.dataset.placeholder = placeholder;
+		}
 		const collapsedTextEl = this.contentEl?.querySelector<HTMLElement>(".memos-composer-collapsed-text");
-		if (collapsedTextEl) {
+		if (collapsedTextEl && !this.composerValue.trim()) {
 			collapsedTextEl.textContent = placeholder;
 		}
 		this.app?.workspace?.requestSaveLayout?.();
@@ -504,11 +517,11 @@ export class MemosView extends ItemView {
 			if (!labelText) {
 				return;
 			}
-			const dayHeads = bodyEl.querySelectorAll<HTMLElement>(".memos-day-head");
-			for (let i = 0; i < dayHeads.length; i++) {
-				const head = dayHeads.item(i);
-				if (head.querySelector(".memos-day-head-label")?.textContent === labelText) {
-					head.scrollIntoView({ behavior: "smooth", block: "start" });
+			const dayHeads = bodyEl.querySelectorAll<HTMLElement>(".memos-day-head, .memos-journal-card-date");
+			for (const head of Array.from(dayHeads)) {
+				const text = head.querySelector(".memos-day-head-label")?.textContent ?? head.textContent;
+				if (text === labelText) {
+					(head.closest(".memos-card") ?? head).scrollIntoView({ behavior: "smooth", block: "start" });
 					break;
 				}
 			}
@@ -1164,11 +1177,31 @@ export class MemosView extends ItemView {
 			: sourceMode === "all"
 				? t("view.composerPlaceholderAll")
 				: t("view.composerPlaceholder");
-		// 移动端:空闲(无草稿/非编辑)时显示收缩条,点击展开真实输入框
-		const collapsedBarEl = composerEl.createEl("button", { cls: "memos-composer-collapsed-bar", attr: { type: "button", "aria-expanded": "false" } });
+		// 收缩条:空闲时显示占位文案,有未发草稿/引用时明确提示并支持一键清空
+		const collapsedRowEl = composerEl.createDiv({ cls: "memos-composer-collapsed-row" });
+		const collapsedBarEl = collapsedRowEl.createEl("button", {
+			cls: "memos-composer-collapsed-bar",
+			attr: { type: "button", "aria-expanded": "false" },
+		});
+		collapsedBarEl.dataset.placeholder = composerPlaceholder;
 		const collapsedIconEl = collapsedBarEl.createSpan({ cls: "memos-composer-collapsed-icon" });
 		setIcon(collapsedIconEl, isJournalMode ? "book-open" : "plus");
 		collapsedBarEl.createSpan({ cls: "memos-composer-collapsed-text", text: composerPlaceholder });
+		const collapsedClearBtn = collapsedRowEl.createEl("button", {
+			cls: "memos-composer-collapsed-clear",
+			attr: {
+				type: "button",
+				"aria-label": t("view.clearDraft"),
+				title: t("view.clearDraft"),
+			},
+		});
+		setIcon(collapsedClearBtn, "x");
+		collapsedClearBtn.hidden = true;
+		collapsedClearBtn.addEventListener("click", (event) => {
+			event.preventDefault();
+			event.stopPropagation();
+			this.clearComposerDraft(false);
+		});
 		if (isJournalMode) {
 			const headerRowEl = composerEl.createDiv({ cls: "memos-composer-journal-header" });
 			const selectorWrapEl = headerRowEl.createDiv({ cls: "memos-journal-section-wrap" });
@@ -1229,6 +1262,7 @@ export class MemosView extends ItemView {
 		const selectionToolbar = editorWrapEl.createDiv({ cls: "memos-selection-toolbar" });
 		this.createSelectionToolbar(selectionToolbar, textareaEl, (value) => {
 			this.composerValue = value;
+			this.syncComposerDraftUI(composerEl);
 		});
 		textareaEl.value = this.composerValue;
 		this.autosizeTextarea(textareaEl);
@@ -1271,6 +1305,7 @@ export class MemosView extends ItemView {
 		textareaEl.addEventListener("input", () => {
 			this.composerValue = textareaEl.value;
 			this.autosizeTextarea(textareaEl);
+			this.syncComposerDraftUI(composerEl);
 			if (this.isComposerPreview) {
 				void this.renderComposerPreview(previewEl);
 			}
@@ -1282,6 +1317,7 @@ export class MemosView extends ItemView {
 				this.getComposerSourcePath(),
 				(value) => {
 					this.composerValue = value;
+					this.syncComposerDraftUI(composerEl);
 					if (this.isComposerPreview) {
 						void this.renderComposerPreview(previewEl);
 					}
@@ -1307,6 +1343,7 @@ export class MemosView extends ItemView {
 		const toolsEl = footerEl.createDiv({ cls: "memos-composer-tools" });
 		this.createFormattingTools(toolsEl, textareaEl, (value) => {
 			this.composerValue = value;
+			this.syncComposerDraftUI(composerEl);
 			if (this.isComposerPreview) {
 				void this.renderComposerPreview(previewEl);
 			}
@@ -1339,6 +1376,7 @@ export class MemosView extends ItemView {
 						this.composerValue = value;
 						textareaEl.value = value;
 						this.autosizeTextarea(textareaEl);
+						this.syncComposerDraftUI(composerEl);
 						composerEl.removeClass("is-collapsed");
 						if (this.isComposerPreview) {
 							void this.renderComposerPreview(previewEl);
@@ -1348,11 +1386,28 @@ export class MemosView extends ItemView {
 			});
 		}
 		this.bindEditorCompletion(textareaEl, wikilinkSuggestEl, tagSuggestEl,
-			this.getComposerSourcePath(), value => { this.composerValue = value; });
+			this.getComposerSourcePath(), value => {
+				this.composerValue = value;
+				this.syncComposerDraftUI(composerEl);
+			});
 
 		void renderPreviewState();
 
 		const footerActionsEl = footerEl.createDiv({ cls: "memos-composer-footer-actions" });
+		const clearDraftButton = footerActionsEl.createEl("button", {
+			cls: "memos-tool-button memos-composer-clear",
+			attr: {
+				type: "button",
+				"aria-label": t("view.clearDraft"),
+				title: t("view.clearDraft"),
+			},
+		});
+		setIcon(clearDraftButton, "eraser");
+		clearDraftButton.hidden = true;
+		clearDraftButton.addEventListener("click", () => {
+			this.clearComposerDraft(true);
+		});
+
 		const collapseButton = footerActionsEl.createEl("button", {
 			cls: "memos-tool-button memos-composer-collapse",
 			attr: {
@@ -1377,6 +1432,7 @@ export class MemosView extends ItemView {
 			void this.saveComposerMemo();
 		});
 
+		this.syncComposerDraftUI(composerEl);
 		return composerEl;
 	}
 
@@ -1577,6 +1633,7 @@ export class MemosView extends ItemView {
 			return;
 		}
 
+		const isJournalOnlyMode = this.getActiveSourceMode() === "journal";
 		let visibleEnd = Math.min(memos.length, this.visibleMemoCount);
 		const batchSize = 10;
 		let lastDayKey = "";
@@ -1587,7 +1644,7 @@ export class MemosView extends ItemView {
 			const end = Math.min(index + batchSize, visibleEnd);
 			for (; index < end; index++) {
 				const memo = memos[index]!;
-				if (memo.dayKey !== lastDayKey) {
+				if (!isJournalOnlyMode && memo.dayKey !== lastDayKey) {
 					lastDayKey = memo.dayKey;
 					const dayHeadEl = listEl.createDiv({ cls: "memos-day-head" });
 					this.dayHeads.push(dayHeadEl);
@@ -2029,8 +2086,12 @@ export class MemosView extends ItemView {
 	}
 
 	private autosizeTextarea(textareaEl: HTMLTextAreaElement): void {
+		const prevScrollTop = textareaEl.scrollTop;
 		textareaEl.setCssStyles({ height: "auto" });
 		textareaEl.setCssStyles({ height: `${textareaEl.scrollHeight}px` });
+		if (textareaEl.scrollTop !== prevScrollTop) {
+			textareaEl.scrollTop = prevScrollTop;
+		}
 	}
 
 	private createSelectionToolbar(
@@ -2731,33 +2792,55 @@ export class MemosView extends ItemView {
 		if (previous) previous.replaceWith(cardEl);
 		const renderOwner = this.memoRenderOwner.addChild(new Component());
 		if (!outsideFilter) this.renderedCards.set(memo, { card: cardEl, owner: renderOwner });
-		if (!isJournal) {
-			cardEl.addEventListener("dblclick", (event) => {
-				const target = event.target as HTMLElement | null;
-				if (target?.closest("button, a, input, textarea")) {
-					return;
-				}
+		cardEl.addEventListener("dblclick", (event) => {
+			const target = event.target as HTMLElement | null;
+			if (target?.closest("button, a, input, textarea")) {
+				return;
+			}
 
-				void this.beginInlineEditingMemo(memo);
-			});
-		}
+			void this.beginInlineEditingMemo(memo);
+		});
 
 		const metaEl = cardEl.createDiv({ cls: "memos-card-meta" });
 		const metaInfoEl = metaEl.createDiv({ cls: "memos-card-meta-info" });
 		if (isJournal) {
-			const journalBadgeEl = metaInfoEl.createSpan({ cls: "memos-journal-badge" });
-			const badgeIconEl = journalBadgeEl.createSpan({ cls: "memos-status-badge-icon" });
-			setIcon(badgeIconEl, "book-open");
-			journalBadgeEl.createSpan({ text: t("view.journalBadge") });
-
-			const fileButton = metaInfoEl.createEl("button", {
-				cls: "memos-timestamp-button",
-				text: memo.sourceBasename,
-				attr: { type: "button", "aria-label": `${t("view.openSourceFile")}: ${memo.sourcePath}` },
-			});
-			fileButton.addEventListener("click", () => {
-				void this.plugin.openSourceFileAtLine(memo.sourcePath, memo.sourceLine);
-			});
+			if (this.getActiveSourceMode() === "journal") {
+				const dateButton = metaInfoEl.createEl("button", {
+					cls: "memos-timestamp-button memos-journal-card-date",
+					attr: { type: "button", "aria-label": `${t("view.openSourceFile")}: ${memo.sourcePath}` },
+				});
+				dateButton.createSpan({ cls: "memos-day-head-label", text: formatReadableDay(memo.dayKey) });
+				dateButton.addEventListener("click", () => {
+					void this.plugin.openSourceFileAtLine(memo.sourcePath, memo.sourceLine);
+				});
+				if (!outsideFilter) {
+					const oldDateEl = previous?.querySelector<HTMLElement>(".memos-journal-card-date");
+					const oldIndex = oldDateEl ? this.dayHeads.indexOf(oldDateEl) : -1;
+					if (oldIndex >= 0) this.dayHeads[oldIndex] = dateButton;
+					else this.dayHeads.push(dateButton);
+				}
+			} else {
+				const journalBadgeBtn = metaInfoEl.createEl("button", {
+					cls: "memos-journal-badge is-clickable",
+					attr: { type: "button", "aria-label": `${t("view.openSourceFile")}: ${memo.sourcePath}` },
+				});
+				const badgeIconEl = journalBadgeBtn.createSpan({ cls: "memos-status-badge-icon" });
+				setIcon(badgeIconEl, "book-open");
+				journalBadgeBtn.createSpan({ text: t("view.journalBadge") });
+				journalBadgeBtn.addEventListener("click", () => {
+					void this.plugin.openSourceFileAtLine(memo.sourcePath, memo.sourceLine);
+				});
+				if (memo.sourceBasename && memo.sourceBasename !== memo.dayKey) {
+					const fileButton = metaInfoEl.createEl("button", {
+						cls: "memos-timestamp-button",
+						text: memo.sourceBasename,
+						attr: { type: "button", "aria-label": `${t("view.openSourceFile")}: ${memo.sourcePath}` },
+					});
+					fileButton.addEventListener("click", () => {
+						void this.plugin.openSourceFileAtLine(memo.sourcePath, memo.sourceLine);
+					});
+				}
+			}
 		} else {
 			const timestampButton = metaInfoEl.createEl("button", {
 				cls: "memos-timestamp-button",
@@ -2781,6 +2864,17 @@ export class MemosView extends ItemView {
 		const metaActionsEl = metaEl.createDiv({ cls: "memos-card-actions" });
 
 		if (isJournal) {
+			const editJournalButton = metaActionsEl.createEl("button", {
+				cls: "memos-menu-button",
+				attr: { "aria-label": t("view.edit"), type: "button" },
+			});
+			setIcon(editJournalButton, "pencil");
+			editJournalButton.addEventListener("click", (event) => {
+				event.preventDefault();
+				event.stopPropagation();
+				void this.beginInlineEditingMemo(memo);
+			});
+
 			const openSourceButton = metaActionsEl.createEl("button", {
 				cls: "memos-menu-button",
 				attr: { "aria-label": t("view.openSourceFile"), type: "button" },
@@ -2823,7 +2917,7 @@ export class MemosView extends ItemView {
 
 		let key: string | undefined;
 		const disclosureKey = (): string => key ??= memoDisclosureKey(memo);
-		if (!isJournal && this.inlineEditingMemoId !== null && this.inlineEditingMemoId === disclosureKey()) {
+		if (this.inlineEditingMemoId !== null && this.inlineEditingMemoId === disclosureKey()) {
 			cardEl.addClass("is-editing");
 			this.renderInlineMemoEditor(cardEl, memo, renderOwner);
 			return;
@@ -2993,11 +3087,12 @@ export class MemosView extends ItemView {
 	}
 
 	private renderInlineMemoEditor(parentEl: HTMLElement, memo: MemoEntry, owner: Component): void {
+		const isJournal = memo.kind === "journal";
 		const editorEl = parentEl.createDiv({ cls: "memos-inline-editor" });
 		const editorWrapEl = editorEl.createDiv({ cls: "memos-inline-editor-body" });
 		const textareaEl = editorWrapEl.createEl("textarea", {
 			cls: "memos-inline-editor-input",
-			placeholder: t("view.composerPlaceholder"),
+			placeholder: isJournal ? t("view.journalComposerPlaceholder") : t("view.composerPlaceholder"),
 		});
 		const previewEl = editorWrapEl.createDiv({ cls: "memos-inline-editor-preview markdown-rendered" });
 		const wikilinkSuggestEl = editorWrapEl.createDiv({ cls: "memos-wikilink-suggest", attr: { hidden: "hidden" } });
@@ -3106,10 +3201,11 @@ export class MemosView extends ItemView {
 			this.cancelInlineEditing();
 		});
 
+		const submitLabel = isJournal ? t("view.save") : t("view.saveMemo");
 		const submitButton = actionsEl.createEl("button", {
 			cls: "memos-inline-editor-submit",
-			text: t("view.saveMemo"),
-			attr: { "aria-label": t("view.saveMemo"), type: "button" },
+			text: submitLabel,
+			attr: { "aria-label": submitLabel, type: "button" },
 		});
 		submitButton.addEventListener("click", () => {
 			void this.saveInlineEditedMemo(memo);
@@ -3134,7 +3230,10 @@ export class MemosView extends ItemView {
 	private async renderInlineEditorPreview(previewEl: HTMLElement, memo: MemoEntry, owner: Component): Promise<void> {
 		this.clearMarkdownPreview(previewEl);
 		if (!this.inlineEditorValue.trim()) {
-			previewEl.createDiv({ cls: "memos-composer-preview-empty", text: t("view.composerPlaceholder") });
+			previewEl.createDiv({
+				cls: "memos-composer-preview-empty",
+				text: memo.kind === "journal" ? t("view.journalComposerPlaceholder") : t("view.composerPlaceholder"),
+			});
 			return;
 		}
 		await this.renderOwnedPreview(previewEl, this.inlineEditorValue, memo.sourcePath, owner);
@@ -3189,6 +3288,14 @@ export class MemosView extends ItemView {
 
 	private openJournalMenu(event: MouseEvent, entry: MemoEntry): void {
 		const menu = new Menu();
+		menu.addItem((item) =>
+			item
+				.setTitle(t("view.edit"))
+				.setIcon("pencil")
+				.onClick(() => {
+					void this.beginInlineEditingMemo(entry);
+				}),
+		);
 		menu.addItem((item) =>
 			item
 				.setTitle(t("view.openSourceFile"))
@@ -3295,7 +3402,6 @@ export class MemosView extends ItemView {
 	}
 
 	private async beginInlineEditingMemo(memo: MemoEntry): Promise<void> {
-		if (memo.kind === "journal") return;
 		if (this.inlineEditingTarget === memo) return;
 		const previous = this.inlineEditingTarget;
 		this.inlineEditingMemoId = memoDisclosureKey(memo);
@@ -3370,18 +3476,71 @@ export class MemosView extends ItemView {
 
 	private setComposerCollapsed(collapsed: boolean): void {
 		this.isComposerExpanded = !collapsed;
-		const composerEl = this.contentEl.find(".memos-composer");
+		const composerEl = this.contentEl?.querySelector<HTMLElement>(".memos-composer");
 		if (composerEl) {
 			composerEl.toggleClass("is-collapsed", collapsed);
 			composerEl.querySelector(".memos-composer-collapsed-bar")?.setAttribute("aria-expanded", String(!collapsed));
+			this.syncComposerDraftUI(composerEl);
 		}
 	}
 
 	private clearComposerInput(): void {
-		const textareaEl = this.contentEl.find(".memos-composer-input");
-		if (textareaEl instanceof HTMLTextAreaElement) {
+		const textareaEl = this.contentEl?.querySelector<HTMLTextAreaElement>(".memos-composer-input");
+		if (textareaEl) {
 			textareaEl.value = "";
 			this.autosizeTextarea(textareaEl);
+		}
+		this.syncComposerDraftUI();
+	}
+
+	private clearComposerDraft(focusInput = true): void {
+		this.composerValue = "";
+		this.editingMemo = null;
+		this.clearComposerInput();
+		const previewEl = this.contentEl?.querySelector<HTMLElement>(".memos-composer-preview");
+		if (this.isComposerPreview && previewEl) {
+			void this.renderComposerPreview(previewEl);
+		}
+		if (focusInput) {
+			const textareaEl = this.contentEl?.querySelector<HTMLTextAreaElement>(".memos-composer-input");
+			textareaEl?.focus();
+		}
+	}
+
+	private syncComposerDraftUI(composerEl?: HTMLElement | null): void {
+		const root = composerEl ?? this.contentEl?.querySelector<HTMLElement>(".memos-composer");
+		if (!root) return;
+		const trimmed = this.composerValue.trim();
+		const hasDraft = Boolean(trimmed);
+		root.toggleClass("has-draft", hasDraft);
+
+		const clearFooterBtn = root.querySelector<HTMLButtonElement>(".memos-composer-clear");
+		if (clearFooterBtn) {
+			clearFooterBtn.hidden = !hasDraft;
+		}
+		const clearCollapsedBtn = root.querySelector<HTMLButtonElement>(".memos-composer-collapsed-clear");
+		if (clearCollapsedBtn) {
+			clearCollapsedBtn.hidden = !hasDraft;
+		}
+
+		const collapsedBarEl = root.querySelector<HTMLElement>(".memos-composer-collapsed-bar");
+		const collapsedTextEl = root.querySelector<HTMLElement>(".memos-composer-collapsed-text");
+		const collapsedIconEl = root.querySelector<HTMLElement>(".memos-composer-collapsed-icon");
+		if (collapsedTextEl) {
+			if (hasDraft) {
+				const snippet = trimmed
+					.split("\n")
+					.map((line) => line.replace(/^>\s*(?:\[![^\]]+\]\s*)?/, "").trim())
+					.find((line) => Boolean(line) && !/^<!--.*-->$/.test(line)) ?? trimmed.slice(0, 40);
+				collapsedTextEl.textContent = t("view.draftPrefix", snippet);
+			} else {
+				const placeholder = collapsedBarEl?.dataset.placeholder ?? t("view.composerPlaceholder");
+				collapsedTextEl.textContent = placeholder;
+			}
+		}
+		if (collapsedIconEl) {
+			const isJournalMode = this.getActiveSourceMode() === "journal";
+			setIcon(collapsedIconEl, hasDraft ? "file-text" : (isJournalMode ? "book-open" : "plus"));
 		}
 	}
 
@@ -3395,18 +3554,27 @@ export class MemosView extends ItemView {
 		this.isSavingInline = true;
 		const unlock = this.lockEditor(".memos-inline-editor");
 		const target = this.inlineEditingTarget ?? memo;
+		const isJournal = target.kind === "journal";
 		const content = this.inlineEditorValue;
 		try {
-			if (!await this.plugin.updateMemoEntry(target, content, { refresh: false })) return;
+			const saved = isJournal
+				? await this.plugin.updateJournalEntry(target, content, { refresh: false })
+				: await this.plugin.updateMemoEntry(target, content, { refresh: false });
+			if (!saved) return;
+			const oldKey = memoDisclosureKey(target);
+			const nextNormalized = content.replace(/\r\n/g, "\n").replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, "");
+			if (nextNormalized && this.expandedMemoIds?.delete(oldKey)) {
+				this.expandedMemoIds.add(memoDisclosureKey({ ...target, content: nextNormalized }));
+			}
 			if (this.inlineEditorValue === content && this.inlineEditingTarget === target) {
 				this.inlineEditingMemoId = null;
 				this.inlineEditingTarget = null;
 				this.inlineEditorValue = "";
 			} else if (this.inlineEditingTarget === target) {
-				this.inlineEditingTarget = {...target, content};
+				this.inlineEditingTarget = { ...target, content: nextNormalized || content };
 				this.inlineEditingMemoId = memoDisclosureKey(this.inlineEditingTarget);
 			}
-			new Notice(t("notices.memoUpdated"));
+			new Notice(t(isJournal ? "notices.journalUpdated" : "notices.memoUpdated"));
 			await this.refreshAfterMutation();
 		} finally {
 			this.isSavingInline = false;
@@ -3469,6 +3637,7 @@ export class MemosView extends ItemView {
 		if (textareaEl) {
 			textareaEl.value = this.composerValue;
 			this.autosizeTextarea(textareaEl);
+			this.syncComposerDraftUI();
 			textareaEl.focus();
 			textareaEl.setSelectionRange(this.composerValue.length, this.composerValue.length);
 		}
