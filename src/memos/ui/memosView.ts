@@ -2445,6 +2445,9 @@ export class MemosView extends ItemView {
 
 	private resetVisibleMemoCount(): void {
 		this.visibleMemoCount = MEMOS_PAGE_SIZE;
+		if (this.memoStreamContainerEl) {
+			this.memoStreamContainerEl.scrollTop = 0;
+		}
 	}
 
 	private getFilteredMemos(): MemoEntry[] {

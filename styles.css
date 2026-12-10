@@ -3057,6 +3057,18 @@ body.is-mobile .memos-card-actions {
 	opacity: 0.78;
 }
 
+body.is-mobile .memos-main-body {
+	padding-bottom: calc(96px + env(safe-area-inset-bottom));
+}
+
+body.is-mobile .memos-back-to-top {
+	bottom: calc(76px + env(safe-area-inset-bottom));
+}
+
+body.is-mobile .memos-sidebar {
+	padding-bottom: calc(88px + env(safe-area-inset-bottom));
+}
+
 @media (hover: none), (pointer: coarse), (max-width: 768px) {
 	.memos-card-actions {
 		opacity: 0.78;
@@ -3093,7 +3105,7 @@ body.is-mobile .memos-card-actions {
 	}
 
 	.memos-main-body {
-		padding-bottom: max(20px, env(safe-area-inset-bottom));
+		padding-bottom: calc(88px + env(safe-area-inset-bottom));
 	}
 }
 
