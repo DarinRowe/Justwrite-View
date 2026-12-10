@@ -148,13 +148,12 @@ export function isJournalStorePath(
 	return extractJournalDayKeyFromPath(path, dailyNotesFolder, dateFormat) !== null;
 }
 
-/**
- * Remove every heading section matching excludedHeading (e.g. "## Memos") when Memos and Journal
- * share the same folder. Respects fenced code blocks via documentHeadings.
- */
-export function stripExcludedHeadingSection(body: string, excludedHeading?: string): string {
+function findExcludedHeadingRanges(
+	body: string,
+	excludedHeading?: string,
+): Array<{ start: number; end: number }> {
 	const rawHeading = excludedHeading?.trim();
-	if (!rawHeading || !body) return body;
+	if (!rawHeading || !body) return [];
 	const key = rawHeading.startsWith("#") ? rawHeading : `## ${rawHeading}`;
 	const removals: Array<{ start: number; end: number }> = [];
 	let active: { start: number; level: number } | null = null;
@@ -171,8 +170,11 @@ export function stripExcludedHeadingSection(body: string, excludedHeading?: stri
 	if (active) {
 		removals.push({ start: active.start, end: body.length });
 	}
-	if (!removals.length) return body;
+	return removals;
+}
 
+function stripRanges(body: string, removals: ReadonlyArray<{ start: number; end: number }>): string {
+	if (!removals.length) return body;
 	const parts: string[] = [];
 	let cursor = 0;
 	for (const range of removals) {
@@ -187,7 +189,64 @@ export function stripExcludedHeadingSection(body: string, excludedHeading?: stri
 	return normalizeMemoBody(parts.filter(Boolean).join("\n\n"));
 }
 
-/** Parse one daily journal Markdown file into a single read-only day card. */
+/**
+ * Remove every heading section matching excludedHeading (e.g. "## Memos") when Memos and Journal
+ * share the same folder. Respects fenced code blocks via documentHeadings.
+ */
+export function stripExcludedHeadingSection(body: string, excludedHeading?: string): string {
+	const removals = findExcludedHeadingRanges(body, excludedHeading);
+	return stripRanges(body, removals);
+}
+
+/**
+ * Losslessly replace the journal body in a daily note while preserving YAML frontmatter,
+ * original EOL/trailing-newline style, and any excluded heading sections (e.g. "## Memos").
+ * Returns null if the live journal body no longer matches expectedBody (optimistic conflict guard)
+ * or if nextBody normalizes to empty.
+ */
+export function replaceJournalBody(
+	raw: string,
+	expectedBody: string,
+	nextBody: string,
+	excludedHeading?: string,
+): string | null {
+	const normalizedNext = normalizeMemoBody(nextBody);
+	if (!normalizedNext) return null;
+
+	const { body } = splitFrontmatter(raw);
+	const prefix = raw.slice(0, raw.length - body.length);
+	const normalizedBody = normalizeMemoBody(body);
+	const excludedRanges = findExcludedHeadingRanges(normalizedBody, excludedHeading);
+	const currentJournalBody = excludedRanges.length
+		? stripRanges(normalizedBody, excludedRanges)
+		: normalizedBody;
+
+	if (currentJournalBody !== normalizeMemoBody(expectedBody)) {
+		return null;
+	}
+	if (normalizedNext === currentJournalBody) {
+		return raw;
+	}
+
+	let combinedBody = normalizedNext;
+	if (excludedRanges.length) {
+		const excludedBlocks = excludedRanges
+			.map((range) => normalizedBody.slice(range.start, range.end).trimEnd())
+			.filter(Boolean);
+		if (excludedBlocks.length) {
+			const excludedAtTop = normalizedBody.slice(0, excludedRanges[0]!.start).trim() === "";
+			combinedBody = excludedAtTop
+				? `${excludedBlocks.join("\n\n")}\n\n${normalizedNext}`
+				: `${normalizedNext}\n\n${excludedBlocks.join("\n\n")}`;
+		}
+	}
+
+	const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+	const hasTrailingNewline = /\r?\n$/.test(raw);
+	return prefix + combinedBody.replace(/\r?\n/g, eol) + (hasTrailingNewline ? eol : "");
+}
+
+/** Parse one daily journal Markdown file into a single day card. */
 export function parseDailyNoteToJournal(
 	file: TFile,
 	content: string,

@@ -24,7 +24,7 @@ import { DEFAULT_WECHAT_SETTINGS } from "./wechat/types";
 import { isNodeTransportAvailable } from "./wechat/http";
 import { MemoStoreCache, isMemoStorePath } from "./memos/core/memoStore";
 import { JournalStoreCache } from "./memos/core/journalStore";
-import { isJournalStorePath } from "./memos/core/journalParser";
+import { isJournalStorePath, replaceJournalBody } from "./memos/core/journalParser";
 import {
 	captureJournalEntry,
 	formatJournalEntryLines,
@@ -581,6 +581,59 @@ export default class MemosViewPlugin extends Plugin {
 			console.error("Failed to append memo", error);
 			new Notice(t("notices.memoUpdateFailed"));
 			return null;
+		}
+	}
+
+	async updateJournalEntry(
+		entry: MemoEntry,
+		nextContent: string,
+		options: { refresh?: boolean } = {},
+	): Promise<boolean> {
+		if (entry.kind !== "journal") {
+			return false;
+		}
+		const normalized = normalizeMemoBody(nextContent);
+		if (!normalized) {
+			return false;
+		}
+
+		const file = this.app.vault.getAbstractFileByPath(entry.sourcePath);
+		if (!(file instanceof TFile)) {
+			new Notice(t("notices.sourceFileNoLongerExists"));
+			return false;
+		}
+
+		try {
+			const excludedHeading = this.getJournalExcludedHeading();
+			let saved = false;
+			let conflict = false;
+			await this.app.vault.process(file, (raw) => {
+				const next = replaceJournalBody(raw, entry.content, normalized, excludedHeading);
+				if (next === null) {
+					conflict = true;
+					return raw;
+				}
+				saved = true;
+				return next;
+			});
+
+			if (conflict) {
+				new Notice(t("notices.journalChangedExternally"));
+				return false;
+			}
+			if (!saved) {
+				return false;
+			}
+
+			this.invalidateMemoFile(entry.sourcePath);
+			if (options.refresh !== false) {
+				await this.refreshAllMemosViews();
+			}
+			return true;
+		} catch (error) {
+			console.error("Failed to update journal entry", error);
+			new Notice(t("notices.journalSaveFailed"));
+			return false;
 		}
 	}
 
