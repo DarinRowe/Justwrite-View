@@ -4,6 +4,9 @@ import type { WechatSettings } from "../wechat/types";
 export const VIEW_TYPE_MEMOS = "memos-view";
 export const VIEW_TYPE_MEMOS_SIDEBAR = "memos-view-sidebar";
 
+export type StreamSourceMode = "memos" | "journal" | "all";
+export type EntryKind = "memo" | "journal";
+
 export interface MemosPluginSettings {
 	boundFilePath: string;
 	displayName: string;
@@ -14,12 +17,15 @@ export interface MemosPluginSettings {
 	memoStoreHeading: string;
 	memoReadMode: "all" | "daily" | "yearly";
 	memoReadHeading: string;
+	defaultSourceMode: StreamSourceMode;
 	shareTitle: string;
 	imageEmbedStyle: "wikilink" | "markdown";
 	wechat: WechatSettings;
 }
 
 export interface MemoEntry {
+	/** Source kind; omitted or "memo" for memo blocks, "journal" for daily journal notes. */
+	kind?: EntryKind;
 	/** Exact source section captured by the reader; prevents cross-section edits. */
 	sourceSection?: string;
 	id: string;
@@ -40,6 +46,7 @@ export interface MemoEntry {
 
 export interface MemosViewState extends Record<string, unknown> {
 	boundFilePath?: string;
+	sourceMode?: StreamSourceMode;
 }
 
 export interface DailyNotesConfig {

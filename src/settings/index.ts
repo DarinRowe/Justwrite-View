@@ -1,6 +1,6 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
 import type MemosViewPlugin from "../main";
-import type { MemosPluginSettings } from "../types";
+import type { MemosPluginSettings, StreamSourceMode } from "../types";
 import { t } from "../i18n";
 import { normalizeBoundPath } from "../utils/path";
 import { DEFAULT_WECHAT_SETTINGS } from "../wechat/types";
@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS: MemosPluginSettings = {
 	memoStoreHeading: "",
 	memoReadMode: "all",
 	memoReadHeading: "",
+	defaultSourceMode: "memos",
 	shareTitle: "",
 	imageEmbedStyle: "wikilink",
 	wechat: { ...DEFAULT_WECHAT_SETTINGS },
@@ -78,6 +79,22 @@ export class MemosSettingTab extends PluginSettingTab {
 					}),
 			);
 			
+		new Setting(containerEl)
+			.setName(t("settings.defaultSourceMode"))
+			.setDesc(t("settings.defaultSourceModeDesc"))
+			.addDropdown((dropdown) =>
+				dropdown
+					.addOption("memos", t("view.sourceModeMemos"))
+					.addOption("journal", t("view.sourceModeJournal"))
+					.addOption("all", t("view.sourceModeAll"))
+					.setValue(this.plugin.settings.defaultSourceMode ?? "memos")
+					.onChange(async (value) => {
+						this.plugin.settings.defaultSourceMode = value as StreamSourceMode;
+						await this.plugin.saveSettings();
+						await this.plugin.refreshAllMemosViews();
+					}),
+			);
+
 		new Setting(containerEl)
 			.setName(t("settings.memoFolder"))
 			.setDesc(t("settings.memoFolderDesc"))
