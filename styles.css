@@ -1335,7 +1335,8 @@ body.is-mobile .memos-inline-editor-input {
 	transition: opacity 150ms ease;
 }
 
-.memos-card:hover .memos-card-actions {
+.memos-card:hover .memos-card-actions,
+.memos-card:focus-within .memos-card-actions {
 	opacity: 1;
 }
 
@@ -2068,8 +2069,7 @@ body.is-mobile .memos-inline-editor-tools .memos-tool-divider {
 	padding-bottom: 0;
 }
 
-.memos-shell.is-compact .memos-composer,
-.memos-shell.is-compact .memos-journal-bar {
+.memos-shell.is-compact .memos-composer {
 	order: 3;
 	flex: 0 0 auto;
 	margin-top: 8px;
@@ -2572,6 +2572,8 @@ body.is-mobile .memos-inline-editor-tools .memos-tool-divider {
 .memos-card-content.is-preview {
 	max-height: 320px;
 	overflow: hidden;
+	-webkit-mask-image: linear-gradient(to bottom, #000 78%, transparent 100%);
+	mask-image: linear-gradient(to bottom, #000 78%, transparent 100%);
 }
 .memos-disclosure {
 	align-self: flex-start;
@@ -2589,6 +2591,7 @@ body.is-mobile .memos-inline-editor-tools .memos-tool-divider {
 .memos-composer.is-collapsed {
 	padding: 4px 8px;
 }
+.memos-composer.is-collapsed .memos-composer-journal-header,
 .memos-composer.is-collapsed .memos-composer-editor,
 .memos-composer.is-collapsed .memos-composer-footer {
 	display: none;
@@ -2666,7 +2669,6 @@ body.is-mobile .memos-inline-editor-tools .memos-tool-divider {
 }
 
 .memos-source-switcher-button:focus-visible,
-.memos-journal-open-today:focus-visible,
 .memos-empty-action:focus-visible {
 	outline: 2px solid var(--interactive-accent);
 	outline-offset: 2px;
@@ -2682,26 +2684,32 @@ body.is-mobile .memos-inline-editor-tools .memos-tool-divider {
 	}
 }
 
-/* ===== Journal mode header bar ===== */
-.memos-journal-bar {
+/* ===== Journal mode composer header ===== */
+.memos-composer.is-journal-composer {
+	padding: 10px 12px 10px 11px;
+	border-left: 3px solid color-mix(in srgb, var(--interactive-accent) 60%, transparent);
+}
+
+.memos-composer.is-journal-composer .memos-composer-input {
+	min-height: 48px;
+}
+
+.memos-composer-journal-header {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 12px;
-	margin-top: 8px;
-	padding: 10px 14px;
-	border: 1px solid var(--background-modifier-border);
-	border-radius: 12px;
-	background: var(--background-secondary);
+	gap: 8px;
+	margin-bottom: 6px;
+	padding-bottom: 6px;
+	border-bottom: 1px solid color-mix(in srgb, var(--background-modifier-border) 75%, transparent);
 }
 
-.memos-journal-bar-info {
+.memos-journal-section-wrap {
 	display: inline-flex;
 	align-items: center;
-	gap: 8px;
+	gap: 6px;
 	min-width: 0;
-	color: var(--text-muted);
-	font-size: 13px;
+	flex: 1;
 }
 
 .memos-journal-bar-icon {
@@ -2713,34 +2721,57 @@ body.is-mobile .memos-inline-editor-tools .memos-tool-divider {
 }
 
 .memos-journal-bar-icon svg {
-	width: 15px;
-	height: 15px;
+	width: 14px;
+	height: 14px;
 }
 
-.memos-journal-bar-label {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.memos-journal-open-today {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	flex: 0 0 auto;
-	padding: 6px 12px;
-	border: 0;
-	border-radius: 8px;
-	background: var(--interactive-accent) !important;
-	color: var(--text-on-accent) !important;
+.memos-journal-section-select {
+	min-width: 0;
+	flex: 0 1 auto;
+	max-width: min(240px, 100%);
+	height: 28px;
+	padding: 0 24px 0 8px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 7px;
+	background-color: var(--background-primary);
+	color: var(--text-normal);
 	font-size: 12px;
 	font-weight: 500;
 	cursor: pointer;
-	transition: opacity 120ms ease;
+	text-overflow: ellipsis;
 }
 
-.memos-journal-open-today:hover {
-	opacity: 0.9;
+.memos-journal-section-select:hover {
+	border-color: var(--background-modifier-border-hover);
+}
+
+.memos-journal-section-select:focus-visible,
+.memos-journal-open-today-ghost:focus-visible {
+	outline: 2px solid var(--interactive-accent);
+	outline-offset: 2px;
+}
+
+.memos-journal-open-today-ghost {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	flex: 0 0 auto;
+	height: 28px;
+	padding: 0 9px;
+	border: 1px solid transparent;
+	border-radius: 7px;
+	background: transparent !important;
+	box-shadow: none !important;
+	color: var(--text-muted);
+	font-size: 12px;
+	font-weight: 500;
+	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease;
+}
+
+.memos-journal-open-today-ghost:hover {
+	background: var(--background-modifier-hover) !important;
+	color: var(--text-normal);
 }
 
 .memos-journal-open-today-icon {
@@ -2752,6 +2783,12 @@ body.is-mobile .memos-inline-editor-tools .memos-tool-divider {
 .memos-journal-open-today-icon svg {
 	width: 14px;
 	height: 14px;
+}
+
+@media (max-width: 520px) {
+	.memos-journal-open-today-ghost span:last-child {
+		display: none;
+	}
 }
 
 /* ===== Journal card visual distinction ===== */
@@ -2901,4 +2938,156 @@ body.is-mobile .memos-inline-editor-tools .memos-tool-divider {
 	border-color: color-mix(in srgb, var(--color-green, #2ea043) 82%, var(--text-muted));
 	background-color: color-mix(in srgb, var(--color-green, #2ea043) 82%, var(--text-muted));
 	box-shadow: 0 1px 2px color-mix(in srgb, var(--color-green, #2ea043) 20%, transparent);
+}
+
+
+/* ===== Active filter chips bar ===== */
+.memos-active-filter-bar {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding: 2px 0 8px;
+	font-size: 12px;
+}
+
+.memos-active-filter-count {
+	color: var(--text-faint);
+	font-variant-numeric: tabular-nums;
+	margin-inline-end: 2px;
+}
+
+.memos-filter-chip {
+	appearance: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	max-width: 220px;
+	padding: 3px 8px;
+	border: 1px solid color-mix(in srgb, var(--interactive-accent) 32%, var(--background-modifier-border));
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--interactive-accent) 10%, transparent) !important;
+	box-shadow: none !important;
+	color: var(--text-normal);
+	font-size: 12px;
+	line-height: 1.3;
+	cursor: pointer;
+	touch-action: manipulation;
+	transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.memos-filter-chip:hover {
+	background: color-mix(in srgb, var(--interactive-accent) 18%, transparent) !important;
+	border-color: var(--interactive-accent);
+}
+
+.memos-filter-chip-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.memos-filter-chip-close {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--text-muted);
+	flex: 0 0 auto;
+}
+
+.memos-filter-chip-close svg {
+	width: 12px;
+	height: 12px;
+}
+
+.memos-active-filter-clear {
+	appearance: none;
+	padding: 3px 8px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent !important;
+	box-shadow: none !important;
+	color: var(--text-muted);
+	font-size: 12px;
+	cursor: pointer;
+	touch-action: manipulation;
+}
+
+.memos-active-filter-clear:hover {
+	color: var(--text-normal);
+	background: var(--background-modifier-hover) !important;
+}
+
+.memos-filter-chip:focus-visible,
+.memos-active-filter-clear:focus-visible {
+	outline: 2px solid var(--interactive-accent);
+	outline-offset: 2px;
+}
+
+/* ===== Phone & iPad touch ergonomics ===== */
+@media (hover: none), (pointer: coarse), (max-width: 768px) {
+	.memos-card-actions {
+		opacity: 0.78;
+	}
+
+	.memos-card-actions:active,
+	.memos-card:focus-within .memos-card-actions {
+		opacity: 1;
+	}
+
+	.memos-card-actions .memos-menu-button {
+		min-width: 32px;
+		min-height: 32px;
+	}
+
+	.memos-source-switcher-button,
+	.memos-filter-chip,
+	.memos-active-filter-clear,
+	.memos-journal-open-today-ghost {
+		touch-action: manipulation;
+	}
+
+	.memos-source-switcher-button {
+		min-height: 32px;
+	}
+
+	.memos-journal-section-select {
+		height: 32px;
+	}
+
+	.memos-filter-chip {
+		min-height: 28px;
+		padding: 4px 10px;
+	}
+
+	.memos-main-body {
+		padding-bottom: max(20px, env(safe-area-inset-bottom));
+	}
+}
+
+@media (max-width: 560px) {
+	.memos-topbar {
+		row-gap: 8px;
+	}
+
+	.memos-source-switcher.is-mobile {
+		margin-inline-start: auto;
+	}
+
+	.memos-topbar-actions {
+		flex-basis: 100%;
+		justify-content: stretch;
+	}
+
+	.memos-search {
+		flex: 1 1 auto;
+		min-height: 34px;
+	}
+}
+
+@media (min-width: 769px) and (max-width: 1024px) {
+	.memos-source-switcher-button {
+		padding: 3px 4px;
+		font-size: 11.5px;
+	}
 }

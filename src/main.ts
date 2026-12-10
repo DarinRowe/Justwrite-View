@@ -25,6 +25,14 @@ import { isNodeTransportAvailable } from "./wechat/http";
 import { MemoStoreCache, isMemoStorePath } from "./memos/core/memoStore";
 import { JournalStoreCache } from "./memos/core/journalStore";
 import { isJournalStorePath } from "./memos/core/journalParser";
+import {
+	captureJournalEntry,
+	formatJournalEntryLines,
+	parseJustwriteConfig,
+	resolveJournalHeading,
+	type JournalConcept,
+	type JustwriteJournalConfig,
+} from "./memos/core/journalCapture";
 import { loadCompatibleSettings } from "./settings/legacyMigration";
 
 export default class MemosViewPlugin extends Plugin {
@@ -35,6 +43,7 @@ export default class MemosViewPlugin extends Plugin {
 	private pendingBoundFileTimer: number | null = null;
 	readonly memoStoreCache = new MemoStoreCache();
 	private _journalStoreCache: JournalStoreCache | null = null;
+	private _justwriteConfigCache: { path: string; mtime: number; size: number; value: JustwriteJournalConfig } | null = null;
 	private cacheReleaseTimer: number | null = null;
 	private vaultRefreshTimer: number | null = null;
 	private refreshPromise: Promise<void> | null = null;
@@ -154,6 +163,7 @@ export default class MemosViewPlugin extends Plugin {
 		this.memoStoreCache.clear();
 		this._journalStoreCache?.clear();
 		this._journalStoreCache = null;
+		this._justwriteConfigCache = null;
 		if (this.pendingBoundFileTimer !== null) {
 			window.clearTimeout(this.pendingBoundFileTimer);
 			this.pendingBoundFileTimer = null;
@@ -284,6 +294,7 @@ export default class MemosViewPlugin extends Plugin {
 	clearJournalStoreCache(): void {
 		this._journalStoreCache?.clear();
 		this._journalStoreCache = null;
+		this._justwriteConfigCache = null;
 	}
 
 	/** Release caches whose source is no longer active in any open view after an idle grace window. */
@@ -387,11 +398,87 @@ export default class MemosViewPlugin extends Plugin {
 		return memoFolder === journalFolder ? this.settings.memoReadHeading.trim() : "";
 	}
 
-	getTodayJournalNotePath(): string {
+	getTodayJournalNotePath(timezone?: string): string {
 		const folder = this.getDailyNotesFolder().trim().replace(/^\/+|\/+$/g, "");
-		const now = captureDate(new Date(), this.settings.captureTimezone);
+		const now = captureDate(new Date(), timezone || this.settings.captureTimezone);
 		const fileName = this.formatDateByPattern(now, this.getDailyNotesFormat());
 		return normalizePath(folder ? `${folder}/${fileName}.md` : `${fileName}.md`);
+	}
+
+	async loadJustwriteConfig(): Promise<JustwriteJournalConfig> {
+		const folder = this.getDailyNotesFolder().trim().replace(/^\/+|\/+$/g, "");
+		const candidates = folder && folder !== "Journal"
+			? [normalizePath(`${folder}/_justwrite_config.md`), "Journal/_justwrite_config.md"]
+			: ["Journal/_justwrite_config.md"];
+		let file: TFile | null = null;
+		for (const candidate of candidates) {
+			const found = this.app.vault.getAbstractFileByPath(candidate);
+			if (found instanceof TFile) {
+				file = found;
+				break;
+			}
+		}
+		if (!file) {
+			this._justwriteConfigCache = null;
+			return parseJustwriteConfig("");
+		}
+		const cached = this._justwriteConfigCache;
+		if (cached && cached.path === file.path && cached.mtime === file.stat.mtime && cached.size === file.stat.size) {
+			return cached.value;
+		}
+		try {
+			const raw = await this.app.vault.cachedRead(file);
+			const value = parseJustwriteConfig(raw);
+			this._justwriteConfigCache = { path: file.path, mtime: file.stat.mtime, size: file.stat.size, value };
+			return value;
+		} catch {
+			return parseJustwriteConfig("");
+		}
+	}
+
+	async appendJournalEntry(
+		concept: JournalConcept,
+		content: string,
+		options: { refresh?: boolean; timestamp?: Date } = {},
+	): Promise<string | null> {
+		const normalized = normalizeMemoBody(content);
+		if (!normalized) {
+			return null;
+		}
+
+		try {
+			const config = await this.loadJustwriteConfig();
+			const timezone = this.settings.captureTimezone || config.timezone;
+			const now = captureDate(options.timestamp ?? new Date(), timezone);
+			const timeLabel = this.formatTimeByPattern(now, "HH:mm");
+			const { items, separator } = formatJournalEntryLines(concept, normalized, timeLabel);
+			if (!items.length) {
+				return null;
+			}
+
+			const folder = this.getDailyNotesFolder().trim().replace(/^\/+|\/+$/g, "");
+			const fileName = this.formatDateByPattern(now, this.getDailyNotesFormat());
+			const filePath = normalizePath(folder ? `${folder}/${fileName}.md` : `${fileName}.md`);
+			const heading = resolveJournalHeading(concept, config);
+			const templatePath = this.dailyNotesConfig?.template;
+			const template = async (): Promise<string> => (
+				templatePath
+					? renderDailyNoteTemplate(await readDailyNoteTemplate(this.app, templatePath), now, fileName, true)
+					: ""
+			);
+
+			this.invalidateMemoFile(filePath);
+			await captureJournalEntry(this.app.vault, filePath, heading, items, separator, template);
+
+			if (options.refresh !== false) {
+				await this.refreshAllMemosViews();
+			}
+			return filePath;
+		} catch (error) {
+			console.error("Failed to append journal entry", error);
+			new Notice(t("notices.journalSaveFailed"));
+			return null;
+		}
 	}
 
 	async openTodayJournalNote(): Promise<void> {
@@ -636,6 +723,13 @@ export default class MemosViewPlugin extends Plugin {
 			return;
 		}
 		const isFolder = file instanceof TFolder;
+		if (this._justwriteConfigCache && (
+			file.path === this._justwriteConfigCache.path ||
+			oldPath === this._justwriteConfigCache.path ||
+			(isFolder && this._justwriteConfigCache.path.startsWith(`${file.path}/`))
+		)) {
+			this._justwriteConfigCache = null;
+		}
 		this.memoStoreCache.invalidate(file.path, isFolder);
 		this._journalStoreCache?.invalidate(file.path, isFolder);
 		if (oldPath) {

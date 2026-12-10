@@ -90,6 +90,15 @@ interface TranslationStrings {
 		journalBadge: string;
 		openTodayJournal: string;
 		journalBarSubtitle: string;
+		journalSectionLabel: string;
+		journalComposerPlaceholder: string;
+		journalPlaceholderProse: string;
+		journalPlaceholderDone: string;
+		journalPlaceholderTodo: string;
+		journalPlaceholderBullet: string;
+		saveJournal: string;
+		activeFilterCount: string;
+		clearFilters: string;
 		searchPlaceholderJournal: string;
 		searchPlaceholderAll: string;
 		composerPlaceholderAll: string;
@@ -152,6 +161,8 @@ interface TranslationStrings {
 		voiceUnsupported: string;
 		voiceMicDenied: string;
 		memoUpdateFailed: string;
+		journalSaved: string;
+		journalSaveFailed: string;
 		wechatDesktopOnly: string;
 		wechatStarted: string;
 		wechatStopped: string;
@@ -323,6 +334,15 @@ const en: TranslationStrings = {
 		journalBadge: "Journal",
 		openTodayJournal: "Open today's journal",
 		journalBarSubtitle: "Daily notes · {}",
+		journalSectionLabel: "Journal section",
+		journalComposerPlaceholder: "Write to today's journal...",
+		journalPlaceholderProse: "Write to today's journal (adds **HH:mm** timestamp)...",
+		journalPlaceholderDone: "Log completed item (auto-adds - [x] per line)...",
+		journalPlaceholderTodo: "Add a to-do item (auto-adds - [ ] per line)...",
+		journalPlaceholderBullet: "Add a list item (auto-adds - per line)...",
+		saveJournal: "Log",
+		activeFilterCount: "{} results",
+		clearFilters: "Clear",
 		searchPlaceholderJournal: "Search journal, files, tags",
 		searchPlaceholderAll: "Search memos & journal",
 		composerPlaceholderAll: "Write a quick memo to Memos...",
@@ -385,6 +405,8 @@ const en: TranslationStrings = {
 		voiceUnsupported: "Voice recording is not supported in this environment.",
 		voiceMicDenied: "Microphone access was denied.",
 		memoUpdateFailed: "Failed to update the memo file.",
+		journalSaved: "Saved to today's journal.",
+		journalSaveFailed: "Failed to update today's journal.",
 		wechatDesktopOnly: "WeChat integration is only available on desktop.",
 		wechatStarted: "WeChat receiver started.",
 		wechatStopped: "WeChat receiver stopped.",
@@ -556,6 +578,15 @@ const zhCN: TranslationStrings = {
 		journalBadge: "日记",
 		openTodayJournal: "打开今日日记",
 		journalBarSubtitle: "每日笔记 · {}",
+		journalSectionLabel: "日记分区",
+		journalComposerPlaceholder: "补记到今日日记...",
+		journalPlaceholderProse: "补记到今日日记（自动带 **HH:mm** 时间戳）...",
+		journalPlaceholderDone: "记录已完成事项（每行自动加 - [x]）...",
+		journalPlaceholderTodo: "记录待办事项（每行自动加 - [ ]）...",
+		journalPlaceholderBullet: "记录一条列表项（每行自动加 - ）...",
+		saveJournal: "记录",
+		activeFilterCount: "{} 条结果",
+		clearFilters: "清除",
 		searchPlaceholderJournal: "搜索日记、文件、标签",
 		searchPlaceholderAll: "混合搜索 memo 与日记...",
 		composerPlaceholderAll: "记录一条 memo（写入 Memos）...",
@@ -618,6 +649,8 @@ const zhCN: TranslationStrings = {
 		voiceUnsupported: "当前环境不支持录音。",
 		voiceMicDenied: "麦克风访问被拒绝。",
 		memoUpdateFailed: "更新备忘录文件失败。",
+		journalSaved: "已写入今日日记。",
+		journalSaveFailed: "写入今日日记失败。",
 		wechatDesktopOnly: "微信功能仅支持桌面端。",
 		wechatStarted: "已开始接收微信消息。",
 		wechatStopped: "已停止接收微信消息。",

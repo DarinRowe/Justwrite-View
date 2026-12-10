@@ -47,6 +47,7 @@ export interface MemoEntry {
 export interface MemosViewState extends Record<string, unknown> {
 	boundFilePath?: string;
 	sourceMode?: StreamSourceMode;
+	journalConcept?: string;
 }
 
 export interface DailyNotesConfig {
