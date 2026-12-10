@@ -289,17 +289,25 @@ export default class MemosViewPlugin extends Plugin {
 		return this.dailyNotesConfig?.folder ?? "";
 	}
 
+	getMemoFolder(): string {
+		return this.settings.memoFolder?.trim() || this.getDailyNotesFolder();
+	}
+
+	private getMemoDateFormat(): string {
+		return this.settings.memoFolder?.trim() ? "YYYY-MM-DD" : this.dailyNotesConfig?.format ?? "YYYY-MM-DD";
+	}
+
 	getTodayDailyNotePath(): string {
 		if (this.settings.memoStoreMode === "yearly") {
 			return this.getYearlyNotePath(captureDate(new Date(), this.settings.captureTimezone));
 		}
-		const folder = this.getDailyNotesFolder();
-		const fileName = this.formatDateByPattern(captureDate(new Date(), this.settings.captureTimezone), this.dailyNotesConfig?.format ?? "YYYY-MM-DD");
+		const folder = this.getMemoFolder();
+		const fileName = this.formatDateByPattern(captureDate(new Date(), this.settings.captureTimezone), this.getMemoDateFormat());
 		return normalizePath(folder ? `${folder}/${fileName}.md` : `${fileName}.md`);
 	}
 
 	private getYearlyNotePath(date: Date): string {
-		const folder = this.getDailyNotesFolder();
+		const folder = this.getMemoFolder();
 		const year = String(date.getUTCFullYear());
 		return normalizePath(folder ? `${folder}/${year}.md` : `${year}.md`);
 	}
@@ -342,8 +350,8 @@ export default class MemosViewPlugin extends Plugin {
 			}
 
 			await this.loadDailyNotesConfig();
-			const folder = this.getDailyNotesFolder();
-			const fileName = this.formatDateByPattern(now, this.dailyNotesConfig?.format ?? "YYYY-MM-DD");
+			const folder = this.getMemoFolder();
+			const fileName = this.formatDateByPattern(now, this.getMemoDateFormat());
 			const filePath = normalizePath(folder ? `${folder}/${fileName}.md` : `${fileName}.md`);
 			const existing = this.app.vault.getAbstractFileByPath(filePath);
 
@@ -366,7 +374,7 @@ export default class MemosViewPlugin extends Plugin {
 				if (folder) {
 					await this.app.vault.createFolder(folder).catch(() => undefined);
 				}
-				const template = await readDailyNoteTemplate(this.app, this.dailyNotesConfig?.template);
+				const template = this.settings.memoFolder?.trim() ? "" : await readDailyNoteTemplate(this.app, this.dailyNotesConfig?.template);
 				const renderedTemplate = renderDailyNoteTemplate(template, now, fileName, true);
 				const { frontmatter, body } = splitFrontmatter(renderedTemplate);
 				const normalizedBody = normalizeMemoBody(body);
@@ -440,7 +448,7 @@ export default class MemosViewPlugin extends Plugin {
 				this.suppressVaultRefresh(existing.path);
 				await this.app.vault.modify(existing, nextFileContent);
 			} else {
-				const folder = this.getDailyNotesFolder();
+				const folder = this.getMemoFolder();
 				if (folder) {
 					await this.app.vault.createFolder(folder).catch(() => undefined);
 				}

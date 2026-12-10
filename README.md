@@ -8,8 +8,9 @@ A [flomo](https://flomoapp.com/)-inspired memos stream plugin for [Obsidian](htt
 
 This fork adds 320px memo previews with in-place expansion, a compact composer on desktop,
 and an optional capture time zone. Markdown storage remains compatible with upstream.
-For diary isolation, set daily storage, read heading `Memos`, store heading `Memos`, and
-timestamp format `HH:mm`. The companion JustWrite Memo route uses the same contract.
+For diary isolation, set the independent memo folder to `Memos`, daily storage,
+read heading `Memos`, store heading `Memos`, and timestamp format `HH:mm`. The companion JustWrite Memo route uses the same contract. Historical date-only records
+use the explicit `--:--` timestamp and display “Time not recorded”; they never acquire a fabricated time.
 
 Build with `npm ci && npm run build`; run regression tests with `npm test`. Install only
 `main.js`, `manifest.json` and `styles.css` into `.obsidian/plugins/memos-view/`, then reload

@@ -8,6 +8,7 @@ export interface MemosPluginSettings {
 	displayName: string;
 	timestampFormat: string;
 	captureTimezone: string;
+	memoFolder: string;
 	memoStoreMode: "daily" | "yearly";
 	memoStoreHeading: string;
 	memoReadMode: "all" | "daily" | "yearly";

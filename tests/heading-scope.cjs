@@ -100,3 +100,10 @@ test('last-line Markdown hard-break spaces survive file parsing and status write
  assert.equal(memo.content,'last  ');
  assert.equal(p.parseMemoBlock(p.serializeMemoBlock(memo.content,'09:00',{pinnedAt:'20261209100000'}),'HH:mm').content,'last  ');
 });
+test('date-only memo keeps its unknown time through reads and edits',()=>{
+ const raw=p.serializeMemoBlock('No original time\n\n- original list','--:--');
+ const parsed=p.parseMemoBlock(raw,'HH:mm');assert.equal(parsed.timestampLabel,'--:--');
+ assert.equal(parsed.content,'No original time\n\n- original list');
+ const memo=p.parseDailyNoteToMemos(file,'## Memos\n'+raw,'HH:mm','Memos')[0];
+ assert.equal(memo.createdLabel,'--:--');assert.equal(memo.dayKey,'2026-12-09');
+});

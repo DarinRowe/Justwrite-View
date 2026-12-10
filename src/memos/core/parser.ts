@@ -299,12 +299,13 @@ export function parseMemoBlock(
 		return null;
 	}
 
-	const timestampMatch = markerContent.trimStart().match(createTimestampPattern(timestampFormat));
+	const unknownTime = markerContent.trimStart().match(/^--:--(?:[ \t]+(?<content>.*))?$/);
+	const timestampMatch = unknownTime ?? markerContent.trimStart().match(createTimestampPattern(timestampFormat));
 	if (!timestampMatch) {
 		return null;
 	}
 
-	const timestampLabel = extractTimestampLabel(timestampMatch.groups, timestampFormat);
+	const timestampLabel = unknownTime ? "--:--" : extractTimestampLabel(timestampMatch.groups, timestampFormat);
 	if (!timestampLabel) {
 		return null;
 	}

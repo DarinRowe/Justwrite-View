@@ -26,6 +26,7 @@ interface TranslationStrings {
 		saveMemo: string;
 		expandMemo: string;
 		collapseMemo: string;
+		timeUnknown: string;
 		collapseComposer: string;
 		noMatchingMemos: string;
 		noMatchingMemosDesc: string;
@@ -147,6 +148,8 @@ interface TranslationStrings {
 		displayNameDesc: string;
 		timestampFormat: string;
 		captureTimezone: string;
+		memoFolder: string;
+		memoFolderDesc: string;
 		captureTimezoneDesc: string;
 		timestampFormatDesc: string;
 		boundFile: string;
@@ -238,6 +241,7 @@ const en: TranslationStrings = {
 		saveMemo: "Send",
 		expandMemo: "Read more",
 		collapseMemo: "Show less",
+		timeUnknown: "Time not recorded",
 		collapseComposer: "Hide composer",
 		noMatchingMemos: "No matching memos",
 		noMatchingMemosDesc: "Check your Daily notes setup, search keyword, or tag filter.",
@@ -359,6 +363,8 @@ const en: TranslationStrings = {
 		displayNameDesc: "Shown in the left memos header.",
 		timestampFormat: "Timestamp format",
 		captureTimezone: "Capture time zone",
+		memoFolder: "Memo folder",
+		memoFolderDesc: "Separate memo folder using YYYY-MM-DD.md files. Leave blank to use Daily Notes.",
 		captureTimezoneDesc: "IANA time zone, for example Asia/Singapore. Leave blank to use this device’s time zone.",
 		timestampFormatDesc: "Used when creating memo timestamps and parsing daily note entries, for example HH:mm or HH:mm:ss.",
 		boundFile: "Bound file",
@@ -450,6 +456,7 @@ const zhCN: TranslationStrings = {
 		saveMemo: "发送",
 		expandMemo: "展开全文",
 		collapseMemo: "收起正文",
+		timeUnknown: "时间未记录",
 		collapseComposer: "收起输入框",
 		noMatchingMemos: "没有匹配的备忘录",
 		noMatchingMemosDesc: "请检查日记设置、搜索关键词或标签筛选。",
@@ -571,6 +578,8 @@ const zhCN: TranslationStrings = {
 		displayNameDesc: "显示在左侧 Memos 标题处。",
 		timestampFormat: "时间戳格式",
 		captureTimezone: "记录时区",
+		memoFolder: "Memo 独立目录",
+		memoFolderDesc: "独立存放 YYYY-MM-DD.md 格式的 memo 文件；留空沿用日记目录。",
 		captureTimezoneDesc: "填写 IANA 时区，例如 Asia/Singapore；留空使用本机时区。",
 		timestampFormatDesc: "用于创建备忘录时间戳和解析日记条目，例如 HH:mm 或 HH:mm:ss。",
 		boundFile: "绑定文件",

@@ -283,7 +283,7 @@ export class MemosView extends ItemView {
 		this.bindMainInteractions(shellEl, composerEl, bodyEl, backToTopButtonEl);
 
 		// 检查日记插件路径是否已设置
-		const dailyNotesFolder = this.plugin.getDailyNotesFolder();
+		const dailyNotesFolder = this.plugin.getMemoFolder();
 		if (!dailyNotesFolder) {
 			// 未设置日记目录:清空备忘录数据,跳过磁盘加载
 			this.memos = [];
@@ -1024,7 +1024,7 @@ export class MemosView extends ItemView {
 
 		this.memos = await loadMemosFromDailyNotes(
 			this.app,
-			this.plugin.getDailyNotesFolder(),
+			this.plugin.getMemoFolder(),
 			this.plugin.settings.timestampFormat,
 			this.plugin.settings.memoReadMode,
 			this.plugin.settings.memoReadHeading,
@@ -2033,7 +2033,7 @@ export class MemosView extends ItemView {
 		const metaInfoEl = metaEl.createDiv({ cls: "memos-card-meta-info" });
 		const timestampButton = metaInfoEl.createEl("button", {
 			cls: "memos-timestamp-button",
-			text: memo.createdLabel,
+			text: memo.createdLabel === "--:--" ? t("view.timeUnknown") : memo.createdLabel,
 		});
 		timestampButton.addEventListener("click", () => {
 			void this.plugin.openSourceFileAtLine(memo.sourcePath, memo.sourceLine);

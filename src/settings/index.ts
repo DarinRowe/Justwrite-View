@@ -11,6 +11,7 @@ export const DEFAULT_SETTINGS: MemosPluginSettings = {
 	displayName: "",
 	timestampFormat: "HH:mm",
 	captureTimezone: "",
+	memoFolder: "",
 	memoStoreMode: "daily",
 	memoStoreHeading: "",
 	memoReadMode: "all",
@@ -77,6 +78,17 @@ export class MemosSettingTab extends PluginSettingTab {
 					}),
 			);
 			
+		new Setting(containerEl)
+			.setName(t("settings.memoFolder"))
+			.setDesc(t("settings.memoFolderDesc"))
+			.addText(text => text.setValue(this.plugin.settings.memoFolder).onChange(async value => {
+				const folder = value.trim().replace(/^\/+|\/+$/g, "");
+				if (folder.split("/").some(part => part === ".." || part === "." || part.startsWith(".")) || /[\\\r\n\0]/.test(folder)) return;
+				this.plugin.settings.memoFolder = folder;
+				await this.plugin.saveSettings();
+				await this.plugin.refreshAllMemosViews();
+			}));
+
 		new Setting(containerEl)
 			.setName(t("settings.captureTimezone"))
 			.setDesc(t("settings.captureTimezoneDesc"))
