@@ -1,74 +1,19 @@
 import { Modal, TFile, setIcon, type App } from "obsidian";
 import { t } from "../../../i18n";
-import type { MemoEntry } from "../../../types";
-import { collectAttachmentEmbedTargets } from "../../core/viewModel";
-
-export interface DeletableAttachment {
-	file: TFile;
-	/** 是否仍被其他(未删除)备忘录引用 */
-	referencedElsewhere: boolean;
-}
-
-const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "bmp", "svg", "webp", "avif"]);
-const AUDIO_EXTENSIONS = new Set(["mp3", "wav", "ogg", "m4a", "flac", "aac", "opus"]);
-const VIDEO_EXTENSIONS = new Set(["mp4", "webm", "mov", "mkv", "avi", "m4v"]);
-
-/** 解析附件嵌入目标对应的 vault 文件;找不到返回 null */
-function resolveAttachmentFile(app: App, target: string, sourcePath: string): TFile | null {
-	const cleanTarget = target.split("#")[0]?.trim();
-	if (!cleanTarget) {
-		return null;
-	}
-	const direct = app.vault.getAbstractFileByPath(cleanTarget);
-	if (direct instanceof TFile) {
-		return direct;
-	}
-	return app.metadataCache.getFirstLinkpathDest(cleanTarget, sourcePath);
-}
-
-/**
- * 收集待删除备忘录引用的附件,并标记每个附件是否仍被其他备忘录引用。
- */
-export function collectDeletableAttachments(
-	app: App,
-	memos: MemoEntry[],
-	remainingMemos: MemoEntry[],
-): DeletableAttachment[] {
-	const remainingPaths = new Set<string>();
-	for (const memo of remainingMemos) {
-		for (const target of collectAttachmentEmbedTargets(memo.content)) {
-			const file = resolveAttachmentFile(app, target, memo.sourcePath);
-			if (file) {
-				remainingPaths.add(file.path);
-			}
-		}
-	}
-
-	const byPath = new Map<string, DeletableAttachment>();
-	for (const memo of memos) {
-		for (const target of collectAttachmentEmbedTargets(memo.content)) {
-			const file = resolveAttachmentFile(app, target, memo.sourcePath);
-			if (!file || byPath.has(file.path)) {
-				continue;
-			}
-			byPath.set(file.path, { file, referencedElsewhere: remainingPaths.has(file.path) });
-		}
-	}
-	return [...byPath.values()];
-}
+import type { DeletableAttachment } from "../../core/entryStore";
+import { classifyAttachmentExtension } from "../../core/viewModel";
 
 function getAttachmentIcon(file: TFile): string {
-	const ext = file.extension.toLowerCase();
-	if (IMAGE_EXTENSIONS.has(ext)) {
-		return "image";
+	switch (classifyAttachmentExtension(file.extension)) {
+		case "image":
+			return "image";
+		case "audio":
+			return "audio-file";
+		case "video":
+			return "file-video";
+		default:
+			return "file";
 	}
-	if (AUDIO_EXTENSIONS.has(ext)) {
-		return "audio-file";
-	}
-	if (VIDEO_EXTENSIONS.has(ext)) {
-		return "file-video";
-	}
-	return "file";
 }
 
 function formatFileSize(size: number): string {
@@ -85,23 +30,22 @@ function formatFileSize(size: number): string {
  * 永久删除确认弹窗:列出待删备忘录引用的附件,让用户勾选需要一并清理的附件。
  */
 export class PermanentDeleteModal extends Modal {
-	private readonly memos: MemoEntry[];
-	private readonly remainingMemos: MemoEntry[];
+	private readonly memoCount: number;
+	private readonly options: DeletableAttachment[];
 	private readonly onConfirm: (attachments: TFile[]) => void | Promise<void>;
-	private options: DeletableAttachment[] = [];
 	private selectedPaths = new Set<string>();
 	private listEl: HTMLElement | null = null;
 	private deleteButtonEl: HTMLButtonElement | null = null;
 
 	constructor(
 		app: App,
-		memos: MemoEntry[],
-		remainingMemos: MemoEntry[],
+		memoCount: number,
+		attachments: DeletableAttachment[],
 		onConfirm: (attachments: TFile[]) => void | Promise<void>,
 	) {
 		super(app);
-		this.memos = memos;
-		this.remainingMemos = remainingMemos;
+		this.memoCount = memoCount;
+		this.options = attachments;
 		this.onConfirm = onConfirm;
 	}
 
@@ -110,7 +54,6 @@ export class PermanentDeleteModal extends Modal {
 		this.contentEl.empty();
 		this.titleEl.setText(t("notices.permanentlyDelete"));
 
-		this.options = collectDeletableAttachments(this.app, this.memos, this.remainingMemos);
 		// 默认勾选无其他引用的附件;仍被其他备忘录引用的不勾选
 		this.selectedPaths = new Set(
 			this.options
@@ -120,7 +63,7 @@ export class PermanentDeleteModal extends Modal {
 
 		this.contentEl.createDiv({
 			cls: "memos-permanent-delete-desc",
-			text: t("notices.permanentlyDeleteMemoCount", this.memos.length),
+			text: t("notices.permanentlyDeleteMemoCount", this.memoCount),
 		});
 
 		const sectionEl = this.contentEl.createDiv({ cls: "memos-permanent-delete-section" });

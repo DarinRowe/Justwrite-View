@@ -1,0 +1,1036 @@
+{
+  "charactersPerJournal": 21984,
+  "syntheticJournals": 50,
+  "timings": [
+    {
+      "characters": 21984,
+      "synchronousMs": 8.1,
+      "settledMs": 8.5
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 7.9
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8.1,
+      "settledMs": 8.6
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 8.2
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 8.5
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 9.5,
+      "settledMs": 10.4
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8.4,
+      "settledMs": 9.3
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.8,
+      "settledMs": 9
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 8.6
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 8.6
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8,
+      "settledMs": 9.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 10.3,
+      "settledMs": 11.9
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.9,
+      "settledMs": 9.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.9,
+      "settledMs": 9.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 9.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.4,
+      "settledMs": 8.8
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 8.9
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.8,
+      "settledMs": 9.5
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8.8,
+      "settledMs": 10.4
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 9.3
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.4,
+      "settledMs": 9.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.9,
+      "settledMs": 10.4
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8.4,
+      "settledMs": 10.4
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 17.6,
+      "settledMs": 20
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 10.3
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.8,
+      "settledMs": 10
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.9,
+      "settledMs": 10.3
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.9,
+      "settledMs": 10.2
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 10.4
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8.9,
+      "settledMs": 11.6
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8,
+      "settledMs": 11
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 10.4
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 10.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8,
+      "settledMs": 10.9
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 11.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 9.3,
+      "settledMs": 13
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.8,
+      "settledMs": 11
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8.5,
+      "settledMs": 12.5
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 11
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.8,
+      "settledMs": 11.4
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 11.2
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.4,
+      "settledMs": 11.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.9,
+      "settledMs": 11.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8.9,
+      "settledMs": 13.2
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.8,
+      "settledMs": 11.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 12.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 12.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8.1,
+      "settledMs": 13.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.9,
+      "settledMs": 12.8
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8.6,
+      "settledMs": 13.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.8,
+      "settledMs": 8.2
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 8.2
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 8.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 8.2
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 11.7,
+      "settledMs": 12.4
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8.6,
+      "settledMs": 9.3
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.9,
+      "settledMs": 8.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 8.5
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 8.4
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.8,
+      "settledMs": 8.9
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 8.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8.9,
+      "settledMs": 10
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 8.8
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 8.8
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.8,
+      "settledMs": 9.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.9,
+      "settledMs": 9.2
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 9.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 10.2,
+      "settledMs": 11.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.9,
+      "settledMs": 9.6
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.3,
+      "settledMs": 8.9
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.8,
+      "settledMs": 9.5
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.4,
+      "settledMs": 9.2
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 9.8
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.8,
+      "settledMs": 10
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 9.3,
+      "settledMs": 11.3
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.8,
+      "settledMs": 10.3
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.8,
+      "settledMs": 9.8
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.3,
+      "settledMs": 9.4
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 9.8
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.4,
+      "settledMs": 9.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8.8,
+      "settledMs": 11.6
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.3,
+      "settledMs": 10.2
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 22.4,
+      "settledMs": 26.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8.1,
+      "settledMs": 10.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.8,
+      "settledMs": 11
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 10.5
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 10.6
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 10.8
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 9.1,
+      "settledMs": 12.4
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 11.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.4,
+      "settledMs": 10.5
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 11
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 11.2
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.9,
+      "settledMs": 11.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 9.1,
+      "settledMs": 13.3
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 11.5
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8.6,
+      "settledMs": 13.2
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 11.8
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8.4,
+      "settledMs": 13.6
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 12
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 9.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 9.2,
+      "settledMs": 11.4
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 10
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 9.9
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.3,
+      "settledMs": 9.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 10.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 10.3
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8.8,
+      "settledMs": 11.4
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.3,
+      "settledMs": 10.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 10.4
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 10.6
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.4,
+      "settledMs": 10.5
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 11.2
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 9.1,
+      "settledMs": 12.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 12,
+      "settledMs": 17.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8,
+      "settledMs": 11.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 11.9
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 11.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8.1,
+      "settledMs": 12.4
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 12
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 9.6,
+      "settledMs": 14
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.8,
+      "settledMs": 14.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 24.4,
+      "settledMs": 29.3
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.9,
+      "settledMs": 13.3
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8.6,
+      "settledMs": 13.5
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8,
+      "settledMs": 12.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8,
+      "settledMs": 12.6
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 13.4
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 9.5,
+      "settledMs": 15.3
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.9,
+      "settledMs": 13.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8.5,
+      "settledMs": 15.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 18.7,
+      "settledMs": 26.3
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8.7,
+      "settledMs": 14.9
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.8,
+      "settledMs": 13.9
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 13.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 13.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 13.2
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 9.5,
+      "settledMs": 16.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 14.2
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.9,
+      "settledMs": 14.6
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 13.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 14.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.8,
+      "settledMs": 14.6
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 12.3,
+      "settledMs": 22.2
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8.9,
+      "settledMs": 16.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.8,
+      "settledMs": 15.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 14.8
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.4,
+      "settledMs": 15
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 14.9
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 9.5,
+      "settledMs": 17.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 9.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.9,
+      "settledMs": 10.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 9.8
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.8,
+      "settledMs": 10.2
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 10
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 9.5,
+      "settledMs": 12
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 10.3
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 10.3
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 10.2
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 10.4
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.4,
+      "settledMs": 10.6
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8.8,
+      "settledMs": 12
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.8,
+      "settledMs": 12.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 28.3,
+      "settledMs": 32.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 11.2
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 11.3
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 11.3
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 11.3
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 9.7,
+      "settledMs": 13.4
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 11.4
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8.6,
+      "settledMs": 13.5
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 12.3
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 12.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.8,
+      "settledMs": 12.4
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 12
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 8.9,
+      "settledMs": 13.8
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 13
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.8,
+      "settledMs": 12.4
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.3,
+      "settledMs": 12.3
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.8,
+      "settledMs": 13.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 13
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 9.1,
+      "settledMs": 14.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 26.8,
+      "settledMs": 33.9
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.9,
+      "settledMs": 13.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 13.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 13.1
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.4,
+      "settledMs": 12.9
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 13.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 9,
+      "settledMs": 15
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.8,
+      "settledMs": 13.7
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.3,
+      "settledMs": 13.3
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.7,
+      "settledMs": 14.2
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 14.2
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.4,
+      "settledMs": 13.8
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 9.1,
+      "settledMs": 16.2
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 25.2,
+      "settledMs": 33.4
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.4,
+      "settledMs": 14.2
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.5,
+      "settledMs": 14.2
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 14.9
+    },
+    {
+      "characters": 21984,
+      "synchronousMs": 7.6,
+      "settledMs": 15
+    }
+  ],
+  "samples": [
+    {
+      "search": false,
+      "firstViewportMs": 106.7,
+      "firstPageMs": 2468.6,
+      "cards": 50,
+      "marks": 0
+    },
+    {
+      "search": false,
+      "firstViewportMs": 73.4,
+      "firstPageMs": 2441.6,
+      "cards": 50,
+      "marks": 0
+    },
+    {
+      "search": true,
+      "firstViewportMs": 87.9,
+      "firstPageMs": 3069.6,
+      "cards": 50,
+      "marks": 10000
+    },
+    {
+      "search": true,
+      "firstViewportMs": 86,
+      "firstPageMs": 3027.9,
+      "cards": 50,
+      "marks": 10000
+    }
+  ]
+}

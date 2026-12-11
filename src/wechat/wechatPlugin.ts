@@ -6,37 +6,24 @@
 import { Notice } from "obsidian";
 import type MemosViewPlugin from "../main";
 import { t } from "../i18n";
-import { WechatAgent } from "./agent";
-import { isNodeTransportAvailable } from "./http";
+import { WechatAgent, type WechatMemoSink } from "./agent";
 import {
 	DEFAULT_API_BASE_URL,
 	SESSION_PAUSE_MS,
 	STALE_TOKEN_ERRCODE,
-	getUpdates,
-	notifyStop,
-	sendTextMessage,
 } from "./ilink";
 import { WechatQrLoginModal } from "./qrLoginModal";
+import { abortableSleep, createNodeWechatTransport, type WechatTransport } from "./transport";
 import type { WeixinMessage } from "./types";
 
 const STATE_FILE = "wechat-state.json";
 const RETRY_DELAY_MS = 5_000;
 const PAUSE_POLL_MS = 30_000;
 
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-	return new Promise((resolve) => {
-		if (signal.aborted) {
-			resolve();
-			return;
-		}
-		const timer = setTimeout(finish, ms);
-		function finish() {
-			clearTimeout(timer);
-			signal.removeEventListener("abort", finish);
-			resolve();
-		}
-		signal.addEventListener("abort", finish, { once: true });
-	});
+export interface WechatIntegrationOptions {
+	transport?: WechatTransport;
+	sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+	now?: () => number;
 }
 
 export class WechatIntegration {
@@ -45,8 +32,16 @@ export class WechatIntegration {
 	private pausedUntil = 0;
 	private getUpdatesBuf = "";
 	private staleNoticeAt = 0;
+	private agent: WechatAgent | null = null;
+	private readonly transport: WechatTransport;
+	private readonly sleepFn: (ms: number, signal: AbortSignal) => Promise<void>;
+	private readonly nowFn: () => number;
 
-	constructor(private plugin: MemosViewPlugin) {}
+	constructor(private plugin: MemosViewPlugin, options: WechatIntegrationOptions = {}) {
+		this.transport = options.transport ?? createNodeWechatTransport();
+		this.sleepFn = options.sleep ?? abortableSleep;
+		this.nowFn = options.now ?? (() => Date.now());
+	}
 
 	get isRunning(): boolean {
 		return this.running;
@@ -69,7 +64,7 @@ export class WechatIntegration {
 		if (this.running) {
 			return;
 		}
-		if (!isNodeTransportAvailable()) {
+		if (!this.transport.isAvailable()) {
 			new Notice(t("notices.wechatDesktopOnly"));
 			return;
 		}
@@ -89,14 +84,14 @@ export class WechatIntegration {
 		this.running = false;
 		this.abort?.abort();
 		this.abort = null;
-		if (options.notify && isNodeTransportAvailable() && this.wechat.botToken.trim()) {
-			await notifyStop(this.clientOptions).catch(() => undefined);
+		if (options.notify && this.transport.isAvailable() && this.wechat.botToken.trim()) {
+			await this.transport.notifyStop(this.clientOptions).catch(() => undefined);
 		}
 	}
 
 	/** 打开扫码登录弹窗；成功后保存凭证并启动。 */
 	openLogin(): void {
-		if (!isNodeTransportAvailable()) {
+		if (!this.transport.isAvailable()) {
 			new Notice(t("notices.wechatDesktopOnly"));
 			return;
 		}
@@ -123,10 +118,28 @@ export class WechatIntegration {
 		this.wechat.botToken = "";
 		this.wechat.baseUrl = "";
 		this.getUpdatesBuf = "";
+		this.agent = null;
 		await this.clearState();
 		await this.plugin.saveSettings();
 		this.plugin.refreshSettingTab();
 		new Notice(t("notices.wechatLoggedOut"));
+	}
+
+	private getOrCreateAgent(): WechatAgent {
+		if (!this.agent) {
+			const sink: WechatMemoSink = {
+				app: this.plugin.app,
+				getImageEmbedStyle: () => this.plugin.settings.imageEmbedStyle,
+				captureMemo: (content, options) => this.plugin.appendMemoToToday(content, options),
+				undoCapturedMemo: (capture) => this.plugin.undoCapturedMemo(capture),
+			};
+			this.agent = new WechatAgent({
+				sink,
+				wechat: this.wechat,
+				transport: this.transport,
+			});
+		}
+		return this.agent;
 	}
 
 	private async loop(): Promise<void> {
@@ -134,17 +147,17 @@ export class WechatIntegration {
 		if (!signal) {
 			return;
 		}
-		const agent = new WechatAgent({ plugin: this.plugin, wechat: this.wechat });
+		const agent = this.getOrCreateAgent();
 
 		while (this.running && !signal.aborted) {
-			if (Date.now() < this.pausedUntil) {
-				await sleep(PAUSE_POLL_MS, signal);
+			if (this.nowFn() < this.pausedUntil) {
+				await this.sleepFn(PAUSE_POLL_MS, signal);
 				continue;
 			}
 
 			let resp;
 			try {
-				resp = await getUpdates({
+				resp = await this.transport.getUpdates({
 					...this.clientOptions,
 					getUpdatesBuf: this.getUpdatesBuf,
 					signal,
@@ -154,21 +167,22 @@ export class WechatIntegration {
 					break;
 				}
 				console.warn("[wechat] getupdates failed, retrying:", err);
-				await sleep(RETRY_DELAY_MS, signal);
+				await this.sleepFn(RETRY_DELAY_MS, signal);
 				continue;
 			}
 
 			if (resp.errcode === STALE_TOKEN_ERRCODE) {
-				this.pausedUntil = Date.now() + SESSION_PAUSE_MS;
-				if (Date.now() - this.staleNoticeAt > SESSION_PAUSE_MS) {
-					this.staleNoticeAt = Date.now();
+				const now = this.nowFn();
+				this.pausedUntil = now + SESSION_PAUSE_MS;
+				if (now - this.staleNoticeAt > SESSION_PAUSE_MS) {
+					this.staleNoticeAt = now;
 					new Notice(t("notices.wechatTokenStale"));
 				}
 				continue;
 			}
 			if (resp.ret !== undefined && resp.ret !== 0) {
 				console.warn(`[wechat] getupdates ret=${resp.ret} ${resp.errmsg ?? ""}`);
-				await sleep(RETRY_DELAY_MS, signal);
+				await this.sleepFn(RETRY_DELAY_MS, signal);
 				continue;
 			}
 
@@ -192,7 +206,7 @@ export class WechatIntegration {
 			if (!reply || !msg.from_user_id) {
 				return;
 			}
-			await sendTextMessage({
+			await this.transport.sendTextMessage({
 				...this.clientOptions,
 				to: msg.from_user_id,
 				text: reply,

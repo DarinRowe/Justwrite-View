@@ -1,17 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const ts = require('typescript');
-const vm = require('node:vm');
-function load(file, imports = {}) {
-  const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-  const module = {exports:{}};
-  vm.runInNewContext(code, {module,exports:module.exports,require:(name)=>imports[name], console,Date,Set,RegExp});
-  return module.exports;
-}
-const p = load('src/memos/core/parser.ts');
+const { loadTs: load, loadEntryStoreModules } = require('./helpers/loadEntryStore.cjs');
 class TFile {}
-const writer = load('src/memos/core/memoWriter.ts', {'obsidian':{TFile,Notice:class{}},'./parser':p,'../../i18n':{t:s=>s}});
+class TFolder {}
+const obsidian = { TFile, TFolder, Vault: { recurseChildren() {} }, normalizePath: (s) => s };
+const { parser: p, memoWriter: writer, entryStore: { EntryStore } } = loadEntryStoreModules(obsidian);
 const file = Object.assign(new TFile(), {path:'Journal/2026-12-09.md',basename:'2026-12-09',stat:{mtime:0}});
 const note = '---\ntest: true\n---\n\n## Diary\n- 09:30 diary bullet\n\n\n\n```md\n## Memos\n```\n\n## Memos draft\n- 10:00 draft\n\n## Memos\n- 14:00\n  desired memo\n  \n  - nested item\n\n## Later\n- 15:00 later diary';
 test('strict heading uses global source indices and ignores prefix/fenced headings',()=>{
@@ -24,12 +17,13 @@ test('strict heading uses global source indices and ignores prefix/fenced headin
 });
 test('editing a filtered memo leaves diary bullets intact',async()=>{
  const memo=p.parseDailyNoteToMemos(file,note,'HH:mm','Memos')[0];
- const app={vault:{getAbstractFileByPath:()=>file,cachedRead:async()=>note}};
- const out=await writer.rewriteMemoBlock(app,memo,'HH:mm',b=>p.serializeMemoBlock('edited\n\n```sh\necho ok\n```',b.timestampLabel));
- assert.ok(out.content.includes('- 09:30 diary bullet'));
- assert.ok(out.content.includes('- 10:00 draft'));
- assert.ok(out.content.includes('## Later\n- 15:00 later diary'));
- assert.ok(out.content.includes('  edited'));
+ let raw=note;
+ const store=new EntryStore({vault:{getAbstractFileByPath:()=>file,process:async(_f,fn)=>{raw=fn(raw);}}},()=>({timestampFormat:'HH:mm'}));
+ assert.equal(await store.updateMemo(memo,'edited\n\n```sh\necho ok\n```'),'ok');
+ assert.ok(raw.includes('- 09:30 diary bullet'));
+ assert.ok(raw.includes('- 10:00 draft'));
+ assert.ok(raw.includes('## Later\n- 15:00 later diary'));
+ assert.ok(raw.includes('  edited'));
 });
 test('multi-paragraph Markdown roundtrip',()=>{
  const body='# Title\n\nParagraph 1.\n\n- parent\n  - child\n\n```js\nconst x=1;\n```';
@@ -44,12 +38,12 @@ test('capture date aligns with JustWrite across midnight',()=>{
 });
 test('a shifted card edits the original body and preserves the inserted card',async()=>{
  const memo=p.parseDailyNoteToMemos(file,note,'HH:mm','Memos')[0];
- const changed=note.replace('## Memos\n','## Memos\n- 13:59\n  newly inserted\n');
- const app={vault:{getAbstractFileByPath:()=>file,cachedRead:async()=>changed}};
- const out=await writer.rewriteMemoBlock(app,memo,'HH:mm',b=>p.serializeMemoBlock('updated original',b.timestampLabel));
- assert.ok(out.content.includes('  newly inserted'));
- assert.ok(out.content.includes('  updated original'));
- assert.ok(out.content.includes('- 09:30 diary bullet'));
+ let raw=note.replace('## Memos\n','## Memos\n- 13:59\n  newly inserted\n');
+ const store=new EntryStore({vault:{getAbstractFileByPath:()=>file,process:async(_f,fn)=>{raw=fn(raw);}}},()=>({timestampFormat:'HH:mm'}));
+ assert.equal(await store.updateMemo(memo,'updated original'),'ok');
+ assert.ok(raw.includes('  newly inserted'));
+ assert.ok(raw.includes('  updated original'));
+ assert.ok(raw.includes('- 09:30 diary bullet'));
 });
 test('root code examples are not cards; nested broken fences cannot swallow later diary sections',()=>{
  const raw='```md\n- 12:00 fake memo\n```\n\n## Memos\n- 14:00\n  real\n  ```md\n  ## nested\n  ``` #annotation\n\n## Later\n- 16:00 diary';
@@ -71,8 +65,8 @@ test('wall fields are independent of this computer daylight-saving gaps',()=>{
 test('atomic rewrite re-resolves shifted source against current text',async()=>{
  const memo=p.parseDailyNoteToMemos(file,note,'HH:mm','Memos')[0];
  let raw=note.replace('## Memos\n','## Memos\n- 13:59\n  another writer\n');
- const app={vault:{getAbstractFileByPath:()=>file,process:async(f,update)=>{raw=update(raw);}}};
- assert.equal(await writer.applyMemoRewrite(app,memo,'HH:mm',b=>p.serializeMemoBlock('atomic edit',b.timestampLabel)),true);
+ const store=new EntryStore({vault:{getAbstractFileByPath:()=>file,process:async(_f,update)=>{raw=update(raw);}}},()=>({timestampFormat:'HH:mm'}));
+ assert.equal(await store.updateMemo(memo,'atomic edit'),'ok');
  assert.ok(raw.includes('another writer'));assert.ok(raw.includes('atomic edit'));assert.ok(raw.includes('diary bullet'));
 });
 test('bulk deletion preserves neighboring diary text and refuses restored targets',()=>{

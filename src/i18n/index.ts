@@ -102,8 +102,15 @@ interface TranslationStrings {
 		saveJournal: string;
 		activeFilterCount: string;
 		clearFilters: string;
+		clearSearch: string;
+		searchPlaceholderCompact: string;
 		searchPlaceholderJournal: string;
+		searchPlaceholderJournalCompact: string;
 		searchPlaceholderAll: string;
+		searchPlaceholderAllCompact: string;
+		quickCaptureMemo: string;
+		quickCaptureJournal: string;
+		quickCaptureAll: string;
 		composerPlaceholderAll: string;
 		noMatchingJournal: string;
 		noMatchingJournalDesc: string;
@@ -351,8 +358,15 @@ const en: TranslationStrings = {
 		saveJournal: "Log",
 		activeFilterCount: "{} results",
 		clearFilters: "Clear",
+		clearSearch: "Clear search",
+		searchPlaceholderCompact: "Search",
 		searchPlaceholderJournal: "Search journal, files, tags",
+		searchPlaceholderJournalCompact: "Search journal",
 		searchPlaceholderAll: "Search memos & journal",
+		searchPlaceholderAllCompact: "Search all",
+		quickCaptureMemo: "New memo",
+		quickCaptureJournal: "Journal",
+		quickCaptureAll: "New memo",
 		composerPlaceholderAll: "Write a quick memo to Memos...",
 		noMatchingJournal: "No matching journal notes",
 		noMatchingJournalDesc: "Check your Daily notes folder, search keyword, or tag filter.",
@@ -426,7 +440,7 @@ const en: TranslationStrings = {
 	},
 	settings: {
 		displayName: "Display name",
-		displayNameDesc: "Shown in the Justwrite-View header.",
+		displayNameDesc: "Shown in the view tab and header.",
 		timestampFormat: "Timestamp format",
 		captureTimezone: "Capture time zone",
 		memoFolder: "Memo folder",
@@ -600,8 +614,15 @@ const zhCN: TranslationStrings = {
 		saveJournal: "记录",
 		activeFilterCount: "{} 条结果",
 		clearFilters: "清除",
+		clearSearch: "清空搜索",
+		searchPlaceholderCompact: "搜索",
 		searchPlaceholderJournal: "搜索日记、文件、标签",
+		searchPlaceholderJournalCompact: "搜索日记",
 		searchPlaceholderAll: "混合搜索 memo 与日记...",
+		searchPlaceholderAllCompact: "搜索全部",
+		quickCaptureMemo: "记一条",
+		quickCaptureJournal: "写日记",
+		quickCaptureAll: "记 Memo",
 		composerPlaceholderAll: "记录一条 memo（写入 Memos）...",
 		noMatchingJournal: "没有匹配的日记",
 		noMatchingJournalDesc: "请检查每日笔记目录、搜索关键词或标签筛选。",
@@ -675,7 +696,7 @@ const zhCN: TranslationStrings = {
 	},
 	settings: {
 		displayName: "显示名称",
-		displayNameDesc: "显示在左侧 Justwrite-View 标题处。",
+		displayNameDesc: "显示在视图标签页和顶部标题栏处。",
 		timestampFormat: "时间戳格式",
 		captureTimezone: "记录时区",
 		memoFolder: "Memo 独立目录",

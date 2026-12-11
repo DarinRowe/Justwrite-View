@@ -1,0 +1,345 @@
+{
+  "metrics": {
+    "LayoutCount": 96,
+    "RecalcStyleCount": 106,
+    "LayoutDuration": 0.4260539999999997,
+    "RecalcStyleDuration": 0.439368,
+    "DevToolsCommandDuration": 0.113174,
+    "ScriptDuration": 0.14678499999999994,
+    "V8CompileDuration": 0.00029699999999999996,
+    "TaskDuration": 3.3874570000000013,
+    "TaskOtherDuration": 2.2617790000000007
+  },
+  "top": [
+    {
+      "name": "(program)",
+      "url": "",
+      "line": -1,
+      "selfMs": 2032.3
+    },
+    {
+      "name": "invoke",
+      "url": "",
+      "line": -1,
+      "selfMs": 187.2
+    },
+    {
+      "name": "(idle)",
+      "url": "",
+      "line": -1,
+      "selfMs": 173.4
+    },
+    {
+      "name": "removeChild",
+      "url": "",
+      "line": -1,
+      "selfMs": 112.7
+    },
+    {
+      "name": "(anonymous)",
+      "url": "app://obsidian.md/app.js",
+      "line": 235,
+      "selfMs": 75.9
+    },
+    {
+      "name": "querySelectorAll",
+      "url": "",
+      "line": -1,
+      "selfMs": 59.9
+    },
+    {
+      "name": "(garbage collector)",
+      "url": "",
+      "line": -1,
+      "selfMs": 55.6
+    },
+    {
+      "name": "get offsetParent",
+      "url": "",
+      "line": -1,
+      "selfMs": 44
+    },
+    {
+      "name": "N.Node.instanceOf",
+      "url": "app://obsidian.md/enhance.js",
+      "line": 0,
+      "selfMs": 36.9
+    },
+    {
+      "name": "parseFromString",
+      "url": "",
+      "line": -1,
+      "selfMs": 31.8
+    },
+    {
+      "name": "(anonymous)",
+      "url": "app://obsidian.md/app.js",
+      "line": 236,
+      "selfMs": 24.9
+    },
+    {
+      "name": "appendChild",
+      "url": "",
+      "line": -1,
+      "selfMs": 21
+    },
+    {
+      "name": "importNode",
+      "url": "",
+      "line": -1,
+      "selfMs": 20.2
+    },
+    {
+      "name": "Ue",
+      "url": "app://obsidian.md/_plugin/f22aa22161e2e6d2/.obsidian%2Fplugins%2Fjustwrite-view?id=justwrite-view",
+      "line": 103,
+      "selfMs": 17.7
+    },
+    {
+      "name": "getPropertyValue",
+      "url": "",
+      "line": -1,
+      "selfMs": 13.9
+    },
+    {
+      "name": "getAttributeType",
+      "url": "",
+      "line": -1,
+      "selfMs": 12.8
+    },
+    {
+      "name": "Hle",
+      "url": "app://obsidian.md/app.js",
+      "line": 235,
+      "selfMs": 11.4
+    },
+    {
+      "name": "Os",
+      "url": "app://obsidian.md/app.js",
+      "line": 235,
+      "selfMs": 11.4
+    },
+    {
+      "name": "get nodeName",
+      "url": "",
+      "line": -1,
+      "selfMs": 11.3
+    },
+    {
+      "name": "nextNode",
+      "url": "",
+      "line": -1,
+      "selfMs": 8.9
+    },
+    {
+      "name": "getBoundingClientRect",
+      "url": "",
+      "line": -1,
+      "selfMs": 8.9
+    },
+    {
+      "name": "acceptNode",
+      "url": "app://obsidian.md/_plugin/f22aa22161e2e6d2/.obsidian%2Fplugins%2Fjustwrite-view?id=justwrite-view",
+      "line": 103,
+      "selfMs": 8.7
+    },
+    {
+      "name": "CD",
+      "url": "app://obsidian.md/app.js",
+      "line": 235,
+      "selfMs": 8.7
+    },
+    {
+      "name": "Ui",
+      "url": "app://obsidian.md/_plugin/f22aa22161e2e6d2/.obsidian%2Fplugins%2Fjustwrite-view?id=justwrite-view",
+      "line": 103,
+      "selfMs": 7.1
+    },
+    {
+      "name": "(anonymous)",
+      "url": "app://obsidian.md/enhance.js",
+      "line": 0,
+      "selfMs": 6.3
+    },
+    {
+      "name": "replaceWith",
+      "url": "",
+      "line": -1,
+      "selfMs": 5.5
+    },
+    {
+      "name": "tokenizeBlock",
+      "url": "app://obsidian.md/app.js",
+      "line": 16,
+      "selfMs": 5.1
+    },
+    {
+      "name": "t.sanitize",
+      "url": "app://obsidian.md/app.js",
+      "line": 235,
+      "selfMs": 5.1
+    },
+    {
+      "name": "isScrollButtonVisible",
+      "url": "app://obsidian.md/_plugin/f22aa22161e2e6d2/.obsidian%2Fplugins%2Fjustwrite-view?id=justwrite-view",
+      "line": 103,
+      "selfMs": 5.1
+    },
+    {
+      "name": "BG",
+      "url": "app://obsidian.md/app.js",
+      "line": 60,
+      "selfMs": 5.1
+    },
+    {
+      "name": "removeAttributeNode",
+      "url": "",
+      "line": -1,
+      "selfMs": 5.1
+    },
+    {
+      "name": "set dir",
+      "url": "",
+      "line": -1,
+      "selfMs": 4.2
+    },
+    {
+      "name": "cM",
+      "url": "app://obsidian.md/app.js",
+      "line": 75,
+      "selfMs": 3.8
+    },
+    {
+      "name": "resetScrollTop",
+      "url": "app://obsidian.md/_plugin/f22aa22161e2e6d2/.obsidian%2Fplugins%2Fjustwrite-view?id=justwrite-view",
+      "line": 103,
+      "selfMs": 3.8
+    },
+    {
+      "name": "tokenizeInline",
+      "url": "app://obsidian.md/app.js",
+      "line": 16,
+      "selfMs": 3.8
+    },
+    {
+      "name": "addEventListener",
+      "url": "",
+      "line": -1,
+      "selfMs": 3.8
+    },
+    {
+      "name": "(anonymous)",
+      "url": "",
+      "line": 3,
+      "selfMs": 3.8
+    },
+    {
+      "name": "spawn",
+      "url": "",
+      "line": -1,
+      "selfMs": 2.8
+    },
+    {
+      "name": "updatePosition",
+      "url": "app://obsidian.md/app.js",
+      "line": 14,
+      "selfMs": 2.6
+    },
+    {
+      "name": "cloneNode",
+      "url": "",
+      "line": -1,
+      "selfMs": 2.6
+    }
+  ],
+  "hotStacks": [
+    {
+      "stack": "removeChild <- N.Node.empty <- render <- (root)",
+      "ms": 112.7
+    },
+    {
+      "stack": "querySelectorAll <- updateAllElements <- (anonymous) <- (root)",
+      "ms": 48
+    },
+    {
+      "stack": "querySelectorAll <- N.Element.findAll <- (anonymous) <- render <- populateMemoCardBody <- v.populateMemoCardBody <- renderMemoCard <- renderCard <- E <- render",
+      "ms": 8.1
+    },
+    {
+      "stack": "getBoundingClientRect <- x <- C <- g <- Eu <- H <- vm <- O_ <- Zte <- e",
+      "ms": 5.1
+    },
+    {
+      "stack": "getBoundingClientRect <- Z <- C <- g <- Eu <- H <- vm <- O_ <- Zte <- e",
+      "ms": 2.5
+    },
+    {
+      "stack": "querySelectorAll <- N.Element.findAll <- (anonymous) <- render <- populateMemoCardBody <- renderMemoCard <- renderCard <- E <- (anonymous) <- (root)",
+      "ms": 2.5
+    },
+    {
+      "stack": "getBoundingClientRect <- (anonymous) <- click <- (anonymous) <- (root)",
+      "ms": 1.3
+    },
+    {
+      "stack": "querySelectorAll <- N.Element.findAll <- fixFileLinks <- (anonymous) <- render <- populateMemoCardBody <- v.populateMemoCardBody <- renderMemoCard <- renderCard <- E",
+      "ms": 1.2
+    }
+  ],
+  "result": {
+    "charactersPerJournal": 219084,
+    "syntheticJournals": 1,
+    "timings": [
+      {
+        "characters": 219084,
+        "synchronousMs": 85.1,
+        "settledMs": 86.2
+      },
+      {
+        "characters": 219084,
+        "synchronousMs": 76.9,
+        "settledMs": 77.9
+      },
+      {
+        "characters": 219084,
+        "synchronousMs": 76.1,
+        "settledMs": 94.9
+      },
+      {
+        "characters": 219084,
+        "synchronousMs": 75.6,
+        "settledMs": 94
+      }
+    ],
+    "samples": [
+      {
+        "search": false,
+        "firstViewportMs": 476.6,
+        "firstPageMs": 479.9,
+        "cards": 1,
+        "marks": 0
+      },
+      {
+        "search": false,
+        "firstViewportMs": 457.4,
+        "firstPageMs": 458.7,
+        "cards": 1,
+        "marks": 0
+      },
+      {
+        "search": true,
+        "firstViewportMs": 563.1,
+        "firstPageMs": 564.7,
+        "cards": 1,
+        "marks": 2000
+      },
+      {
+        "search": true,
+        "firstViewportMs": 555.4,
+        "firstPageMs": 557,
+        "cards": 1,
+        "marks": 2000
+      }
+    ]
+  }
+}

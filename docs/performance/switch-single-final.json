@@ -1,0 +1,95 @@
+{
+  "viewport": {
+    "width": 769,
+    "height": 693
+  },
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) obsidian/1.12.7 Chrome/142.0.7444.265 Electron/39.8.3 Safari/537.36",
+  "definition": "Visible tab click through Markdown completion and two consecutive animation frames; includes visible image settlement. Paint opportunity, not GPU presentation timestamp.",
+  "warmup": 4,
+  "samples": [
+    {
+      "mode": "memos",
+      "cards": 14,
+      "firstViewportMs": 45.1,
+      "firstPageMs": 45.1
+    },
+    {
+      "mode": "journal",
+      "cards": 50,
+      "firstViewportMs": 69.1,
+      "firstPageMs": 334
+    },
+    {
+      "mode": "memos",
+      "cards": 14,
+      "firstViewportMs": 53.4,
+      "firstPageMs": 54.6
+    },
+    {
+      "mode": "journal",
+      "cards": 50,
+      "firstViewportMs": 72.5,
+      "firstPageMs": 344.7
+    },
+    {
+      "mode": "memos",
+      "cards": 14,
+      "firstViewportMs": 43,
+      "firstPageMs": 43
+    },
+    {
+      "mode": "journal",
+      "cards": 50,
+      "firstViewportMs": 61.6,
+      "firstPageMs": 350.9
+    },
+    {
+      "mode": "memos",
+      "cards": 14,
+      "firstViewportMs": 42.6,
+      "firstPageMs": 42.6
+    },
+    {
+      "mode": "journal",
+      "cards": 50,
+      "firstViewportMs": 56.6,
+      "firstPageMs": 350.3
+    },
+    {
+      "mode": "memos",
+      "cards": 14,
+      "firstViewportMs": 48.9,
+      "firstPageMs": 48.9
+    },
+    {
+      "mode": "journal",
+      "cards": 50,
+      "firstViewportMs": 74.7,
+      "firstPageMs": 331.8
+    },
+    {
+      "mode": "memos",
+      "cards": 14,
+      "firstViewportMs": 61.7,
+      "firstPageMs": 61.7
+    },
+    {
+      "mode": "journal",
+      "cards": 50,
+      "firstViewportMs": 75.1,
+      "firstPageMs": 343.6
+    }
+  ],
+  "summary": [
+    {
+      "mode": "memos",
+      "firstViewportMs": 47,
+      "firstPageMs": 47
+    },
+    {
+      "mode": "journal",
+      "firstViewportMs": 70.8,
+      "firstPageMs": 344.1
+    }
+  ]
+}

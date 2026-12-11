@@ -1,0 +1,34 @@
+{
+  "charactersPerJournal": 21984,
+  "syntheticJournals": 50,
+  "samples": [
+    {
+      "search": false,
+      "firstViewportMs": 115.1,
+      "firstPageMs": 2539.2,
+      "cards": 50,
+      "marks": 0
+    },
+    {
+      "search": false,
+      "firstViewportMs": 74.2,
+      "firstPageMs": 2453.4,
+      "cards": 50,
+      "marks": 0
+    },
+    {
+      "search": true,
+      "firstViewportMs": 93.8,
+      "firstPageMs": 3097.2,
+      "cards": 50,
+      "marks": 10000
+    },
+    {
+      "search": true,
+      "firstViewportMs": 137.3,
+      "firstPageMs": 3245.4,
+      "cards": 50,
+      "marks": 10000
+    }
+  ]
+}

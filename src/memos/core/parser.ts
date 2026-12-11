@@ -115,6 +115,25 @@ export function* documentHeadings(body: string, configured?: ReadonlySet<string>
 	}
 }
 
+/** Canonical Obsidian block-ID syntax shared across WikilinkCompletion and EntryStore. */
+export const BLOCK_ID_TRAILING_RE = /\s\^([A-Za-z0-9_-]+)\s*$/;
+export const BLOCK_ID_INLINE_RE = /\s\^([A-Za-z0-9_-]+)[ \t]*(?=\r?\n|$)/g;
+
+export function getFrontmatterBodyOffset(content: string): number {
+	if (!content.startsWith("---")) {
+		return 0;
+	}
+	const frontmatterEnd = content.indexOf("\n---", 3);
+	if (frontmatterEnd === -1) {
+		return 0;
+	}
+	let bodyStart = frontmatterEnd + 4;
+	while (bodyStart < content.length && (content[bodyStart] === " " || content[bodyStart] === "\t" || content[bodyStart] === "\r" || content[bodyStart] === "\n")) {
+		bodyStart += 1;
+	}
+	return bodyStart;
+}
+
 export function splitFrontmatter(content: string): { frontmatter: string; body: string } {
 	if (!content.startsWith("---")) {
 		return { frontmatter: "", body: content };

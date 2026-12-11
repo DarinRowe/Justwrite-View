@@ -1,0 +1,95 @@
+{
+  "viewport": {
+    "width": 769,
+    "height": 693
+  },
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) obsidian/1.12.7 Chrome/142.0.7444.265 Electron/39.8.3 Safari/537.36",
+  "definition": "Visible tab click through Markdown completion and two consecutive animation frames; includes visible image settlement. Paint opportunity, not GPU presentation timestamp.",
+  "warmup": 4,
+  "samples": [
+    {
+      "mode": "memos",
+      "cards": 14,
+      "firstViewportMs": 41.8,
+      "firstPageMs": 41.8
+    },
+    {
+      "mode": "journal",
+      "cards": 50,
+      "firstViewportMs": 75.8,
+      "firstPageMs": 370.2
+    },
+    {
+      "mode": "memos",
+      "cards": 14,
+      "firstViewportMs": 44.9,
+      "firstPageMs": 44.9
+    },
+    {
+      "mode": "journal",
+      "cards": 50,
+      "firstViewportMs": 61.1,
+      "firstPageMs": 377.3
+    },
+    {
+      "mode": "memos",
+      "cards": 14,
+      "firstViewportMs": 42.6,
+      "firstPageMs": 42.6
+    },
+    {
+      "mode": "journal",
+      "cards": 50,
+      "firstViewportMs": 61.9,
+      "firstPageMs": 340.7
+    },
+    {
+      "mode": "memos",
+      "cards": 14,
+      "firstViewportMs": 47.8,
+      "firstPageMs": 47.8
+    },
+    {
+      "mode": "journal",
+      "cards": 50,
+      "firstViewportMs": 60.5,
+      "firstPageMs": 347.7
+    },
+    {
+      "mode": "memos",
+      "cards": 14,
+      "firstViewportMs": 43.8,
+      "firstPageMs": 43.8
+    },
+    {
+      "mode": "journal",
+      "cards": 50,
+      "firstViewportMs": 68.9,
+      "firstPageMs": 356.6
+    },
+    {
+      "mode": "memos",
+      "cards": 14,
+      "firstViewportMs": 43.7,
+      "firstPageMs": 43.7
+    },
+    {
+      "mode": "journal",
+      "cards": 50,
+      "firstViewportMs": 79.4,
+      "firstPageMs": 374
+    }
+  ],
+  "summary": [
+    {
+      "mode": "memos",
+      "firstViewportMs": 43.8,
+      "firstPageMs": 43.8
+    },
+    {
+      "mode": "journal",
+      "firstViewportMs": 65.4,
+      "firstPageMs": 363.4
+    }
+  ]
+}

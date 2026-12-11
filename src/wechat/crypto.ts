@@ -53,9 +53,3 @@ export function randomClientId(): string {
 	const crypto = getCrypto();
 	return `memos-${crypto.randomBytes(8).toString("hex")}`;
 }
-
-/** 生成会话密钥（扫码登录会话标识）。 */
-export function randomSessionKey(): string {
-	const crypto = getCrypto();
-	return crypto.randomBytes(16).toString("hex");
-}

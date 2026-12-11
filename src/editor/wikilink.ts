@@ -1,4 +1,5 @@
 import { type App, TFile } from "obsidian";
+import { BLOCK_ID_TRAILING_RE, getFrontmatterBodyOffset } from "../memos/core/parser";
 
 export type WikilinkSuggestion =
 	| {
@@ -315,7 +316,7 @@ async function getParagraphSuggestions(
 }
 
 function* paragraphBlocks(content: string, query: string): Generator<{ paragraphText: string; appendOffset: number }> {
-	let offset = getBodyStartOffset(content);
+	let offset = getFrontmatterBodyOffset(content);
 	// The editor consumes LF-normalized offsets. Count CRs only in the area we visit.
 	let removedCarriageReturns = 0;
 	const prefix = content.slice(0, offset);
@@ -335,7 +336,7 @@ function* paragraphBlocks(content: string, query: string): Generator<{ paragraph
 		}
 		if ((!line || newline < 0) && lines.length) {
 			if (!/^#{1,6}\s/.test(lines[0]!)
-				&& !/\s\^[A-Za-z0-9_-]+\s*$/.test(lines[lines.length - 1]!)
+				&& !BLOCK_ID_TRAILING_RE.test(lines[lines.length - 1]!)
 				&& (!tokenQuery || lines.some(value => value.toLowerCase().includes(tokenQuery)))) {
 				const paragraphText = lines.join(" ").replace(/\s+/g, " ").trim();
 				if (!query || tokenQuery || paragraphText.toLowerCase().includes(query)) yield { paragraphText, appendOffset };
@@ -344,24 +345,6 @@ function* paragraphBlocks(content: string, query: string): Generator<{ paragraph
 		}
 		offset = end + 1;
 	}
-}
-
-function getBodyStartOffset(content: string): number {
-	if (!content.startsWith("---")) {
-		return 0;
-	}
-
-	const frontmatterEnd = content.indexOf("\n---", 3);
-	if (frontmatterEnd === -1) {
-		return 0;
-	}
-
-	let bodyStart = frontmatterEnd + 4;
-	while (bodyStart < content.length && /\s/.test(content[bodyStart] ?? "")) {
-		bodyStart += 1;
-	}
-
-	return bodyStart;
 }
 
 export function createBlockId(existingIds: Iterable<string>): string {

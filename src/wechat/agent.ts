@@ -3,12 +3,12 @@
  * 回执由编排器（wechatPlugin）负责发送。
  */
 
-import { TFile } from "obsidian";
-import { removeCapturedMemo, type CapturedMemo } from "../memos/core/memoCapture";
-import type MemosViewPlugin from "../main";
+import type { App } from "obsidian";
+import type { CapturedMemo } from "../memos/core/memoCapture";
 import { isZhLocale } from "../i18n";
 import { clipWechatArticle } from "./articleClipper";
 import { handleMediaItem } from "./media";
+import type { WechatTransport } from "./transport";
 import { MessageItemType, MessageType, MessageState } from "./types";
 import type { MessageItem, WechatSettings, WeixinMessage } from "./types";
 
@@ -17,9 +17,41 @@ const PURE_LINK_RE = /^https?:\/\/\S+$/i;
 const HELP_RE = /^(?:帮助|help|\/help|指令|在吗\??|你好|hi|hello)[!！。.]*$/i;
 const UNDO_RE = /^(?:撤回|撤销|删除上一条|undo|\/undo)[!！。.]*$/i;
 
+/** Narrow storage seam decoupling WeChat Adapter from MemosViewPlugin internals. */
+export interface WechatMemoSink {
+	app: App;
+	getImageEmbedStyle: () => "wikilink" | "markdown";
+	captureMemo: (content: string, options: { refresh?: boolean; timestamp?: Date }) => Promise<CapturedMemo | null>;
+	undoCapturedMemo: (capture: CapturedMemo) => Promise<"ok" | "not_found" | "conflict">;
+}
+
+/** Legacy plugin-shaped object still accepted by existing callers/tests and adapted to WechatMemoSink. */
+interface LegacyPluginSink {
+	app: App;
+	settings: { imageEmbedStyle: "wikilink" | "markdown" };
+	appendMemoToToday: (content: string, options?: { refresh?: boolean; timestamp?: Date }) => Promise<CapturedMemo | null>;
+	undoCapturedMemo: (capture: CapturedMemo) => Promise<"ok" | "not_found" | "conflict">;
+}
+
 export interface WechatAgentContext {
-	plugin: MemosViewPlugin;
+	sink?: WechatMemoSink;
+	plugin?: LegacyPluginSink;
 	wechat: WechatSettings;
+	transport?: Pick<WechatTransport, "getText" | "getBuffer">;
+}
+
+function resolveSink(ctx: WechatAgentContext): WechatMemoSink {
+	if (ctx.sink) return ctx.sink;
+	if (ctx.plugin) {
+		const plugin = ctx.plugin;
+		return {
+			app: plugin.app,
+			getImageEmbedStyle: () => plugin.settings.imageEmbedStyle,
+			captureMemo: (content, options) => plugin.appendMemoToToday(content, options),
+			undoCapturedMemo: (capture) => plugin.undoCapturedMemo(capture),
+		};
+	}
+	throw new Error("WechatAgent requires a WechatMemoSink");
 }
 
 function tr(zh: string, en: string): string {
@@ -34,8 +66,11 @@ function escapeRegExp(input: string): string {
 export class WechatAgent {
 	/** 最近一次写入的 memo（供「撤回」定位）。 */
 	private lastMemo: CapturedMemo | null = null;
+	private readonly sink: WechatMemoSink;
 
-	constructor(private ctx: WechatAgentContext) {}
+	constructor(private ctx: WechatAgentContext) {
+		this.sink = resolveSink(ctx);
+	}
 
 	/** 处理一条入站消息，返回回执文本（null 表示无需回复）。 */
 	async handle(msg: WeixinMessage): Promise<string | null> {
@@ -128,12 +163,13 @@ export class WechatAgent {
 		messageTime: Date,
 		timestamp: Date | undefined,
 	): Promise<string | null> {
-		const { plugin, wechat } = this.ctx;
+		const { wechat, transport } = this.ctx;
 		const mediaCtx = {
-			app: plugin.app,
+			app: this.sink.app,
 			attachmentFolder: wechat.attachmentFolder,
-			embedStyle: plugin.settings.imageEmbedStyle,
+			embedStyle: this.sink.getImageEmbedStyle(),
 			sourcePath: "",
+			transport,
 		};
 
 		const parts: string[] = [];
@@ -173,7 +209,7 @@ export class WechatAgent {
 				: null;
 		}
 
-		const result = await plugin.appendMemoToToday(content, { refresh: true, timestamp });
+		const result = await this.sink.captureMemo(content, { refresh: true, timestamp });
 		if (!result) {
 			return tr("记录失败，请查看控制台日志", "Failed to save the memo, check the console for details");
 		}
@@ -190,17 +226,18 @@ export class WechatAgent {
 		remainder: string,
 		timestamp: Date | undefined,
 	): Promise<string> {
-		const { plugin, wechat } = this.ctx;
+		const { wechat, transport } = this.ctx;
 		try {
 			const clip = await clipWechatArticle(url, {
-				app: plugin.app,
+				app: this.sink.app,
 				articleFolder: wechat.articleFolder,
 				attachmentFolder: wechat.attachmentFolder,
 				localiseImages: wechat.localiseArticleImages,
+				transport,
 			});
 			const link = `[[${clip.file.basename}|${clip.title}]]`;
 			const memoContent = remainder ? `${remainder}\n\n${link}` : link;
-			const result = await plugin.appendMemoToToday(memoContent, { refresh: true, timestamp });
+			const result = await this.sink.captureMemo(memoContent, { refresh: true, timestamp });
 			if (result) {
 				this.lastMemo = result;
 				return tr(`已剪藏《${clip.title}》`, `Clipped "${clip.title}"`);
@@ -218,27 +255,19 @@ export class WechatAgent {
 
 	/** 撤回最近一条由微信写入的 memo。 */
 	private async undo(): Promise<string> {
-		const { plugin } = this.ctx;
 		const last = this.lastMemo;
 		if (!last) {
 			return tr("没有可撤回的记录", "Nothing to undo");
 		}
-		const file = plugin.app.vault.getAbstractFileByPath(last.filePath);
-		if (!(file instanceof TFile)) {
-			this.lastMemo = null;
-			return tr("没有可撤回的记录", "Nothing to undo");
-		}
 		try {
-			let removed = false;
-			await plugin.app.vault.process(file, raw => {
-				const next = removeCapturedMemo(raw, last);
-				removed = next !== null;
-				return next ?? raw;
-			});
+			const status = await this.sink.undoCapturedMemo(last);
 			if (this.lastMemo === last) this.lastMemo = null;
-			if (!removed) return tr("该记录已变更或不唯一，无法撤回", "Cannot undo: the memo changed or is ambiguous");
-			plugin.invalidateMemoFile(file.path);
-			await plugin.refreshAllMemosViews();
+			if (status === "not_found") {
+				return tr("没有可撤回的记录", "Nothing to undo");
+			}
+			if (status === "conflict") {
+				return tr("该记录已变更或不唯一，无法撤回", "Cannot undo: the memo changed or is ambiguous");
+			}
 			return tr("已撤回上一条记录", "The last memo was removed");
 		} catch (err) {
 			console.error("[wechat] undo failed:", err);
