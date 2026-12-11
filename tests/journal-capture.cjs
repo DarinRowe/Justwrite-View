@@ -416,6 +416,12 @@ test('styles.css keeps mobile stream, back-to-top, and sidebar drawer clear of O
   assert.match(css, /body\.is-mobile\s+\.memos-back-to-top\s*\{[^}]*bottom:\s*calc\(76px\s*\+\s*env\(safe-area-inset-bottom\)\)/);
   assert.match(css, /body\.is-mobile\s+\.memos-sidebar\s*\{[^}]*padding-bottom:\s*calc\(88px\s*\+\s*env\(safe-area-inset-bottom\)\)/);
   assert.doesNotMatch(css, /\.memos-main-body\s*\{\s*padding-bottom:\s*max\(20px/);
+  // Mobile inline edit fills visible viewport with single-row non-wrapping save bar and hides obstructing overlays
+  assert.match(css, /body\.is-mobile\s+\.memos-inline-editor-footer\s*\{[^}]*flex-wrap:\s*nowrap/);
+  assert.match(css, /body\.is-mobile\s+\.memos-shell:has\(\.memos-card\.is-editing\)\s+\.memos-card\.is-editing\s*\{[^}]*position:\s*absolute[^}]*inset:\s*0/);
+  assert.match(css, /body\.is-mobile\s+\.memos-shell:has\(\.memos-card\.is-editing\)\s+\.memos-main-header/);
+  assert.match(css, /body\.is-mobile\s+\.memos-shell:has\(\.memos-card\.is-editing\)\s+\.memos-back-to-top/);
+  assert.match(css, /body\.is-mobile\s+\.memos-composer\s+textarea\.memos-composer-input\s*\{[^}]*min-height:\s*120px[^}]*max-height:\s*min\(46dvh,\s*340px\)/);
 });
 
 test('computeViewFilterCounts tallies active entries in one pass and skips archived/deleted', () => {

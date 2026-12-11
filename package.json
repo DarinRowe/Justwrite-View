@@ -1,6 +1,6 @@
 {
 	"name": "justwrite-view",
-	"version": "1.0.2",
+	"version": "1.0.3",
 	"author": "DarinRowe",
 	"description": "A flomo-inspired Memos and Journal stream for Obsidian daily notes",
 	"main": "main.js",

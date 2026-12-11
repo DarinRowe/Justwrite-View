@@ -848,12 +848,13 @@ body.is-mobile .memos-composer {
 	transition: padding 200ms ease;
 }
 
-/* 展开态上限取宽松值(输入框已被限制在 26dvh/210px 内,确保底部按钮不被软键盘遮挡);
+/* 展开态上限取宽松值(移动端展开时顶部导航自动隐藏,输入区可用高度更大);
    稳态保持 overflow:visible,避免裁剪 absolute 定位的 wikilink 建议面板 */
 body.is-mobile .memos-composer-journal-header,
 body.is-mobile .memos-composer-editor,
 body.is-mobile .memos-composer-footer {
-	max-height: 45vh;
+	max-height: 75vh;
+	max-height: 75dvh;
 	opacity: 1;
 	transition: max-height 200ms ease, opacity 200ms ease, margin-top 200ms ease;
 }
@@ -988,22 +989,25 @@ body.is-mobile .memos-composer-collapsed-clear {
 	height: 36px;
 }
 
-/* 移动端:限制输入框最大高度,确保长文本或引用草稿时底部工具栏和发送按钮仍留在软键盘上方 */
-body.is-mobile .memos-composer-input {
-	max-height: 26vh;
-	max-height: min(26dvh, 210px);
+/* 移动端:展开时顶栏收起,输入框放宽到 46dvh/340px 同时保证底部工具栏与保存按钮始终在软键盘上方可见 */
+body.is-mobile .memos-composer textarea.memos-composer-input {
+	min-height: 120px;
+	max-height: 46vh;
+	max-height: min(46dvh, 340px);
 	overflow-y: auto;
 }
 
 body.is-mobile .memos-inline-editor-input {
-	max-height: 35vh;
+	max-height: 46vh;
+	max-height: 46dvh;
 	overflow-y: auto;
 }
 
-/* 预览区同样限高滚动,保证展开态内容不会超过过渡动画的 45vh 上限 */
+/* 预览区与输入框高度一致 */
 body.is-mobile .memos-composer-preview {
-	max-height: 26vh;
-	max-height: min(26dvh, 210px);
+	min-height: 112px;
+	max-height: 46vh;
+	max-height: min(46dvh, 340px);
 	overflow-y: auto;
 }
 
@@ -1796,19 +1800,137 @@ body.is-mobile .memos-inline-editor-preview {
 	font-weight: 500;
 }
 
-body.is-mobile .memos-inline-editor-tools .memos-tool-button,
+body.is-mobile .memos-inline-editor-tools .memos-tool-button {
+	min-width: 36px;
+	min-height: 36px;
+	width: 36px;
+	height: 36px;
+	flex: 0 0 auto;
+}
+
 body.is-mobile .memos-inline-editor-cancel,
 body.is-mobile .memos-inline-editor-submit {
 	min-width: 44px;
-	min-height: 44px;
+	min-height: 36px;
+	padding: 0 12px;
+	white-space: nowrap;
+	touch-action: manipulation;
 }
 
 body.is-mobile .memos-inline-editor-tools {
-	gap: 4px;
+	flex: 1 1 auto;
+	flex-wrap: nowrap;
+	overflow-x: auto;
+	scrollbar-width: none;
+	gap: 2px;
+}
+
+body.is-mobile .memos-inline-editor-tools::-webkit-scrollbar {
+	display: none;
 }
 
 body.is-mobile .memos-inline-editor-tools .memos-tool-divider {
 	display: none;
+}
+
+body.is-mobile .memos-inline-editor-footer {
+	flex: 0 0 auto;
+	flex-wrap: nowrap;
+	gap: 6px;
+	padding-top: 8px;
+}
+
+body.is-mobile .memos-inline-editor-actions {
+	margin-left: 0;
+	gap: 4px;
+	flex: 0 0 auto;
+}
+
+body.is-mobile .memos-inline-editor-count {
+	margin-right: 2px;
+	font-size: 11px;
+}
+
+/* Mobile focused editing workspace: hide header/sticky/back-to-top overlays and fill visible viewport above keyboard */
+body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-main-header,
+body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-sticky-day-head,
+body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-back-to-top,
+body.is-mobile .memos-shell:has(.memos-composer:not(.is-collapsed)) .memos-sticky-day-head,
+body.is-mobile .memos-shell:has(.memos-composer:not(.is-collapsed)) .memos-back-to-top {
+	display: none !important;
+}
+
+body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-main-body {
+	position: static !important;
+	overflow: hidden !important;
+	padding: 0 !important;
+}
+
+body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-card.is-editing {
+	position: absolute;
+	inset: 0;
+	z-index: 25;
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+	border: 0;
+	border-radius: 0;
+	padding: 6px 8px calc(68px + env(safe-area-inset-bottom));
+	box-sizing: border-box;
+	background: var(--background-primary);
+	transition: padding-bottom 140ms ease 120ms;
+}
+
+body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-card.is-editing:focus-within {
+	padding-bottom: 8px;
+	transition-delay: 0ms;
+}
+
+body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-card.is-editing .memos-card-head {
+	flex: 0 0 auto;
+	margin-bottom: 4px;
+}
+
+body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-card.is-editing .memos-card-actions {
+	display: none;
+}
+
+body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-inline-editor {
+	flex: 1 1 auto;
+	min-height: 0;
+	gap: 6px;
+}
+
+body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-inline-editor-body {
+	flex: 1 1 auto;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+body.is-mobile .memos-shell:has(.memos-card.is-editing) textarea.memos-inline-editor-input,
+body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-inline-editor-preview {
+	flex: 1 1 auto;
+	min-height: 0 !important;
+	height: 100% !important;
+	max-height: none !important;
+	overflow-y: auto;
+	padding: 4px 2px;
+}
+
+/* Mobile expanded top composer: hide topbar & search row to maximize writing space above keyboard */
+body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer:not(.is-collapsed)) .memos-topbar,
+body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer:not(.is-collapsed)) .memos-sidebar-toggle,
+body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer:not(.is-collapsed)) .memos-title,
+body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer:not(.is-collapsed)) .memos-topbar-icon-button,
+body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer:not(.is-collapsed)) .memos-source-switcher.is-mobile,
+body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer:not(.is-collapsed)) .memos-search-wrap,
+body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer:not(.is-collapsed))::after {
+	display: none !important;
+}
+
+body.is-mobile .memos-shell:not(.is-compact) .memos-composer:not(.is-collapsed) {
+	padding: 10px 10px 8px;
 }
 
 .memos-tag {
