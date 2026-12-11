@@ -1,5 +1,6 @@
 import { TFile } from "obsidian";
 import type { MemoEntry } from "../../types";
+import { normalizeFolderPath } from "../../utils/path";
 import {
 	documentHeadings,
 	extractTags,
@@ -20,9 +21,7 @@ export function isJournalEntry(entry: Pick<MemoEntry, "kind">): boolean {
 	return entry.kind === "journal";
 }
 
-function normalizeFolder(folder: string): string {
-	return folder.trim().replace(/^\/+|\/+$/g, "");
-}
+const normalizeFolder = normalizeFolderPath;
 
 function isValidCalendarDate(year: number, month: number, day: number): boolean {
 	if (month < 1 || month > 12 || day < 1 || day > 31) return false;
@@ -151,16 +150,16 @@ export function isJournalStorePath(
 function findExcludedHeadingRanges(
 	body: string,
 	excludedHeading?: string,
-): Array<{ start: number; end: number }> {
+): Array<{ start: number; end: number; level: number }> {
 	const rawHeading = excludedHeading?.trim();
 	if (!rawHeading || !body) return [];
 	const key = rawHeading.startsWith("#") ? rawHeading : `## ${rawHeading}`;
-	const removals: Array<{ start: number; end: number }> = [];
+	const removals: Array<{ start: number; end: number; level: number }> = [];
 	let active: { start: number; level: number } | null = null;
 
 	for (const h of documentHeadings(body, new Set([key]))) {
 		if (active && h.level && h.level <= active.level) {
-			removals.push({ start: active.start, end: h.offset });
+			removals.push({ start: active.start, end: h.offset, level: active.level });
 			active = null;
 		}
 		if (!active && h.name === key) {
@@ -168,9 +167,24 @@ function findExcludedHeadingRanges(
 		}
 	}
 	if (active) {
-		removals.push({ start: active.start, end: body.length });
+		removals.push({ start: active.start, end: body.length, level: active.level });
 	}
 	return removals;
+}
+
+function getUnclosedFenceClosing(body: string): string | null {
+	let fence: { char: string; length: number } | null = null;
+	for (const line of body.split("\n")) {
+		const marker = line.match(/^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/);
+		if (fence) {
+			if (marker && marker[1]![0] === fence.char && marker[1]!.length >= fence.length && !marker[2]!.trim()) {
+				fence = null;
+			}
+		} else if (marker) {
+			fence = { char: marker[1]![0]!, length: marker[1]!.length };
+		}
+	}
+	return fence ? fence.char.repeat(fence.length) : null;
 }
 
 function stripRanges(body: string, removals: ReadonlyArray<{ start: number; end: number }>): string {
@@ -234,10 +248,17 @@ export function replaceJournalBody(
 			.map((range) => normalizedBody.slice(range.start, range.end).trimEnd())
 			.filter(Boolean);
 		if (excludedBlocks.length) {
-			const excludedAtTop = normalizedBody.slice(0, excludedRanges[0]!.start).trim() === "";
-			combinedBody = excludedAtTop
-				? `${excludedBlocks.join("\n\n")}\n\n${normalizedNext}`
-				: `${normalizedNext}\n\n${excludedBlocks.join("\n\n")}`;
+			const firstExcluded = excludedRanges[0]!;
+			const excludedAtTop = normalizedBody.slice(0, firstExcluded.start).trim() === "";
+			const nextLeadingLevel = /^(#{1,6})\s/.exec(normalizedNext)?.[1]?.length ?? 0;
+			const safeAtTop = excludedAtTop && nextLeadingLevel > 0 && nextLeadingLevel <= firstExcluded.level;
+			if (safeAtTop) {
+				combinedBody = `${excludedBlocks.join("\n\n")}\n\n${normalizedNext}`;
+			} else {
+				const closingFence = getUnclosedFenceClosing(normalizedNext);
+				const safeNext = closingFence ? `${normalizedNext}\n${closingFence}` : normalizedNext;
+				combinedBody = `${safeNext}\n\n${excludedBlocks.join("\n\n")}`;
+			}
 		}
 	}
 

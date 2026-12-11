@@ -38,6 +38,7 @@ export default tseslint.config(
 		files: ["tests/**/*.cjs"],
 		languageOptions: { globals: globals.node },
 	},
+	{ files: ["tests/e2e/mode-switch.cjs", "tests/e2e/long-journal.cjs", "tests/e2e/rapid-switch.cjs"], languageOptions: { globals: { ...globals.browser, app: "readonly" } } },
 	globalIgnores([
 		"node_modules",
 		"dist",

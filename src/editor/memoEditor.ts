@@ -1,0 +1,525 @@
+import { App, Component, MarkdownRenderer, Notice, Platform, TFile, setIcon } from "obsidian";
+import type { MemosPluginSettings } from "../types";
+import { t } from "../i18n";
+import { buildAttachmentEmbedLink } from "../utils/embed";
+import { insertTextAtCaret } from "../utils/text";
+import { VoiceRecorder } from "../memos/ui/voiceRecorder";
+import { AttachmentPickerModal } from "../memos/ui/modals/attachmentPickerModal";
+import { MemosFullscreenEditorModal } from "../memos/ui/modals/fullscreenEditorModal";
+import { CompletionPanel, measureTextareaCaretOffset, type CompletionPanelPlacement } from "./completionPanel";
+import { wikilinkSource, type BlockIdPersistResult } from "./wikilinkSuggest";
+import { tagSource } from "./tagSuggest";
+import {
+	clearWrapFormatting,
+	isSelectionFormatted,
+	toggleLinePrefixText,
+	toggleOrderedListText,
+	toggleWrapText,
+	type TextEditResult,
+} from "./markdownFormat";
+
+const SELECTION_ACTIONS: ReadonlyArray<{ icon: string; labelKey: string; prefix: string; suffix: string }> = [
+	{ icon: "bold", labelKey: "view.boldSelection", prefix: "**", suffix: "**" },
+	{ icon: "italic", labelKey: "view.italicSelection", prefix: "*", suffix: "*" },
+	{ icon: "strikethrough", labelKey: "view.strikeSelection", prefix: "~~", suffix: "~~" },
+	{ icon: "highlighter", labelKey: "view.highlightSelection", prefix: "==", suffix: "==" },
+	{ icon: "code", labelKey: "view.codeSelection", prefix: "`", suffix: "`" },
+	{ icon: "sigma", labelKey: "view.mathSelection", prefix: "$", suffix: "$" },
+	{ icon: "percent", labelKey: "view.commentSelection", prefix: "%%", suffix: "%%" },
+];
+
+const MIME_TO_EXTENSION: Record<string, string> = {
+	"image/png": "png",
+	"image/jpeg": "jpg",
+	"image/webp": "webp",
+	"image/gif": "gif",
+	"image/svg+xml": "svg",
+	"image/bmp": "bmp",
+};
+
+function createLocalTimestampForFileName(date: Date): string {
+	const pad = (n: number) => String(n).padStart(2, "0");
+	return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+}
+
+export function lockEditorControls(rootEl: ParentNode | null | undefined, selector?: string): () => void {
+	if (!rootEl) return () => {};
+	const query = selector ? `${selector} button, ${selector} textarea` : "button, textarea";
+	const controls = [...rootEl.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>(query)];
+	const previous = controls.map((control) => control.disabled);
+	controls.forEach((control) => {
+		control.disabled = true;
+	});
+	return () => controls.forEach((control, index) => {
+		control.disabled = previous[index]!;
+	});
+}
+
+export function autosizeTextarea(textareaEl: HTMLTextAreaElement, scrollContainer?: HTMLElement | null): void {
+	const prevScrollTop = textareaEl.scrollTop;
+	const prevStreamScrollTop = scrollContainer ? scrollContainer.scrollTop : 0;
+	textareaEl.setCssStyles({ height: "auto" });
+	textareaEl.setCssStyles({ height: `${textareaEl.scrollHeight}px` });
+	if (textareaEl.scrollTop !== prevScrollTop) {
+		textareaEl.scrollTop = prevScrollTop;
+	}
+	if (scrollContainer && scrollContainer.scrollTop !== prevStreamScrollTop) {
+		scrollContainer.scrollTop = prevStreamScrollTop;
+	}
+}
+
+export interface RichEditorHost {
+	app: App;
+	owner: Component;
+	voiceRecorder: VoiceRecorder;
+	getScrollContainer: () => HTMLElement | null;
+	getImageEmbedStyle: () => MemosPluginSettings["imageEmbedStyle"];
+	getSuggestionTags: () => string[];
+	ensureBlockId: (
+		path: string,
+		normalizedOffset: number,
+		createId: (usedIds: string[]) => string,
+	) => Promise<BlockIdPersistResult>;
+	onBlockError: (reason: "not_found" | "out_of_range") => void;
+	placement: CompletionPanelPlacement;
+	scheduleTimeout: (callback: () => void, delay: number) => void;
+	isClosed?: () => boolean;
+}
+
+export interface MemoEditorOptions {
+	host: RichEditorHost;
+	editorWrapEl: HTMLElement;
+	toolsEl: HTMLElement;
+	textareaClass: string;
+	previewClass: string;
+	previewToggleClass: string;
+	placeholder: string;
+	emptyPreviewText: string;
+	sourcePath: string;
+	getValue: () => string;
+	setValue: (value: string) => void;
+	getPreview: () => boolean;
+	setPreview: (preview: boolean) => void;
+	onAfterFullscreenSave?: (value: string) => void;
+	resolveLiveTextarea?: () => HTMLTextAreaElement | null;
+	resolveLivePreview?: () => HTMLElement | null;
+}
+
+export interface MountedMemoEditor {
+	textareaEl: HTMLTextAreaElement;
+	previewEl: HTMLElement;
+	selectionToolbarEl: HTMLElement;
+	renderPreviewState: () => Promise<void>;
+	exitPreview: () => void;
+	autosize: () => void;
+	dismissCompletion: (target: Element | null) => boolean;
+}
+
+const previewOwners = new WeakMap<HTMLElement, { owner: Component; parent: Component }>();
+
+function clearOwnedMarkdownPreview(element: HTMLElement): void {
+	const previous = previewOwners.get(element);
+	if (previous) previous.parent.removeChild(previous.owner);
+	previewOwners.delete(element);
+	element.empty();
+}
+
+async function renderOwnedMarkdownPreview(
+	host: RichEditorHost,
+	element: HTMLElement,
+	content: string,
+	sourcePath: string,
+): Promise<void> {
+	if (host.isClosed?.() || !element.isConnected) return;
+	clearOwnedMarkdownPreview(element);
+	const owner = new Component();
+	host.owner.addChild(owner);
+	const container = element.createDiv();
+	previewOwners.set(element, { owner, parent: host.owner });
+	owner.register(() => {
+		container.remove();
+		previewOwners.delete(element);
+	});
+	await MarkdownRenderer.render(host.app, content, container, sourcePath, owner);
+}
+
+/**
+ * Deep unified editor module shared by both the top Composer and Inline Card Editor.
+ * Owns textarea autosize, selection toolbar, Markdown formatting, attachment/voice tools,
+ * image paste, wikilink/tag completions, preview lifecycle, and mobile fullscreen modal.
+ */
+export function mountMemoEditor(options: MemoEditorOptions): MountedMemoEditor {
+	const { host, editorWrapEl, toolsEl, sourcePath } = options;
+
+	const textareaEl = editorWrapEl.createEl("textarea", {
+		cls: options.textareaClass,
+		attr: { placeholder: options.placeholder },
+	});
+	const previewEl = editorWrapEl.createDiv({ cls: `${options.previewClass} markdown-rendered` });
+	const wikilinkSuggestEl = editorWrapEl.createDiv({ cls: "memos-wikilink-suggest", attr: { hidden: "hidden" } });
+	const tagSuggestEl = editorWrapEl.createDiv({ cls: "memos-wikilink-suggest memos-tag-suggest", attr: { hidden: "hidden" } });
+	const selectionToolbarEl = editorWrapEl.createDiv({ cls: "memos-selection-toolbar" });
+
+	const renderPreviewContent = async (targetPreviewEl: HTMLElement): Promise<void> => {
+		clearOwnedMarkdownPreview(targetPreviewEl);
+		const value = options.getValue();
+		if (!value.trim()) {
+			targetPreviewEl.createDiv({
+				cls: "memos-composer-preview-empty",
+				text: options.emptyPreviewText,
+			});
+			return;
+		}
+		await renderOwnedMarkdownPreview(host, targetPreviewEl, value, sourcePath);
+	};
+
+	const notifyValueChange = (nextValue: string): void => {
+		options.setValue(nextValue);
+		autosizeTextarea(textareaEl, host.getScrollContainer());
+		if (options.getPreview()) {
+			void renderPreviewContent(previewEl);
+		}
+	};
+
+	const applyEdit = (edit: TextEditResult): void => {
+		textareaEl.focus();
+		textareaEl.setSelectionRange(edit.insertStart, edit.insertEnd);
+		insertTextAtCaret(textareaEl, edit.replacement);
+		textareaEl.setSelectionRange(edit.nextStart, edit.nextEnd);
+	};
+
+	const insertText = (text: string): void => {
+		textareaEl.focus();
+		textareaEl.setSelectionRange(
+			textareaEl.selectionStart ?? textareaEl.value.length,
+			textareaEl.selectionEnd ?? textareaEl.value.length,
+		);
+		insertTextAtCaret(textareaEl, text);
+	};
+
+	// Floating selection toolbar
+	for (const { icon, labelKey, prefix, suffix } of SELECTION_ACTIONS) {
+		const btn = selectionToolbarEl.createEl("button", {
+			cls: "memos-selection-toolbar-button",
+			attr: { type: "button", "aria-label": t(labelKey) },
+		});
+		setIcon(btn, icon);
+		btn.dataset.prefix = prefix;
+		btn.dataset.suffix = suffix;
+		btn.addEventListener("mousedown", (event) => {
+			event.preventDefault();
+			const start = textareaEl.selectionStart ?? 0;
+			const end = textareaEl.selectionEnd ?? 0;
+			applyEdit(toggleWrapText(textareaEl.value, start, end, prefix, suffix));
+			updateSelectionToolbar(selectionToolbarEl, textareaEl);
+		});
+	}
+	selectionToolbarEl.createDiv({ cls: "memos-selection-toolbar-divider" });
+	const clearBtn = selectionToolbarEl.createEl("button", {
+		cls: "memos-selection-toolbar-button memos-selection-toolbar-clear",
+		attr: { type: "button", "aria-label": t("view.clearFormat") },
+	});
+	setIcon(clearBtn, "eraser");
+	clearBtn.addEventListener("mousedown", (event) => {
+		event.preventDefault();
+		const start = textareaEl.selectionStart ?? 0;
+		const end = textareaEl.selectionEnd ?? 0;
+		const edit = clearWrapFormatting(textareaEl.value, start, end);
+		if (edit) applyEdit(edit);
+		updateSelectionToolbar(selectionToolbarEl, textareaEl);
+	});
+
+	const syncToolbar = (): void => {
+		updateSelectionToolbar(selectionToolbarEl, textareaEl);
+	};
+	textareaEl.addEventListener("select", syncToolbar);
+	textareaEl.addEventListener("mouseup", () => { host.scheduleTimeout(syncToolbar, 10); });
+	textareaEl.addEventListener("keyup", syncToolbar);
+	textareaEl.addEventListener("blur", () => { selectionToolbarEl.removeClass("is-visible"); });
+
+	textareaEl.value = options.getValue();
+
+	textareaEl.addEventListener("input", () => {
+		notifyValueChange(textareaEl.value);
+	});
+	textareaEl.addEventListener("paste", (event) => {
+		void handleImagePaste(host, event, textareaEl, sourcePath);
+	});
+
+	const renderPreviewState = async (): Promise<void> => {
+		if (options.getPreview()) {
+			textareaEl.addClass("is-hidden");
+			selectionToolbarEl.addClass("is-hidden");
+			previewEl.addClass("is-visible");
+			await renderPreviewContent(previewEl);
+		} else {
+			textareaEl.removeClass("is-hidden");
+			selectionToolbarEl.removeClass("is-hidden");
+			previewEl.removeClass("is-visible");
+			clearOwnedMarkdownPreview(previewEl);
+			autosizeTextarea(textareaEl, host.getScrollContainer());
+		}
+	};
+
+	const setPreviewButtonVisual = (active: boolean): void => {
+		const btn = toolsEl.querySelector(`.${options.previewToggleClass}`);
+		if (btn instanceof HTMLElement) {
+			setIcon(btn, active ? "pencil" : "eye");
+			btn.toggleClass("is-active", active);
+		}
+	};
+
+	const exitPreview = (): void => {
+		if (!options.getPreview()) return;
+		options.setPreview(false);
+		setPreviewButtonVisual(false);
+		textareaEl.removeClass("is-hidden");
+		selectionToolbarEl.removeClass("is-hidden");
+		previewEl.removeClass("is-visible");
+		clearOwnedMarkdownPreview(previewEl);
+	};
+
+	previewEl.addEventListener("dblclick", () => {
+		if (!options.getPreview()) return;
+		exitPreview();
+		autosizeTextarea(textareaEl, host.getScrollContainer());
+		textareaEl.focus();
+	});
+
+	// Formatting + media + preview + fullscreen tools
+	const addTool = (icon: string, label: string, onClick: () => void): HTMLButtonElement => {
+		const btn = toolsEl.createEl("button", {
+			cls: "memos-tool-button",
+			attr: { "aria-label": label, type: "button" },
+		});
+		setIcon(btn, icon);
+		btn.addEventListener("click", onClick);
+		return btn;
+	};
+	const addDivider = (): void => {
+		toolsEl.createDiv({ cls: "memos-tool-divider" });
+	};
+
+	addTool("square-check", t("view.insertTaskList"), () => {
+		applyEdit(toggleLinePrefixText(textareaEl.value, textareaEl.selectionStart ?? 0, textareaEl.selectionEnd ?? 0, "- [ ] "));
+	});
+	addTool("list", t("view.insertBulletList"), () => {
+		applyEdit(toggleLinePrefixText(textareaEl.value, textareaEl.selectionStart ?? 0, textareaEl.selectionEnd ?? 0, "- "));
+	});
+	addTool("list-ordered", t("view.insertNumberedList"), () => {
+		applyEdit(toggleOrderedListText(textareaEl.value, textareaEl.selectionStart ?? 0, textareaEl.selectionEnd ?? 0));
+	});
+	addDivider();
+	addTool("image", t("view.insertImage"), () => {
+		new AttachmentPickerModal(host.app, sourcePath, host.getImageEmbedStyle(), (markdownLink) => {
+			insertText(markdownLink);
+		}).open();
+	});
+	mountVoiceToolButton(host, toolsEl, sourcePath, insertText);
+
+	addDivider();
+	const previewBtn = addTool(options.getPreview() ? "pencil" : "eye", t("view.togglePreview"), () => {
+		const next = !options.getPreview();
+		options.setPreview(next);
+		setPreviewButtonVisual(next);
+		void renderPreviewState();
+	});
+	previewBtn.addClass(options.previewToggleClass);
+	previewBtn.toggleClass("is-active", options.getPreview());
+
+	if (Platform?.isPhone) {
+		addDivider();
+		addTool("maximize", t("view.expandEditor"), () => {
+			new MemosFullscreenEditorModal(host.app, options.getValue(), (value) => {
+				options.setValue(value);
+				const liveTextarea = options.resolveLiveTextarea?.() ?? (textareaEl.isConnected ? textareaEl : null);
+				if (liveTextarea) {
+					liveTextarea.value = value;
+					autosizeTextarea(liveTextarea, host.getScrollContainer());
+				}
+				options.onAfterFullscreenSave?.(value);
+				const livePreview = options.resolveLivePreview?.() ?? (previewEl.isConnected ? previewEl : null);
+				if (options.getPreview() && livePreview) {
+					void renderPreviewContent(livePreview);
+				}
+			}).open();
+		});
+	}
+
+	// CompletionPanel wiring
+	const controller = new CompletionPanel(
+		textareaEl,
+		[
+			wikilinkSource({
+				app: host.app,
+				input: textareaEl,
+				panel: wikilinkSuggestEl,
+				sourcePath,
+				onChange: notifyValueChange,
+				ensureBlockId: host.ensureBlockId,
+				onBlockError: host.onBlockError,
+			}),
+			tagSource(textareaEl, tagSuggestEl, host.getSuggestionTags, notifyValueChange),
+		],
+		host.placement,
+	);
+	let destroyed = false;
+	host.owner.register(() => {
+		destroyed = true;
+		controller.destroy();
+	});
+
+	return {
+		textareaEl,
+		previewEl,
+		selectionToolbarEl,
+		renderPreviewState,
+		exitPreview,
+		autosize: () => autosizeTextarea(textareaEl, host.getScrollContainer()),
+		dismissCompletion: (target: Element | null) => (!destroyed ? controller.dismiss(target) : false),
+	};
+}
+
+function updateSelectionToolbar(toolbarEl: HTMLElement, textareaEl: HTMLTextAreaElement): void {
+	const start = textareaEl.selectionStart ?? 0;
+	const end = textareaEl.selectionEnd ?? 0;
+	if (start === end || document.activeElement !== textareaEl) {
+		toolbarEl.removeClass("is-visible");
+		return;
+	}
+	const caretOffset = measureTextareaCaretOffset(textareaEl);
+	const toolbarHeight = 36;
+	const gap = 6;
+	const rawTop = caretOffset.top - toolbarHeight - gap;
+	const top = rawTop < 0 ? caretOffset.top + caretOffset.lineHeight + gap : rawTop;
+	toolbarEl.addClass("is-visible");
+	const toolbarWidth = toolbarEl.offsetWidth || 250;
+	const maxLeft = Math.max(0, textareaEl.clientWidth - toolbarWidth);
+	const left = Math.min(Math.max(0, caretOffset.left), maxLeft);
+	toolbarEl.style.top = `${top}px`;
+	toolbarEl.style.left = `${left}px`;
+
+	const value = textareaEl.value;
+	const buttons = toolbarEl.querySelectorAll<HTMLButtonElement>(".memos-selection-toolbar-button:not(.memos-selection-toolbar-clear)");
+	for (let i = 0; i < buttons.length; i++) {
+		const btn = buttons.item(i);
+		if (!btn) continue;
+		const prefix = btn.dataset.prefix ?? "";
+		const suffix = btn.dataset.suffix ?? "";
+		btn.toggleClass("is-active", isSelectionFormatted(value, start, end, prefix, suffix));
+	}
+}
+
+function mountVoiceToolButton(
+	host: RichEditorHost,
+	parentEl: HTMLElement,
+	sourcePath: string,
+	onInsert: (markdownLink: string) => void,
+): void {
+	const buttonEl = parentEl.createEl("button", {
+		cls: "memos-tool-button",
+		attr: { "aria-label": t("view.recordVoice"), type: "button" },
+	});
+	setIcon(buttonEl, "mic");
+	let busy = false;
+
+	const resetButton = (): void => {
+		setIcon(buttonEl, "mic");
+		buttonEl.removeClass("is-recording");
+		buttonEl.setAttribute("aria-label", t("view.recordVoice"));
+	};
+
+	const tick = (): void => {
+		if (!host.voiceRecorder.isRecording) return;
+		const seconds = Math.floor(host.voiceRecorder.elapsedMs / 1000);
+		buttonEl.setAttribute(
+			"aria-label",
+			`${t("view.stopRecording")} ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`,
+		);
+		host.scheduleTimeout(tick, 500);
+	};
+
+	buttonEl.addEventListener("click", () => {
+		void (async () => {
+			if (busy) return;
+			busy = true;
+			try {
+				if (host.voiceRecorder.isRecording) {
+					const recording = await host.voiceRecorder.stop();
+					if (recording) {
+						try {
+							const filename = `Voice recording ${createLocalTimestampForFileName(new Date())}.${recording.ext}`;
+							const attachmentPath = await host.app.fileManager.getAvailablePathForAttachment(filename, sourcePath);
+							const file = await host.app.vault.createBinary(attachmentPath, recording.buffer);
+							onInsert(buildAttachmentEmbedLink(file, sourcePath, host.getImageEmbedStyle()));
+							new Notice(t("notices.voiceSaved"));
+						} catch (error) {
+							console.error("Failed to save voice recording", error);
+							new Notice(t("notices.voiceSaveFailed"));
+						}
+					}
+					resetButton();
+				} else {
+					await host.voiceRecorder.start();
+					setIcon(buttonEl, "square");
+					buttonEl.addClass("is-recording");
+					buttonEl.setAttribute("aria-label", t("view.stopRecording"));
+					tick();
+				}
+			} catch (error) {
+				if (error instanceof DOMException && error.name === "NotAllowedError") {
+					new Notice(t("notices.voiceMicDenied"));
+				} else {
+					new Notice(t("notices.voiceUnsupported"));
+				}
+				resetButton();
+			} finally {
+				busy = false;
+			}
+		})();
+	});
+}
+
+async function handleImagePaste(
+	host: RichEditorHost,
+	event: ClipboardEvent,
+	textareaEl: HTMLTextAreaElement,
+	sourcePath: string,
+): Promise<void> {
+	const items = event.clipboardData?.items;
+	if (!items?.length) return;
+	let imageFile: File | null = null;
+	for (let i = 0; i < items.length; i++) {
+		const item = items[i];
+		if (item?.type.startsWith("image/")) {
+			const file = item.getAsFile();
+			if (file) {
+				imageFile = file;
+				break;
+			}
+		}
+	}
+	if (!imageFile) return;
+
+	event.preventDefault();
+	const selectionStart = textareaEl.selectionStart ?? textareaEl.value.length;
+	const selectionEnd = textareaEl.selectionEnd ?? textareaEl.value.length;
+	const currentValue = textareaEl.value;
+	try {
+		const ext = MIME_TO_EXTENSION[imageFile.type] ?? "png";
+		const filename = `Pasted image ${createLocalTimestampForFileName(new Date())}.${ext}`;
+		const attachmentPath = await host.app.fileManager.getAvailablePathForAttachment(filename, sourcePath);
+		const attachmentFile: TFile = await host.app.vault.createBinary(attachmentPath, await imageFile.arrayBuffer());
+		const markdownLink = buildAttachmentEmbedLink(attachmentFile, sourcePath, host.getImageEmbedStyle());
+		const nextValue = `${currentValue.slice(0, selectionStart)}${markdownLink}${currentValue.slice(selectionEnd)}`;
+		textareaEl.value = nextValue;
+		textareaEl.focus();
+		const nextCursor = selectionStart + markdownLink.length;
+		textareaEl.setSelectionRange(nextCursor, nextCursor);
+		textareaEl.dispatchEvent(new Event("input", { bubbles: true }));
+		new Notice(t("notices.imageSaved"));
+	} catch (error) {
+		console.error("Failed to save pasted image", error);
+		new Notice(t("notices.imageSaveFailed"));
+	}
+}

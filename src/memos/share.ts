@@ -284,8 +284,8 @@ class MemoShareModal extends Modal {
 		const horizontalPadding =
 			Number.parseFloat(wrapStyle.paddingLeft) +
 			Number.parseFloat(wrapStyle.paddingRight);
-		const availableWidth = Math.max(320, this.previewWrapEl.clientWidth - horizontalPadding);
-		const scale = Math.min(1, Math.max(0.38, availableWidth / SHARE_CARD_WIDTH));
+		const availableWidth = Math.max(160, this.previewWrapEl.clientWidth - horizontalPadding);
+		const scale = Math.min(1, availableWidth / SHARE_CARD_WIDTH);
 		const cardEl = previewInnerEl.querySelector(".memos-share-card");
 		const cardHeight = cardEl instanceof HTMLElement ? cardEl.offsetHeight : 0;
 

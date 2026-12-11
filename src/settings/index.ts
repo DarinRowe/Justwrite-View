@@ -1,26 +1,17 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
 import type MemosViewPlugin from "../main";
-import type { MemosPluginSettings, StreamSourceMode } from "../types";
+import type { StreamSourceMode } from "../types";
 import { t } from "../i18n";
 import { normalizeBoundPath } from "../utils/path";
-import { DEFAULT_WECHAT_SETTINGS } from "../wechat/types";
 import { isNodeTransportAvailable } from "../wechat/http";
+import {
+	DEFAULT_SETTINGS,
+	normalizeTimestampFormat,
+	validateCaptureTimezone,
+	validateMemoFolder,
+} from "./settingsStore";
 
-export const DEFAULT_SETTINGS: MemosPluginSettings = {
-	boundFilePath: "",
-	displayName: "",
-	timestampFormat: "HH:mm",
-	captureTimezone: "",
-	memoFolder: "",
-	memoStoreMode: "daily",
-	memoStoreHeading: "",
-	memoReadMode: "all",
-	memoReadHeading: "",
-	defaultSourceMode: "memos",
-	shareTitle: "",
-	imageEmbedStyle: "wikilink",
-	wechat: { ...DEFAULT_WECHAT_SETTINGS },
-};
+export { DEFAULT_SETTINGS };
 
 export class MemosSettingTab extends PluginSettingTab {
 	plugin: MemosViewPlugin;
@@ -48,6 +39,7 @@ export class MemosSettingTab extends PluginSettingTab {
 					.onChange(async (value) => {
 						this.plugin.settings.displayName = value.trim();
 						await this.plugin.saveSettings();
+						this.plugin.updateMemosViewHeaders();
 						await this.plugin.refreshAllMemosViews();
 					}),
 			);
@@ -99,8 +91,8 @@ export class MemosSettingTab extends PluginSettingTab {
 			.setName(t("settings.memoFolder"))
 			.setDesc(t("settings.memoFolderDesc"))
 			.addText(text => text.setValue(this.plugin.settings.memoFolder).onChange(async value => {
-				const folder = value.trim().replace(/^\/+|\/+$/g, "");
-				if (folder.split("/").some(part => part === ".." || part === "." || part.startsWith(".")) || /[\\\r\n\0]/.test(folder)) return;
+				const folder = validateMemoFolder(value);
+				if (folder === null) return;
 				this.plugin.settings.memoFolder = folder;
 				await this.plugin.saveSettings();
 				await this.plugin.refreshAllMemosViews();
@@ -112,16 +104,15 @@ export class MemosSettingTab extends PluginSettingTab {
 			.addText((text) => {
 				text.setValue(this.plugin.settings.captureTimezone);
 				text.inputEl.addEventListener("change", () => {
-					const zone = text.getValue().trim();
-					try {
-						if (zone) new Intl.DateTimeFormat("en", { timeZone: zone }).format(new Date());
-						text.inputEl.setCustomValidity("");
-						this.plugin.settings.captureTimezone = zone;
-						void this.plugin.saveSettings();
-					} catch {
+					const zone = validateCaptureTimezone(text.getValue());
+					if (zone === null) {
 						text.inputEl.setCustomValidity(t("settings.captureTimezoneDesc"));
 						text.inputEl.reportValidity();
+						return;
 					}
+					text.inputEl.setCustomValidity("");
+					this.plugin.settings.captureTimezone = zone;
+					void this.plugin.saveSettings();
 				});
 			});
 
@@ -351,7 +342,7 @@ export class MemosSettingTab extends PluginSettingTab {
 	}
 
 	private buildDailyNotesPathDesc(): DocumentFragment {
-		const folder = this.plugin.getDailyNotesFolder();
+		const folder = this.plugin.entryStore.getDailyNotesFolder();
 		const text = folder
 			? t("settings.dailyNotesPathValue", folder)
 			: t("settings.dailyNotesPathEmpty");
@@ -362,9 +353,4 @@ export class MemosSettingTab extends PluginSettingTab {
 		});
 		return frag;
 	}
-}
-
-function normalizeTimestampFormat(format: string): string {
-	const trimmed = format.trim();
-	return trimmed || "HH:mm";
 }

@@ -1,17 +1,24 @@
-import { Component, MarkdownRenderer, Modal, Notice, setIcon } from "obsidian";
-import type { MemosView } from "../memosView";
+import { App, Component, MarkdownRenderer, Modal, Notice, setIcon, type HoverParent } from "obsidian";
 import type { MemoEntry } from "../../../types";
 import { t } from "../../../i18n";
+import { bindRenderedInternalLinks } from "../renderedLinks";
+
+export interface MemosRandomWalkHost {
+	app: App;
+	hoverParent: HoverParent;
+	parentComponent: Component;
+	openSourceAtLine: (memo: MemoEntry) => Promise<void>;
+}
 
 export class MemosRandomWalkModal extends Modal {
-	private readonly view: MemosView;
+	private readonly host: MemosRandomWalkHost;
 	private readonly memos: MemoEntry[];
 	private renderOwner: Component | null = null;
 	private currentMemo: MemoEntry | null = null;
 
-	constructor(view: MemosView, memos: MemoEntry[]) {
-		super(view.app);
-		this.view = view;
+	constructor(host: MemosRandomWalkHost, memos: MemoEntry[]) {
+		super(host.app);
+		this.host = host;
 		this.memos = memos;
 	}
 
@@ -22,7 +29,7 @@ export class MemosRandomWalkModal extends Modal {
 	}
 
 	onClose(): void {
-		if (this.renderOwner) this.view.removeChild(this.renderOwner);
+		if (this.renderOwner) this.host.parentComponent.removeChild(this.renderOwner);
 		this.renderOwner = null;
 		this.contentEl.empty();
 		this.modalEl.removeClass("memos-random-walk-modal");
@@ -65,8 +72,8 @@ export class MemosRandomWalkModal extends Modal {
 		}
 
 		const memo = this.currentMemo;
-		if (this.renderOwner) this.view.removeChild(this.renderOwner);
-		const owner = this.renderOwner = this.view.addChild(new Component());
+		if (this.renderOwner) this.host.parentComponent.removeChild(this.renderOwner);
+		const owner = this.renderOwner = this.host.parentComponent.addChild(new Component());
 		this.contentEl.empty();
 
 		const shellEl = this.contentEl.createDiv({ cls: "memos-random-walk-shell" });
@@ -116,7 +123,7 @@ export class MemosRandomWalkModal extends Modal {
 		const bodyEl = shellEl.createDiv({ cls: "memos-random-walk-body markdown-rendered" });
 		await MarkdownRenderer.render(this.app, memo.content, bodyEl, memo.sourcePath, owner);
 		if (this.renderOwner !== owner || !bodyEl.isConnected) return;
-		this.view.bindRenderedInternalLinks(bodyEl, memo.sourcePath);
+		bindRenderedInternalLinks(this.app, this.host.hoverParent, bodyEl, memo.sourcePath);
 
 		const footerEl = shellEl.createDiv({ cls: "memos-random-walk-footer" });
 		const sourceInfoEl = footerEl.createDiv({ cls: "memos-random-walk-source" });
@@ -131,7 +138,7 @@ export class MemosRandomWalkModal extends Modal {
 	}
 
 	private async openSourceAndClose(memo: MemoEntry): Promise<void> {
-		await this.view.openMemoSourceAtLine(memo);
+		await this.host.openSourceAtLine(memo);
 		this.close();
 	}
 }

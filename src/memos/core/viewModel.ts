@@ -90,9 +90,9 @@ export function computeViewFilterCounts(memos: MemoEntry[], now = new Date()): V
 		if (memo.archivedAt || memo.deletedAt) continue;
 		if (memo.dayKey === today) counts.today++;
 		if (memo.dayKey >= firstDay && memo.dayKey <= lastDay) counts.week++;
-		if (hasTodo(memo.content)) counts.todo++;
+		if (hasTodoEntry(memo)) counts.todo++;
 		if (memo.tags.length > 0) counts.tagged++;
-		if (hasLink(memo.content)) counts["has-link"]++;
+		if (hasLinkEntry(memo)) counts["has-link"]++;
 		const mask = attachmentMask(memo);
 		if (mask !== 0) {
 			counts["has-attachment"]++;
@@ -203,7 +203,7 @@ function matchesStatusFilter(memo: MemoEntry, statusFilter: MemosStatusFilter): 
 function matchesViewFilter(memo: MemoEntry, viewFilter: MemosViewFilter): boolean {
 	switch (viewFilter) {
 		case "todo":
-			return hasTodo(memo.content);
+			return hasTodoEntry(memo);
 		case "tagged":
 			return memo.tags.length > 0;
 		case "has-attachment":
@@ -217,11 +217,25 @@ function matchesViewFilter(memo: MemoEntry, viewFilter: MemosViewFilter): boolea
 		case "has-file":
 			return (attachmentMask(memo) & Attachment.file) !== 0;
 		case "has-link":
-			return hasLink(memo.content);
+			return hasLinkEntry(memo);
 		case "none":
 		default:
 			return true;
 	}
+}
+
+// Entries are immutable snapshots; weak keys release derived flags with their source.
+const todoFlags = new WeakMap<MemoEntry, boolean>();
+const linkFlags = new WeakMap<MemoEntry, boolean>();
+function hasTodoEntry(memo: MemoEntry): boolean {
+	let value = todoFlags.get(memo);
+	if (value === undefined) { value = hasTodo(memo.content); todoFlags.set(memo, value); }
+	return value;
+}
+function hasLinkEntry(memo: MemoEntry): boolean {
+	let value = linkFlags.get(memo);
+	if (value === undefined) { value = hasLink(memo.content); linkFlags.set(memo, value); }
+	return value;
 }
 
 function hasTodo(content: string): boolean {
@@ -234,9 +248,31 @@ function hasLink(content: string): boolean {
 		|| (content.includes("://") && /https?:\/\/\S+/i.test(content));
 }
 
-const ATTACHMENT_IMAGE_EXT = /\.(png|jpe?g|gif|svg|webp|bmp|ico|avif)(?=[?#]|$)/i;
-const ATTACHMENT_AUDIO_EXT = /\.(mp3|wav|ogg|m4a|flac|aac|opus)(?=[?#]|$)/i;
-const ATTACHMENT_VIDEO_EXT = /\.(mp4|webm|mov|mkv|avi|m4v)(?=[?#]|$)/i;
+export const IMAGE_ATTACHMENT_EXTENSIONS: ReadonlySet<string> = new Set([
+	"png", "jpg", "jpeg", "gif", "svg", "webp", "bmp", "ico", "avif",
+]);
+export const AUDIO_ATTACHMENT_EXTENSIONS: ReadonlySet<string> = new Set([
+	"mp3", "wav", "ogg", "m4a", "flac", "aac", "opus",
+]);
+export const VIDEO_ATTACHMENT_EXTENSIONS: ReadonlySet<string> = new Set([
+	"mp4", "webm", "mov", "mkv", "avi", "m4v",
+]);
+
+export type AttachmentMediaKind = "image" | "audio" | "video" | "file";
+
+export function classifyAttachmentExtension(ext: string): AttachmentMediaKind {
+	const lower = ext.toLowerCase();
+	if (IMAGE_ATTACHMENT_EXTENSIONS.has(lower)) return "image";
+	if (AUDIO_ATTACHMENT_EXTENSIONS.has(lower)) return "audio";
+	if (VIDEO_ATTACHMENT_EXTENSIONS.has(lower)) return "video";
+	return "file";
+}
+
+function extractTargetExtension(target: string): string {
+	const clean = target.split(/[?#]/, 1)[0] ?? "";
+	const dot = clean.lastIndexOf(".");
+	return dot >= 0 ? clean.slice(dot + 1) : "";
+}
 
 function* attachmentTargets(content: string): Generator<string> {
 	const embeds = /!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]|!\[[^\]]*\]\(([^)\s]+)(?:\s[^)]*)?\)/g;
@@ -259,9 +295,10 @@ function attachmentMask(memo: MemoEntry): number {
 	if (cached !== undefined) return cached;
 	let mask = 0;
 	for (const target of attachmentTargets(memo.content)) {
-		if (ATTACHMENT_IMAGE_EXT.test(target)) mask |= Attachment.image;
-		else if (ATTACHMENT_AUDIO_EXT.test(target)) mask |= Attachment.audio;
-		else if (ATTACHMENT_VIDEO_EXT.test(target)) mask |= Attachment.video;
+		const kind = classifyAttachmentExtension(extractTargetExtension(target));
+		if (kind === "image") mask |= Attachment.image;
+		else if (kind === "audio") mask |= Attachment.audio;
+		else if (kind === "video") mask |= Attachment.video;
 		else mask |= Attachment.file;
 	}
 	attachmentMasks.set(memo, mask);
@@ -274,21 +311,19 @@ function compareMemos(left: MemoEntry, right: MemoEntry, sortOrder: MemosSortOrd
 		return pinnedCompare;
 	}
 
-	const sameDayKindCompare = (): number => {
-		if (!left.dayKey || left.dayKey !== right.dayKey || left.kind === right.kind) return 0;
-		return left.kind === "journal" ? -1 : right.kind === "journal" ? 1 : 0;
-	};
+	const sameDayKindCompare = left.dayKey && left.dayKey === right.dayKey && left.kind !== right.kind
+		? (left.kind === "journal" ? -1 : right.kind === "journal" ? 1 : 0) : 0;
 
 	switch (sortOrder) {
 		case "created-asc":
-			return sameDayKindCompare() || left.createdAt - right.createdAt;
+			return sameDayKindCompare || left.createdAt - right.createdAt;
 		case "updated-desc":
-			return right.updatedAt - left.updatedAt || sameDayKindCompare() || right.createdAt - left.createdAt;
+			return right.updatedAt - left.updatedAt || sameDayKindCompare || right.createdAt - left.createdAt;
 		case "updated-asc":
-			return left.updatedAt - right.updatedAt || sameDayKindCompare() || left.createdAt - right.createdAt;
+			return left.updatedAt - right.updatedAt || sameDayKindCompare || left.createdAt - right.createdAt;
 		case "created-desc":
 		default:
-			return sameDayKindCompare() || right.createdAt - left.createdAt;
+			return sameDayKindCompare || right.createdAt - left.createdAt;
 	}
 }
 

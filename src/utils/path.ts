@@ -14,3 +14,8 @@ export function normalizeBoundPath(path: string | undefined): string {
 
 	return normalizePath(trimmed.replace(/\\/g, "/"));
 }
+
+/** Trim outer whitespace and leading/trailing slashes from a vault folder path. */
+export function normalizeFolderPath(folder: string | undefined): string {
+	return (folder ?? "").trim().replace(/^\/+|\/+$/g, "");
+}

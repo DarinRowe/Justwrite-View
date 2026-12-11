@@ -1,0 +1,95 @@
+{
+  "viewport": {
+    "width": 769,
+    "height": 693
+  },
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) obsidian/1.12.7 Chrome/142.0.7444.265 Electron/39.8.3 Safari/537.36",
+  "definition": "Visible tab click through Markdown completion and two consecutive animation frames; includes visible image settlement. Paint opportunity, not GPU presentation timestamp.",
+  "warmup": 4,
+  "samples": [
+    {
+      "mode": "memos",
+      "cards": 14,
+      "firstViewportMs": 41.6,
+      "firstPageMs": 41.6
+    },
+    {
+      "mode": "journal",
+      "cards": 50,
+      "firstViewportMs": 76.5,
+      "firstPageMs": 372.8
+    },
+    {
+      "mode": "memos",
+      "cards": 14,
+      "firstViewportMs": 43.3,
+      "firstPageMs": 43.3
+    },
+    {
+      "mode": "journal",
+      "cards": 50,
+      "firstViewportMs": 64.5,
+      "firstPageMs": 353.4
+    },
+    {
+      "mode": "memos",
+      "cards": 14,
+      "firstViewportMs": 42.4,
+      "firstPageMs": 42.4
+    },
+    {
+      "mode": "journal",
+      "cards": 50,
+      "firstViewportMs": 74.7,
+      "firstPageMs": 377.4
+    },
+    {
+      "mode": "memos",
+      "cards": 14,
+      "firstViewportMs": 44.4,
+      "firstPageMs": 44.4
+    },
+    {
+      "mode": "journal",
+      "cards": 50,
+      "firstViewportMs": 73.2,
+      "firstPageMs": 342.8
+    },
+    {
+      "mode": "memos",
+      "cards": 14,
+      "firstViewportMs": 47,
+      "firstPageMs": 47
+    },
+    {
+      "mode": "journal",
+      "cards": 50,
+      "firstViewportMs": 67.3,
+      "firstPageMs": 358
+    },
+    {
+      "mode": "memos",
+      "cards": 14,
+      "firstViewportMs": 45.2,
+      "firstPageMs": 45.2
+    },
+    {
+      "mode": "journal",
+      "cards": 50,
+      "firstViewportMs": 70.7,
+      "firstPageMs": 360.7
+    }
+  ],
+  "summary": [
+    {
+      "mode": "memos",
+      "firstViewportMs": 43.8,
+      "firstPageMs": 43.8
+    },
+    {
+      "mode": "journal",
+      "firstViewportMs": 72,
+      "firstPageMs": 359.4
+    }
+  ]
+}

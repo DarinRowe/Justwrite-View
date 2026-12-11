@@ -72,27 +72,45 @@ export function measureTextareaCaretOffset(
 	}
 }
 
+export interface CompletionPanelPlacement {
+	preferAbove?: () => boolean;
+	getBounds?: () => { top: number; bottom: number } | null;
+}
+
 /** 纯函数:根据光标位置计算建议面板的坐标 */
 function positionSuggestPanel(
 	textareaEl: HTMLTextAreaElement,
 	panelEl: HTMLElement,
 	width: number,
 	horizontalPadding: number,
+	placement?: CompletionPanelPlacement,
 ): void {
 	const caretOffset = measureTextareaCaretOffset(textareaEl);
 	const verticalGap = 8;
-	const maxPanelWidth = Math.min(width, Math.max(260, textareaEl.clientWidth - horizontalPadding * 2));
-	const panelWidth = Math.min(maxPanelWidth, textareaEl.clientWidth);
-	const maxLeft = Math.max(horizontalPadding, textareaEl.clientWidth - panelWidth);
-	const nextLeft = Math.min(Math.max(caretOffset.left, horizontalPadding), maxLeft);
-	const nextTop = Math.min(
-		Math.max(caretOffset.top + caretOffset.lineHeight + verticalGap, verticalGap),
-		Math.max(verticalGap, textareaEl.clientHeight - 16),
-	);
+	const availableWidth = Math.max(0, textareaEl.clientWidth - horizontalPadding * 2);
+	const panelWidth = availableWidth > 0 ? Math.min(width, availableWidth) : Math.min(width, textareaEl.clientWidth);
+	const maxLeft = Math.max(0, textareaEl.clientWidth - panelWidth);
+	const nextLeft = Math.min(Math.max(caretOffset.left, 0), maxLeft);
+	const preferAbove = Boolean(placement?.preferAbove?.());
+	const boundsRect = placement?.getBounds?.() ?? null;
+	const textareaRect = textareaEl.getBoundingClientRect?.();
+	const spaceBelow = boundsRect && textareaRect ? boundsRect.bottom - (textareaRect.top + caretOffset.top + caretOffset.lineHeight) : 300;
+	const spaceAbove = boundsRect && textareaRect ? (textareaRect.top + caretOffset.top) - boundsRect.top : 0;
+	const openAbove = preferAbove || (spaceBelow < 200 && spaceAbove > spaceBelow);
 
 	panelEl.style.width = `${panelWidth}px`;
 	panelEl.style.left = `${nextLeft}px`;
-	panelEl.style.top = `${nextTop}px`;
+	if (openAbove) {
+		panelEl.style.removeProperty?.("top");
+		panelEl.style.bottom = `${Math.max(verticalGap, textareaEl.clientHeight - caretOffset.top + verticalGap)}px`;
+	} else {
+		const nextTop = Math.min(
+			Math.max(caretOffset.top + caretOffset.lineHeight + verticalGap, verticalGap),
+			Math.max(verticalGap, textareaEl.clientHeight - 16),
+		);
+		panelEl.style.removeProperty?.("bottom");
+		panelEl.style.top = `${nextTop}px`;
+	}
 }
 
 export interface CompletionOption {
@@ -125,7 +143,11 @@ export class CompletionPanel {
 	private generation = 0;
 	private readonly listeners: (() => void)[] = [];
 
-	constructor(private readonly input: HTMLTextAreaElement, private readonly sources: CompletionSource[]) {
+	constructor(
+		private readonly input: HTMLTextAreaElement,
+		private readonly sources: CompletionSource[],
+		private readonly placement?: CompletionPanelPlacement,
+	) {
 		this.listen("compositionstart", () => {
 			this.compositionCommit = null;
 			this.composing = true;
@@ -218,7 +240,7 @@ export class CompletionPanel {
 		const sameRows = this.rowKeys.length === options.length
 			&& options.every((option, index) => option.rowKey === this.rowKeys[index]);
 		panel.removeAttribute("hidden");
-		positionSuggestPanel(this.input, panel, source.width, source.inset ?? 0);
+		positionSuggestPanel(this.input, panel, source.width, source.inset ?? 0, this.placement);
 		if (!sameRows || (!options.length && !panel.children.length)) {
 			panel.empty();
 			this.rowKeys = options.map(option => option.rowKey);

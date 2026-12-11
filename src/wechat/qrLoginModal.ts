@@ -7,6 +7,7 @@ import { Modal, Setting } from "obsidian";
 import qrcode from "qrcode-generator";
 import { isZhLocale } from "../i18n";
 import { fetchBotQrcode, pollQrcodeStatus } from "./ilink";
+import { abortableSleep } from "./transport";
 
 /** 用 qrcode-generator 把内容画到 canvas（替代 qrcode 包，体积缩小约 8 倍）。 */
 function drawQrToCanvas(canvas: HTMLCanvasElement, content: string, size = 220, margin = 2): void {
@@ -43,21 +44,7 @@ function tr(zh: string, en: string): string {
 	return isZhLocale() ? zh : en;
 }
 
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-	return new Promise((resolve) => {
-		if (signal.aborted) {
-			resolve();
-			return;
-		}
-		const timer = setTimeout(finish, ms);
-		function finish() {
-			clearTimeout(timer);
-			signal.removeEventListener("abort", finish);
-			resolve();
-		}
-		signal.addEventListener("abort", finish, { once: true });
-	});
-}
+const sleep = abortableSleep;
 
 export class WechatQrLoginModal extends Modal {
 	private readonly abort = new AbortController();

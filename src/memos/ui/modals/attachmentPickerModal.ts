@@ -1,8 +1,7 @@
 import { Modal, TFile, type App } from "obsidian";
 import { t } from "../../../i18n";
 import { buildAttachmentEmbedLink } from "../../../utils/embed";
-
-const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "bmp", "svg", "webp"]);
+import { IMAGE_ATTACHMENT_EXTENSIONS } from "../../core/viewModel";
 
 export class AttachmentPickerModal extends Modal {
 	private readonly onSelect: (markdownLink: string) => void;
@@ -62,10 +61,7 @@ export class AttachmentPickerModal extends Modal {
 	private collectAttachmentFiles(): TFile[] {
 		const files = this.app.vault.getFiles();
 		return files
-			.filter((file) => {
-				const ext = file.extension.toLowerCase();
-				return IMAGE_EXTENSIONS.has(ext);
-			})
+			.filter((file) => IMAGE_ATTACHMENT_EXTENSIONS.has(file.extension.toLowerCase()))
 			.sort((a, b) => b.stat.mtime - a.stat.mtime);
 	}
 
@@ -105,19 +101,12 @@ export class AttachmentPickerModal extends Modal {
 	}
 
 	private renderThumbnail(containerEl: HTMLElement, file: TFile): void {
-		const maxWidth = 120;
-		const maxHeight = 90;
-		const imgEl = containerEl.createEl("img", {
+		containerEl.createEl("img", {
 			attr: {
 				src: this.app.vault.getResourcePath(file),
 				alt: file.name,
 				loading: "lazy",
 			},
-		});
-		imgEl.addEventListener("load", () => {
-			const ratio = Math.min(maxWidth / imgEl.naturalWidth, maxHeight / imgEl.naturalHeight, 1);
-			imgEl.style.width = `${Math.round(imgEl.naturalWidth * ratio)}px`;
-			imgEl.style.height = `${Math.round(imgEl.naturalHeight * ratio)}px`;
 		});
 	}
 

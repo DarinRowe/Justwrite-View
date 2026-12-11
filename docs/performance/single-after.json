@@ -1,0 +1,56 @@
+{
+  "charactersPerJournal": 219084,
+  "syntheticJournals": 1,
+  "timings": [
+    {
+      "characters": 219084,
+      "synchronousMs": 94,
+      "settledMs": 94.8
+    },
+    {
+      "characters": 219084,
+      "synchronousMs": 80.3,
+      "settledMs": 81.2
+    },
+    {
+      "characters": 219084,
+      "synchronousMs": 75.9,
+      "settledMs": 93.5
+    },
+    {
+      "characters": 219084,
+      "synchronousMs": 75.3,
+      "settledMs": 93
+    }
+  ],
+  "samples": [
+    {
+      "search": false,
+      "firstViewportMs": 473.3,
+      "firstPageMs": 476.9,
+      "cards": 1,
+      "marks": 0
+    },
+    {
+      "search": false,
+      "firstViewportMs": 464.4,
+      "firstPageMs": 465.6,
+      "cards": 1,
+      "marks": 0
+    },
+    {
+      "search": true,
+      "firstViewportMs": 565.4,
+      "firstPageMs": 566.8,
+      "cards": 1,
+      "marks": 2000
+    },
+    {
+      "search": true,
+      "firstViewportMs": 580.8,
+      "firstPageMs": 582.6,
+      "cards": 1,
+      "marks": 2000
+    }
+  ]
+}

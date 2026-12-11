@@ -1,4 +1,3 @@
-import { TFile, type Vault } from "obsidian";
 import { documentHeadings } from "./parser";
 
 export type JournalConcept =
@@ -177,12 +176,12 @@ export function insertJournalEntry(
 	const normalized = raw.replace(/\r\n/g, "\n");
 	const lines = normalized ? normalized.split("\n") : [];
 
-	const h2Lines: Array<{ name: string; line: number }> = [];
+	const sectionBounds: Array<{ name: string; level: number; line: number }> = [];
 	for (const h of documentHeadings(normalized)) {
-		if (h.level === 2) h2Lines.push({ name: h.name, line: h.line });
+		if (h.level > 0 && h.level <= 2) sectionBounds.push({ name: h.name, level: h.level, line: h.line });
 	}
 	const targetHeading = heading.trimEnd();
-	const foundIndex = h2Lines.findIndex((h) => h.name === targetHeading);
+	const foundIndex = sectionBounds.findIndex((h) => h.level === 2 && h.name === targetHeading);
 
 	if (foundIndex === -1) {
 		if (lines.some((line) => line.trim() !== "")) {
@@ -193,8 +192,8 @@ export function insertJournalEntry(
 		}
 		lines.push(targetHeading, ...items);
 	} else {
-		const idx = h2Lines[foundIndex]!.line;
-		let end = h2Lines[foundIndex + 1]?.line ?? lines.length;
+		const idx = sectionBounds[foundIndex]!.line;
+		let end = sectionBounds[foundIndex + 1]?.line ?? lines.length;
 		while (end > idx + 1 && lines[end - 1]!.trim() === "") end--;
 		if (separator) {
 			const hasBody = end > idx + 1;
@@ -206,59 +205,4 @@ export function insertJournalEntry(
 
 	while (lines.length && lines[0]!.trim() === "") lines.shift();
 	return lines.join(eol);
-}
-
-// Share in-flight first file creation per vault so concurrent writes serialize cleanly.
-const creatingJournal = new WeakMap<Vault, Map<string, Promise<TFile>>>();
-
-export async function captureJournalEntry(
-	vault: Vault,
-	path: string,
-	heading: string,
-	items: string[],
-	separator: boolean,
-	template: () => Promise<string>,
-): Promise<void> {
-	const append = (raw: string): string => insertJournalEntry(raw, heading, items, separator);
-	const existing = vault.getAbstractFileByPath(path);
-	if (existing instanceof TFile) {
-		await vault.process(existing, append);
-		return;
-	}
-
-	let pending = creatingJournal.get(vault);
-	if (!pending) creatingJournal.set(vault, pending = new Map<string, Promise<TFile>>());
-	const first = pending.get(path);
-	if (first) {
-		await vault.process(await first, append);
-		return;
-	}
-
-	const create = async (): Promise<TFile> => {
-		const parent = path.slice(0, Math.max(0, path.lastIndexOf("/")));
-		if (parent && !vault.getAbstractFileByPath(parent)) {
-			try {
-				await vault.createFolder(parent);
-			} catch (error) {
-				if (!vault.getAbstractFileByPath(parent)) throw error;
-			}
-		}
-		const initial = append(await template());
-		try {
-			return await vault.create(path, initial);
-		} catch (error) {
-			const winner = vault.getAbstractFileByPath(path);
-			if (!(winner instanceof TFile)) throw error;
-			await vault.process(winner, append);
-			return winner;
-		}
-	};
-
-	const task = create();
-	pending.set(path, task);
-	try {
-		await task;
-	} finally {
-		pending.delete(path);
-	}
 }

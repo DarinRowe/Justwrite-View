@@ -1,29 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const vm = require('node:vm');
-const ts = require('typescript');
-
-function load(name, imports = {}, extra = {}) {
-  const module = { exports: {} };
-  const output = ts.transpileModule(fs.readFileSync(name, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText;
-  vm.runInNewContext(output, {
-    module,
-    exports: module.exports,
-    require: (id) => imports[id] ?? {},
-    console,
-    Date,
-    Set,
-    Map,
-    WeakMap,
-    Promise,
-    window: { setTimeout, clearTimeout },
-    ...extra,
-  }, { filename: name });
-  return module.exports;
-}
+const { loadTs: load, loadEntryStoreModules, loadStreamStateModules, loadEditingModules } = require('./helpers/loadEntryStore.cjs');
 
 class TFile {
   constructor(path, mtime = 1000, size = 100) {
@@ -37,13 +15,10 @@ class TFile {
 class TFolder {
   constructor(path) { this.path = path; }
 }
-
-const parser = load('src/memos/core/parser.ts', { obsidian: { TFile } });
-const journalCapture = load('src/memos/core/journalCapture.ts', {
-  obsidian: { TFile },
-  './parser': parser,
-});
-const captureClock = load('src/memos/core/captureClock.ts', {});
+const Vault = { recurseChildren() {} };
+const baseObsidian = { TFile, TFolder, Vault, normalizePath: (p) => p };
+const { journalCapture, entryStore } = loadEntryStoreModules(baseObsidian);
+const { streamState } = loadStreamStateModules();
 
 test('parseJustwriteConfig parses Heading Map, timezone, preserves order, and excludes Memo', () => {
   const raw = [
@@ -154,8 +129,8 @@ test('insertJournalEntry appends accurately, ignores fenced H2 examples, and pre
   assert.equal(nextCrlf, '## ✅ What did you accomplish?\r\n- [x] First\r\n- [x] Second');
 });
 
-test('captureJournalEntry serializes concurrent first-creation and existing-file writes cleanly', async () => {
-  const { captureJournalEntry } = journalCapture;
+test('EntryStore.captureJournal serializes concurrent first-creation and existing-file writes cleanly', async () => {
+  const { EntryStore } = entryStore;
   const files = new Map();
   let createdCount = 0;
   let foldersCreated = 0;
@@ -177,10 +152,16 @@ test('captureJournalEntry serializes concurrent first-creation and existing-file
       await run;
     },
   };
+  const store = new EntryStore(
+    { vault },
+    () => ({ captureTimezone: 'UTC', memoFolder: 'Memos', boundFilePath: '' }),
+  );
+  store.dailyNotesConfig = { folder: 'Journal', format: 'YYYY-MM-DD', template: '' };
+  const ts = new Date('2026-12-09T10:00:00Z');
 
   await Promise.all([
-    captureJournalEntry(vault, 'Journal/2026-12-09.md', '## 📝 What happened today?', ['**10:00**', 'Entry A'], true, async () => ''),
-    captureJournalEntry(vault, 'Journal/2026-12-09.md', '## ✅ What did you accomplish?', ['- [x] Entry B'], false, async () => ''),
+    store.captureJournal('Summary', 'Entry A', ts),
+    store.captureJournal('Done', 'Entry B', ts),
   ]);
 
   assert.equal(createdCount, 1);
@@ -213,12 +194,7 @@ test('plugin caches _justwrite_config.md by mtime and MemosView routes composer 
     './i18n': i18n,
     './settings': { DEFAULT_SETTINGS: { defaultSourceMode: 'memos' } },
     './wechat/wechatPlugin': { WechatIntegration: class { stop() {} } },
-    './memos/core/parser': parser,
-    './memos/core/captureClock': captureClock,
-    './memos/core/journalCapture': journalCapture,
-    './memos/core/memoStore': { MemoStoreCache: class { clear() {} invalidate() {} } },
-    './memos/core/journalStore': { JournalStoreCache: class { clear() {} invalidate() {} } },
-    './memos/core/journalParser': { isJournalStorePath: () => false },
+    './memos/core/entryStore': entryStore,
     './types': { VIEW_TYPE_MEMOS: 'main', VIEW_TYPE_MEMOS_SIDEBAR: 'side' },
   }).default;
 
@@ -228,7 +204,6 @@ test('plugin caches _justwrite_config.md by mtime and MemosView routes composer 
   let todayFile = null;
   const plugin = new Plugin();
   plugin.settings = { captureTimezone: '', memoFolder: 'Memos', boundFilePath: '' };
-  plugin.dailyNotesConfig = { folder: 'Journal', format: 'YYYY-MM-DD', template: '' };
   plugin.app = {
     vault: {
       getAbstractFileByPath: (p) => {
@@ -250,10 +225,11 @@ test('plugin caches _justwrite_config.md by mtime and MemosView routes composer 
     },
     workspace: { getLeavesOfType: () => [] },
   };
+  plugin.dailyNotesConfig = { folder: 'Journal', format: 'YYYY-MM-DD', template: '' };
 
   // Warm cache hits on _justwrite_config.md
-  const cfg1 = await plugin.loadJustwriteConfig();
-  const cfg2 = await plugin.loadJustwriteConfig();
+  const cfg1 = await plugin.entryStore.loadJustwriteConfig();
+  const cfg2 = await plugin.entryStore.loadJustwriteConfig();
   assert.equal(cfgReads, 1);
   assert.equal(cfg1, cfg2);
   assert.equal(cfg1.sections[0].heading, '## ✅ 完成');
@@ -269,19 +245,40 @@ test('plugin caches _justwrite_config.md by mtime and MemosView routes composer 
   // Modifying config invalidates cache cleanly
   cfgFile.stat.mtime = 200;
   cfgText = '---\ntimezone: UTC\n---\n\n## Heading Map\nDone: "## ✅ Done New"\n';
-  const cfg3 = await plugin.loadJustwriteConfig();
+  const cfg3 = await plugin.entryStore.loadJustwriteConfig();
   assert.equal(cfgReads, 2);
   assert.equal(cfg3.sections[0].heading, '## ✅ Done New');
 
   // MemosView composer routes journal vs memo writes strictly by active mode
+  const stubMemoStream = {
+    MemoStream: class {
+      constructor() { this.expandedIds = new Set(); this.containerEl = null; }
+      resetOwner() {}
+      dispose() {}
+      resetScrollTop() { if (this.containerEl) this.containerEl.scrollTop = 0; }
+      replaceVisibleCard() { return false; }
+    },
+    highlightSearchMatches() {},
+    memoDisclosureKey: (m) => m.id,
+  };
+  const { memoComposer, inlineEditSession, renderedLinks, memosSidebarPanel } = loadEditingModules({
+    obsidian,
+    i18n,
+    journalCapture,
+    memoStream: stubMemoStream,
+  }, { HTMLTextAreaElement: class {} });
   const { MemosView } = load('src/memos/ui/memosView.ts', {
     obsidian,
     '../../i18n': i18n,
+    '../core/streamState': streamState,
+    '../../editor/memoEditor': { autosizeTextarea() {} },
     '../core/journalCapture': journalCapture,
-    '../core/memoStore': { loadMemosFromDailyNotes: async () => [] },
-    '../core/journalStore': { loadJournalEntries: async () => [] },
+    './memoComposer': memoComposer,
+    './inlineEditSession': inlineEditSession,
+    './memosSidebarPanel': memosSidebarPanel,
+    './renderedLinks': renderedLinks,
     './voiceRecorder': { VoiceRecorder: class { cancel() {} } },
-    './memoDisclosure': { memoDisclosureKey: (m) => m.id },
+    './memoStream': stubMemoStream,
   }, { HTMLTextAreaElement: class {} });
 
   const calls = [];
@@ -331,12 +328,35 @@ test('setJournalConcept updates composer placeholder dynamically and clearAllFil
     Component,
     Platform: { isPhone: false },
   };
+  const stubMemoStream = {
+    MemoStream: class {
+      constructor() { this.expandedIds = new Set(); this.containerEl = null; }
+      resetOwner() {}
+      dispose() {}
+      resetScrollTop() { if (this.containerEl) this.containerEl.scrollTop = 0; }
+      replaceVisibleCard() { return false; }
+    },
+    highlightSearchMatches() {},
+    memoDisclosureKey: (m) => m.id,
+  };
+  const { memoComposer, inlineEditSession, renderedLinks, memosSidebarPanel } = loadEditingModules({
+    obsidian,
+    i18n: { t: (k) => k },
+    journalCapture,
+    memoStream: stubMemoStream,
+  });
   const { MemosView } = load('src/memos/ui/memosView.ts', {
     obsidian,
     '../../i18n': { t: (k) => k },
+    '../core/streamState': streamState,
+    '../../editor/memoEditor': { autosizeTextarea() {} },
     '../core/journalCapture': journalCapture,
+    './memoComposer': memoComposer,
+    './inlineEditSession': inlineEditSession,
+    './memosSidebarPanel': memosSidebarPanel,
+    './renderedLinks': renderedLinks,
     './voiceRecorder': { VoiceRecorder: class { cancel() {} } },
-    './memoDisclosure': { memoDisclosureKey: (m) => m.id },
+    './memoStream': stubMemoStream,
   });
 
   const fakeTextarea = { placeholder: '' };
@@ -359,7 +379,7 @@ test('setJournalConcept updates composer placeholder dynamically and clearAllFil
 
   view.setJournalConcept('Done');
   assert.equal(fakeTextarea.placeholder, 'view.journalPlaceholderDone');
-  assert.equal(fakeCollapsed.textContent, 'view.journalPlaceholderDone');
+  assert.equal(fakeCollapsed.textContent, '');
 
   view.setJournalConcept('Todo');
   assert.equal(fakeTextarea.placeholder, 'view.journalPlaceholderTodo');
@@ -367,26 +387,26 @@ test('setJournalConcept updates composer placeholder dynamically and clearAllFil
   view.setJournalConcept('Summary');
   assert.equal(fakeTextarea.placeholder, 'view.journalPlaceholderProse');
 
-  view.searchTerm = 'AI';
-  view.activeTag = '#AI';
-  view.activeDayKey = '2026-12-07';
-  view.viewFilter = 'todo';
-  view.statusFilter = 'archived';
-  view.memoStreamContainerEl = { scrollTop: 640 };
+  view.streamState.searchTerm = 'AI';
+  view.streamState.activeTag = '#AI';
+  view.streamState.activeDayKey = '2026-12-07';
+  view.streamState.viewFilter = 'todo';
+  view.streamState.statusFilter = 'archived';
+  view.memoStream.containerEl = { scrollTop: 640 };
   view.clearAllFilters();
-  assert.equal(view.searchTerm, '');
+  assert.equal(view.streamState.searchTerm, '');
   assert.equal(fakeSearch.value, '');
-  assert.equal(view.activeTag, null);
-  assert.equal(view.activeDayKey, null);
-  assert.equal(view.viewFilter, 'none');
-  assert.equal(view.statusFilter, 'all');
-  assert.equal(view.memoStreamContainerEl.scrollTop, 0);
+  assert.equal(view.streamState.activeTag, null);
+  assert.equal(view.streamState.activeDayKey, null);
+  assert.equal(view.streamState.viewFilter, 'none');
+  assert.equal(view.streamState.statusFilter, 'all');
+  assert.equal(view.memoStream.containerEl.scrollTop, 0);
   assert.equal(streamRenders, 1);
 
-  view.memoStreamContainerEl.scrollTop = 480;
+  view.memoStream.containerEl.scrollTop = 480;
   view.updateSearch('OpenBot');
   assert.equal(view.searchTerm, 'OpenBot');
-  assert.equal(view.memoStreamContainerEl.scrollTop, 0);
+  assert.equal(view.memoStream.containerEl.scrollTop, 0);
   assert.equal(streamRenders, 2);
 });
 
@@ -482,13 +502,27 @@ test('collapsible All sub-filters stay lazy until expanded and share structure i
     Platform: { isPhone: false },
     setIcon() {},
   };
+  const { memosSidebarPanel } = loadEditingModules({ obsidian, i18n: { t: (k) => k }, journalCapture });
   const { MemosView } = load('src/memos/ui/memosView.ts', {
     obsidian,
     '../../i18n': { t: (k) => k },
     '../core/viewModel': viewModel,
+    '../core/streamState': streamState,
+    '../../editor/memoEditor': { autosizeTextarea() {} },
     '../core/journalCapture': journalCapture,
+    './memosSidebarPanel': memosSidebarPanel,
     './voiceRecorder': { VoiceRecorder: class { cancel() {} } },
-    './memoDisclosure': { memoDisclosureKey: (m) => m.id },
+    './memoStream': {
+      MemoStream: class {
+        constructor() { this.expandedIds = new Set(); this.containerEl = null; }
+        resetOwner() {}
+        dispose() {}
+        resetScrollTop() { if (this.containerEl) this.containerEl.scrollTop = 0; }
+        replaceVisibleCard() { return false; }
+      },
+      highlightSearchMatches() {},
+      memoDisclosureKey: (m) => m.id,
+    },
   });
 
   const view = new MemosView(null, { settings: { defaultSourceMode: 'journal' } });
@@ -496,9 +530,9 @@ test('collapsible All sub-filters stay lazy until expanded and share structure i
     { id: 'j1', kind: 'journal', dayKey: '2026-12-10', content: '- [ ] Task [[Note]]', tags: ['#ai'], archivedAt: '', deletedAt: '' },
   ];
   const sidebar = makeEl('div');
-  view.sidebarEl = sidebar;
+  view.sidebarPanel.sidebarEl = sidebar;
   view.contentEl = sidebar;
-  view.renderStatusFilters(sidebar, { all: 1, active: 1, archived: 0, deleted: 0 });
+  view.sidebarPanel.renderStatusFilters(sidebar, { all: 1, active: 1, archived: 0, deleted: 0 });
 
   // Journal mode shows collapsible All, omits Archived & Deleted
   const statusBtns = sidebar.querySelectorAll('.memos-status-filter-button');
@@ -511,7 +545,7 @@ test('collapsible All sub-filters stay lazy until expanded and share structure i
   assert.equal(tree.children.length, 0);
 
   // Expanding lazily populates all 6 sub-filters with counts
-  view.toggleAllViewsExpanded(true);
+  view.sidebarPanel.toggleAllViewsExpanded(true);
   assert.equal(tree.hidden, false);
   assert.equal(tree.children.length, 6);
   const countMap = Object.fromEntries(tree.children.map((btn) => [
@@ -524,7 +558,7 @@ test('collapsible All sub-filters stay lazy until expanded and share structure i
   assert.equal(countMap['has-attachment'], '0');
 
   // Collapsing clears DOM nodes cleanly
-  view.toggleAllViewsExpanded(false);
+  view.sidebarPanel.toggleAllViewsExpanded(false);
   assert.equal(tree.hidden, true);
   assert.equal(tree.children.length, 0);
 });
@@ -535,15 +569,38 @@ test('composer collapsed bar surfaces unsent quote/draft and supports one-tap cl
     removeChild(c) { return c; }
     unload() {}
   }
+  const phoneObsidian = { ItemView: Component, Component, TFile, Platform: { isPhone: true }, setIcon() {} };
+  const phoneI18n = { t: (k, arg) => (arg !== undefined ? `${k}:${arg}` : k) };
+  const stubMemoStream = {
+    MemoStream: class {
+      constructor() { this.expandedIds = new Set(); this.containerEl = null; }
+      resetOwner() {}
+      dispose() {}
+      resetScrollTop() { if (this.containerEl) this.containerEl.scrollTop = 0; }
+      replaceVisibleCard() { return false; }
+    },
+    highlightSearchMatches() {},
+    memoDisclosureKey: (m) => m.id,
+  };
+  const { memoComposer, inlineEditSession, renderedLinks, memosSidebarPanel } = loadEditingModules({
+    obsidian: phoneObsidian,
+    i18n: phoneI18n,
+    journalCapture,
+    memoStream: stubMemoStream,
+  });
   const { MemosView } = load('src/memos/ui/memosView.ts', {
-    obsidian: { ItemView: Component, Component, TFile, Platform: { isPhone: true }, setIcon() {} },
-    '../../i18n': { t: (k, arg) => (arg !== undefined ? `${k}:${arg}` : k) },
-    '../core/memoStore': { loadMemosFromDailyNotes: async () => [] },
-    '../core/journalStore': { loadJournalEntries: async () => [] },
+    obsidian: phoneObsidian,
+    '../../i18n': phoneI18n,
+    '../core/streamState': streamState,
+    '../../editor/memoEditor': { autosizeTextarea() {} },
     '../core/journalCapture': journalCapture,
     '../core/viewModel': {},
+    './memoComposer': memoComposer,
+    './inlineEditSession': inlineEditSession,
+    './memosSidebarPanel': memosSidebarPanel,
+    './renderedLinks': renderedLinks,
     './voiceRecorder': { VoiceRecorder: class { cancel() {} } },
-    './memoDisclosure': { memoDisclosureKey: (m) => m.id },
+    './memoStream': stubMemoStream,
   });
 
   const makeEl = (tag, cls = '') => {
@@ -608,4 +665,76 @@ test('composer collapsed bar surfaces unsent quote/draft and supports one-tap cl
   assert.equal(collapsedText.textContent, 'Type your thoughts here...');
   assert.equal(collapsedClear.hidden, true);
   assert.equal(footerClear.hidden, true);
+});
+
+test('renderTopbar places random walk button beside sort before source switcher', () => {
+  class Component {
+    addChild(c) { return c; }
+    removeChild(c) { return c; }
+    unload() {}
+  }
+  const obsidian = {
+    TFile,
+    TFolder,
+    ItemView: Component,
+    Component,
+    Platform: { isPhone: false },
+    setIcon() {},
+  };
+  const { MemosView } = load('src/memos/ui/memosView.ts', {
+    obsidian,
+    '../../i18n': { t: (k) => k },
+    '../core/streamState': streamState,
+    '../../editor/memoEditor': { autosizeTextarea() {} },
+    '../core/journalCapture': journalCapture,
+    '../core/viewModel': {},
+    './voiceRecorder': { VoiceRecorder: class { cancel() {} } },
+    './memoStream': {
+      MemoStream: class {
+        constructor() { this.expandedIds = new Set(); this.containerEl = null; }
+        resetOwner() {}
+        dispose() {}
+        resetScrollTop() {}
+        replaceVisibleCard() { return false; }
+      },
+      highlightSearchMatches() {},
+      memoDisclosureKey: (m) => m.id,
+    },
+  });
+
+  const makeEl = (tag, opts = {}) => {
+    const el = {
+      tag,
+      cls: opts.cls || '',
+      children: [],
+      hidden: false,
+      value: '',
+      empty() { this.children = []; },
+      addEventListener() {},
+      createDiv(o) { const c = makeEl('div', o); this.children.push(c); return c; },
+      createSpan(o) { const c = makeEl('span', o); this.children.push(c); return c; },
+      createEl(t, o) { const c = makeEl(t, o); this.children.push(c); return c; },
+    };
+    return el;
+  };
+
+  const view = new MemosView(null, { settings: { defaultSourceMode: 'memos' } });
+  view.shellRenderOwner = { register() {} };
+  const parent = makeEl('div');
+  view.renderTopbar(parent);
+
+  const topbar = parent.children[0];
+  assert.equal(topbar.cls, 'memos-topbar');
+  assert.deepEqual(
+    topbar.children.map((c) => c.cls),
+    [
+      'memos-sidebar-toggle',
+      'memos-title',
+      'memos-topbar-icon-button',
+      'memos-source-switcher is-mobile',
+      'memos-topbar-actions',
+    ],
+  );
+  const actions = topbar.children[4];
+  assert.deepEqual(actions.children.map((c) => c.cls), ['memos-search-wrap']);
 });

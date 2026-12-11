@@ -150,32 +150,87 @@ function createHarness() {
     constructor(_app, textarea) { this.textarea = textarea; controllers.push(this); }
     destroy() { this.destroyed = true; }
   };
+  const memoStreamGlobals = {
+    ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
+    window,
+    document,
+    HTMLElement: Element,
+    HTMLTextAreaElement: Element,
+    setTimeout: window.setTimeout,
+    clearTimeout: window.clearTimeout,
+  };
+  const memoStreamMod = load('src/memos/ui/memoStream.ts', {
+    obsidian: { Component, setIcon() {} },
+    '../../i18n': { t: (key) => key, isZhLocale: () => false },
+  }, memoStreamGlobals);
+  const trackedMemoStream = {
+    ...memoStreamMod,
+    memoDisclosureKey: (memo) => { disclosureHashes++; return String(memo.createdAt); },
+    highlightSearchMatches() {},
+  };
+  const viewObsidian = {
+    ItemView: Component,
+    Component,
+    Platform: { isPhone: false },
+    setIcon() {},
+    MarkdownRenderer: { async render() { markdownCalls++; } },
+  };
+  const viewMemoEditor = {
+    autosizeTextarea() {},
+    lockEditorControls: () => () => {},
+    mountMemoEditor({ host, editorWrapEl }) {
+      const textareaEl = editorWrapEl.createEl('textarea');
+      const panel = new controllerMock(null, textareaEl);
+      host.owner.register(() => { panel.destroy(); });
+      return {
+        textareaEl,
+        previewEl: editorWrapEl.createDiv(),
+        selectionToolbarEl: editorWrapEl.createDiv(),
+        renderPreviewState: async () => {},
+        exitPreview() {},
+        autosize() {},
+        dismissCompletion: (target) => panel.dismiss?.(target) ?? false,
+      };
+    },
+  };
+  const viewI18n = { t: (key) => key };
+  const parser = load('src/memos/core/parser.ts', { obsidian: viewObsidian }, memoStreamGlobals);
+  const journalCapture = load('src/memos/core/journalCapture.ts', { './parser': parser }, memoStreamGlobals);
+  const memoComposer = load('src/memos/ui/memoComposer.ts', {
+    obsidian: viewObsidian,
+    '../../i18n': viewI18n,
+    '../core/journalCapture': journalCapture,
+    '../../editor/memoEditor': viewMemoEditor,
+  }, memoStreamGlobals);
+  const inlineEditSession = load('src/memos/ui/inlineEditSession.ts', {
+    obsidian: viewObsidian,
+    '../../i18n': viewI18n,
+    '../core/parser': parser,
+    '../../editor/memoEditor': viewMemoEditor,
+    './memoStream': trackedMemoStream,
+  }, memoStreamGlobals);
+  const renderedLinks = load('src/memos/ui/renderedLinks.ts', { '../../types': { VIEW_TYPE_MEMOS: 'memos-view' } }, memoStreamGlobals);
+  const memosSidebarPanel = load('src/memos/ui/memosSidebarPanel.ts', { obsidian: viewObsidian, '../../i18n': viewI18n }, memoStreamGlobals);
   const { MemosView } = load('src/memos/ui/memosView.ts', {
-    obsidian: {
-      ItemView: Component,
-      Component,
-      Platform: { isPhone: false },
-      setIcon() {},
-      MarkdownRenderer: { async render() { markdownCalls++; } },
-    },
-    '../../i18n': { t: (key) => key },
-    '../core/viewModel': load('src/memos/core/viewModel.ts', {}),
-    '../core/memoStore': {
-      loadMemosFromDailyNotes: () => new Promise((resolve) => pendingReads.push(resolve)),
-    },
-    '../../editor/wikilinkSuggest': { wikilinkSource() {} },
-    '../../editor/tagSuggest': { tagSource() {} },
-    '../../editor/completionPanel': { CompletionPanel: class extends controllerMock { constructor(textarea) { super(null, textarea); } } },
+    obsidian: viewObsidian,
+    '../../i18n': viewI18n,
+    '../core/streamState': (() => {
+      const viewModel = load('src/memos/core/viewModel.ts', {});
+      return load('src/memos/core/streamState.ts', { './viewModel': viewModel });
+    })(),
+    '../../editor/memoEditor': viewMemoEditor,
+    './memoComposer': memoComposer,
+    './inlineEditSession': inlineEditSession,
+    './memosSidebarPanel': memosSidebarPanel,
+    './renderedLinks': renderedLinks,
     './voiceRecorder': { VoiceRecorder: class { cancel() {} } },
-    './memoDisclosure': {
-      attachMemoDisclosure(_stream, _owner, _card, _content, _body, isExpanded) { isExpanded(); },
-      memoDisclosureKey: (memo) => { disclosureHashes++; return String(memo.createdAt); },
-    },
-  }, { ResizeObserver: class { observe() {} disconnect() {} }, window, document, HTMLElement: Element, HTMLTextAreaElement: Element, setTimeout: window.setTimeout, clearTimeout: window.clearTimeout });
+    './memoStream': trackedMemoStream,
+  }, memoStreamGlobals);
   return {
     document,
     controllers,
     pendingReads,
+    CompletionPanel: class extends controllerMock { constructor(textarea) { super(null, textarea); } },
     MemosView,
     get disclosureHashes() { return disclosureHashes; },
     get markdownCalls() { return markdownCalls; },
@@ -205,13 +260,11 @@ function fixture(count) {
 
 async function pagination() {
   const harness = createHarness();
-  const view = new harness.MemosView(null, { settings: {} });
-  view.memoStreamContainerEl = makeRoot();
-  view.forceCompactLayout = true;
+  const view = new harness.MemosView(null, { settings: {} }, { compact: true });
+  view.memoStream.containerEl = makeRoot();
   view.memos = fixture(150);
   view.bindRenderedInternalLinks = () => {};
   view.bindCardTagClick = () => {};
-  view.highlightSearchMatches = () => {};
   let copiedEntries = 0;
   const renderStream = view.renderMemoStream.bind(view);
   view.renderMemoStream = (parent, memos) => {
@@ -225,13 +278,13 @@ async function pagination() {
   view.renderFilteredMemoStream();
   await harness.drain();
   const initialMarkdownCalls = harness.markdownCalls;
-  view.memoStreamContainerEl.querySelector('.memos-load-more-button').emit('click');
+  view.memoStream.containerEl.querySelector('.memos-load-more-button').emit('click');
   await harness.drain();
   const markdownCallsAfterFirstMore = harness.markdownCalls;
-  assert.equal(view.memoStreamContainerEl.querySelectorAll(".memos-new-memo-hint").length, 1);
-  view.memoStreamContainerEl.querySelector('.memos-load-more-button').emit('click');
+  assert.equal(view.memoStream.containerEl.querySelectorAll(".memos-new-memo-hint").length, 1);
+  view.memoStream.containerEl.querySelector('.memos-load-more-button').emit('click');
   await harness.drain();
-  assert.equal(view.memoStreamContainerEl.querySelectorAll(".memos-new-memo-hint").length, 1);
+  assert.equal(view.memoStream.containerEl.querySelectorAll(".memos-new-memo-hint").length, 1);
   if (!verifyBaseline) {
     assert.equal(copiedEntries, 0);
     assert.equal(harness.disclosureHashes, 0);
@@ -240,34 +293,45 @@ async function pagination() {
     initialMarkdownCalls,
     markdownCallsAfterFirstMore,
     markdownCallsAfterSecondMore: harness.markdownCalls,
-    liveCards: view.memoStreamContainerEl.querySelectorAll('.memos-card').length,
-    scrollTopWrites: view.memoStreamContainerEl.scrollWrites,
+    liveCards: view.memoStream.containerEl.querySelectorAll('.memos-card').length,
+    scrollTopWrites: view.memoStream.containerEl.scrollWrites,
   };
 }
 
 async function refresh() {
   const harness = createHarness();
-  const view = new harness.MemosView(null, { getMemoFolder: () => 'Journal', settings: {} });
+  const view = new harness.MemosView(null, {
+    entryStore: { readEntries: () => new Promise((resolve) => harness.pendingReads.push(resolve)) },
+    settings: {},
+  }, { compact: true });
   view.contentEl = makeRoot();
-  view.forceCompactLayout = true;
   view.renderTopbar = () => {};
-  view.renderComposer = (parent) => {
+  const stubComposer = (parent, owner = view.shellRenderOwner) => {
     const textarea = parent.createEl('textarea');
-    const panel = parent.createDiv();
-    view.bindEditorCompletion(textarea, panel, parent.createDiv(), '', () => {});
+    const panel = new harness.CompletionPanel(textarea);
+    if (view.completionPanels) view.completionPanels.push(panel);
+    owner.register(() => {
+      panel.destroy();
+      if (view.completionPanels) {
+        const idx = view.completionPanels.indexOf(panel);
+        if (idx >= 0) view.completionPanels.splice(idx, 1);
+      }
+    });
     return textarea;
   };
-  view.createBackToTopButton = () => {};
-  view.bindMainInteractions = () => {};
-  view.updateStickyDayHead = () => {};
+  view.renderComposer = stubComposer;
+  if (view.composer) view.composer.render = stubComposer;
   let detachedStreamRenders = 0;
   view.renderMemoStream = (parent) => { if (!parent.isConnected) detachedStreamRenders++; };
 
+  const stickyUpdate = view.memoStream.updateStickyDayHead;
+  view.memoStream.updateStickyDayHead = () => { throw new Error('new shell must not force sticky geometry'); };
   const older = view.refresh();
   const newer = view.refresh();
   const newerMemos = fixture(2);
   harness.pendingReads[1](newerMemos);
   await newer;
+  view.memoStream.updateStickyDayHead = stickyUpdate;
   harness.pendingReads[0](fixture(1));
   await older;
   const latestSnapshotRetained = view.memos === newerMemos;
@@ -291,10 +355,12 @@ async function refresh() {
 
 async function partialRefreshRace() {
   const h = createHarness();
-  const view = new h.MemosView(null, { getMemoFolder: () => 'Memos', settings: {} });
-  view.forceCompactLayout = true;
+  const view = new h.MemosView(null, {
+    entryStore: { readEntries: () => new Promise((resolve) => h.pendingReads.push(resolve)) },
+    settings: {},
+  }, { compact: true });
   view.contentEl = makeRoot();
-  view.memoStreamContainerEl = makeRoot();
+  view.memoStream.containerEl = makeRoot();
   for (const method of ['refreshSidebarStatusCounts','refreshSidebarTagTree','refreshSidebarHeatmap','renderFilteredMemoStream']) view[method] = () => {};
   const older = view.refresh();
   const newer = view.refreshMemoStream();
@@ -309,41 +375,78 @@ async function partialRefreshRace() {
 function heatmap() {
   const harness = createHarness();
   const view = new harness.MemosView(null, { settings: {} });
-  for (let index = 0; index < 20; index++) view.populateHeatmapSection(makeRoot(), [], []);
+  for (let index = 0; index < 20; index++) {
+    if (view.sidebarPanel) view.sidebarPanel.populateHeatmapSection(makeRoot(), [], []);
+    else view.populateHeatmapSection(makeRoot(), [], []);
+  }
   return { popupsAfter20Populates: harness.document.body.querySelectorAll('.memos-heatmap-preview').length };
+}
+
+async function returnToInterruptedMode(completeFirstPage = false) {
+  const h = createHarness();
+  const v = new h.MemosView(null, {
+    settings: {},
+    entryStore: { readEntries: () => new Promise(resolve => h.pendingReads.push(resolve)) },
+  });
+  v.contentEl = makeRoot();
+  v.memoStream.containerEl = makeRoot();
+  v.state = {sourceMode: 'memos'};
+  v.memos = fixture(100);
+  v.renderTopbar = v.renderComposer = v.populateSidebar = () => {};
+  if (v.composer) v.composer.render = () => {};
+  if (v.sidebarPanel) v.sidebarPanel.mount = () => {};
+  v.bindRenderedInternalLinks = v.bindCardTagClick = () => {};
+  v.renderedSettingsKey = v.computeSettingsKey();
+  v.renderFilteredMemoStream();
+  if (completeFirstPage) await h.drain();
+  v.setSourceMode('journal');
+  v.setSourceMode('memos');
+  const snapshot = v.memos;
+  h.pendingReads[1](snapshot);
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  await h.drain();
+  assert.equal(v.memoStream.containerEl.querySelectorAll('.memos-card').length, 50,
+    'returning to the interrupted mode must finish its page');
+  v.memoStream.containerEl.querySelector('.memos-load-more-button').emit('click');
+  await h.drain();
+  assert.equal(v.memoStream.containerEl.querySelectorAll('.memos-card').length, 100);
+  h.pendingReads[0]([]);
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  assert.equal(v.memoStream.containerEl.querySelectorAll('.memos-card').length, 100);
 }
 
 async function main() {
   if (!verifyBaseline) {
     const h = createHarness();
     const v = new h.MemosView(null, {settings:{}});
-    v.memoStreamContainerEl = makeRoot();
-    v.memoStreamContainerEl.scrollTop = 40;
-    v.stickyDayHeadEl = makeRoot();
-    const label = v.stickyDayHeadEl.createSpan({cls:'memos-sticky-day-head-label'});
+    v.memoStream.containerEl = makeRoot();
+    v.memoStream.containerEl.scrollTop = 40;
+    v.memoStream.stickyDayHeadEl = makeRoot();
+    const label = v.memoStream.stickyDayHeadEl.createSpan({cls:'memos-sticky-day-head-label'});
     let reads = 0;
     let top = -2290;
-    v.dayHeads = Array.from({length:256}, (_, i) => ({
+    v.memoStream.dayHeads = Array.from({length:256}, (_, i) => ({
       textContent: String(i),
       getBoundingClientRect() { reads++; return {top: top + i*10}; },
     }));
-    v.updateStickyDayHead();
+    v.memoStream.updateStickyDayHead();
     assert.equal(label.textContent,'229');
     assert.ok(reads <= 9);
     top = 10;
-    v.updateStickyDayHead();
+    v.memoStream.updateStickyDayHead();
     assert.equal(label.textContent,'');
   }
   if (!verifyBaseline) {
     const h = createHarness();
     const v = new h.MemosView(null, {settings:{}});
-    v.memoStreamContainerEl = makeRoot();
+    v.memoStream.containerEl = makeRoot();
     v.memos = fixture(50);
     v.renderInlineMemoEditor = () => {};
-    v.bindRenderedInternalLinks = v.bindCardTagClick = v.highlightSearchMatches = () => {};
+    v.bindRenderedInternalLinks = v.bindCardTagClick = () => {};
     v.renderFilteredMemoStream();
     await h.drain();
-    const neighbor = v.renderedCards.get(v.memos[1]).card;
+    const cards = v.memoStream.containerEl.querySelectorAll('.memos-card');
+    const neighbor = cards[1];
     await v.beginInlineEditingMemo(v.memos[0]);
     assert.equal(h.markdownCalls,50);
     v.cancelInlineEditing();
@@ -352,6 +455,7 @@ async function main() {
     assert.ok(neighbor.isConnected);
   }
   if (!verifyBaseline) await partialRefreshRace();
+  if (!verifyBaseline) { await returnToInterruptedMode(); await returnToInterruptedMode(true); }
   const results = { pagination: await pagination(), refresh: await refresh(), heatmap: heatmap() };
   console.log(JSON.stringify(results, null, 2));
   if (!verifyBaseline) {

@@ -1,4 +1,3 @@
-import { TFile, type Vault } from "obsidian";
 import { documentHeadings, findHeadingSection, getNormalizedMemoBlockRanges, splitFrontmatter, yearlyHeadingDay } from "./parser";
 
 export type CaptureSection =
@@ -85,45 +84,4 @@ export function insertCapturedMemo(raw: string, payload: string, section: Captur
 	const leading = before && !before.endsWith("\n") ? eol : "";
 	const trailing = after ? (after.startsWith(eol) ? eol : eol + eol) : (section.mode === "yearly" || raw.endsWith("\n") ? eol : "");
 	return before + leading + block.replace(/\n/g, eol) + trailing + after;
-}
-
-// Vault.process handles existing files. Share an in-flight first creation among this vault's captures.
-const creating = new WeakMap<Vault, Map<string, Promise<TFile>>>();
-
-export async function captureMemo(vault: Vault, path: string, section: CaptureSection, payload: string, template: () => Promise<string>): Promise<void> {
-	const append = (raw: string) => insertCapturedMemo(raw, payload, section);
-	const existing = vault.getAbstractFileByPath(path);
-	if (existing instanceof TFile) {
-		await vault.process(existing, append);
-		return;
-	}
-
-	let pending = creating.get(vault);
-	if (!pending) creating.set(vault, pending = new Map<string, Promise<TFile>>());
-	const first = pending.get(path);
-	if (first) {
-		await vault.process(await first, append);
-		return;
-	}
-
-	const create = async (): Promise<TFile> => {
-		const parent = path.slice(0, Math.max(0, path.lastIndexOf("/")));
-		if (parent && !vault.getAbstractFileByPath(parent)) {
-			try { await vault.createFolder(parent); }
-			catch (error) { if (!vault.getAbstractFileByPath(parent)) throw error; }
-		}
-		const initial = append(await template());
-		try {
-			return await vault.create(path, initial);
-		} catch (error) {
-			const winner = vault.getAbstractFileByPath(path);
-			if (!(winner instanceof TFile)) throw error;
-			await vault.process(winner, append);
-			return winner;
-		}
-	};
-	const task = create();
-	pending.set(path, task);
-	try { await task; }
-	finally { pending.delete(path); }
 }

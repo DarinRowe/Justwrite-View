@@ -1,0 +1,19 @@
+{
+  "passed": true,
+  "scenarios": [
+    {
+      "completeFirstPage": false,
+      "before": 10,
+      "firstPage": 50,
+      "afterLoadMore": 100,
+      "elapsedMs": 496.5
+    },
+    {
+      "completeFirstPage": true,
+      "before": 50,
+      "firstPage": 50,
+      "afterLoadMore": 100,
+      "elapsedMs": 503.5
+    }
+  ]
+}

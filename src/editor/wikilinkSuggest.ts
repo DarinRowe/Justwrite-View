@@ -3,12 +3,32 @@ import {
 	type WikilinkContext,
 	type WikilinkSuggestion,
 	applyWikilinkSuggestion,
+	createBlockId,
 	expandEmptyAnchorToCurrentFile,
 	getWikilinkSuggestions,
 	parseWikilinkContext,
-} from "../memos/wikilink";
+} from "./wikilink";
 import type { CompletionOption, CompletionSource } from "./completionPanel";
 import { t } from "../i18n";
+
+export type BlockIdPersistResult =
+	| { status: "ok"; blockId: string }
+	| { status: "not_found" }
+	| { status: "out_of_range" };
+
+export interface WikilinkCompletionOptions {
+	app: App;
+	input: HTMLTextAreaElement;
+	panel: HTMLElement;
+	sourcePath: string;
+	onChange: (value: string) => void;
+	ensureBlockId: (
+		path: string,
+		normalizedOffset: number,
+		createId: (usedIds: string[]) => string,
+	) => Promise<BlockIdPersistResult>;
+	onBlockError?: (reason: "not_found" | "out_of_range") => void;
+}
 
 /** Normalize the two Chinese IME shortcuts after composition commits. */
 export function normalizeWikilinkInput(
@@ -48,11 +68,9 @@ const kindLabels = {
 	paragraph: "view.wikilinkParagraph",
 };
 
-export function wikilinkSource(
-	app: App, input: HTMLTextAreaElement, panel: HTMLElement, sourcePath: string,
-	onChange: (value: string) => void,
-	ensureParagraphBlockId: (item: Extract<WikilinkSuggestion, { type: "paragraph" }>) => Promise<string | null>,
-): CompletionSource {
+/** Cohesive wikilink completion adapter behind CompletionPanel's CompletionSource seam. */
+export function wikilinkSource(options: WikilinkCompletionOptions): CompletionSource {
+	const { app, input, panel, sourcePath, onChange, ensureBlockId, onBlockError } = options;
 	let lockedPath: string | null = null;
 	const replace = (value: string, cursor: number): void => {
 		input.value = value;
@@ -62,7 +80,7 @@ export function wikilinkSource(
 		input.dispatchEvent(new Event("input", { bubbles: true }));
 	};
 	const makeOption = (item: WikilinkSuggestion, context: WikilinkContext): CompletionOption => ({
-		rowKey: item.type + "\0" + item.path + "\0" + item.displayText,
+		rowKey: `${item.type}\0${item.path}\0${item.displayText}`,
 		render(parent) {
 			const row = parent.createEl("button", {
 				cls: "memos-wikilink-suggest-item",
@@ -77,22 +95,30 @@ export function wikilinkSource(
 		async accept(stillCurrent) {
 			let selected = item;
 			if (item.type === "paragraph") {
-				const blockId = await ensureParagraphBlockId(item);
-				if (!blockId || !stillCurrent()) return;
-				selected = { type: "block", file: item.file, blockId, displayText: "^" + blockId, path: item.path };
+				const res = await ensureBlockId(item.path, item.appendOffset, createBlockId);
+				if (res.status !== "ok") {
+					onBlockError?.(res.status);
+					return;
+				}
+				if (!stillCurrent()) return;
+				selected = { type: "block", file: item.file, blockId: res.blockId, displayText: `^${res.blockId}`, path: item.path };
 			}
 			const result = applyWikilinkSuggestion(input.value, context.matchEnd, context, selected);
 			replace(result.newText, result.newCursor);
 		},
 		anchor: context.separator ? undefined : () => {
 			lockedPath = item.file.path;
-			const replacement = "[[" + item.file.basename + "#";
-			replace(input.value.slice(0, context.matchStart) + replacement + input.value.slice(context.matchEnd),
-				context.matchStart + replacement.length);
+			const replacement = `[[${item.file.basename}#`;
+			replace(
+				input.value.slice(0, context.matchStart) + replacement + input.value.slice(context.matchEnd),
+				context.matchStart + replacement.length,
+			);
 		},
 	});
 	return {
-		panel, width: 420, inset: 12,
+		panel,
+		width: 420,
+		inset: 12,
 		normalize: () => { normalizeWikilinkInput(input, onChange); },
 		reset: () => { lockedPath = null; },
 		query(value, cursor) {
@@ -105,7 +131,9 @@ export function wikilinkSource(
 				if (!(file instanceof TFile) || (query && query !== file.basename && query !== file.path)) lockedPath = null;
 			}
 			const normalized = expandEmptyAnchorToCurrentFile(app, context, sourcePath);
-			return getWikilinkSuggestions(app, normalized, sourcePath, lockedPath).then(items => items.map(item => makeOption(item, context)));
+			return getWikilinkSuggestions(app, normalized, sourcePath, lockedPath).then((items) =>
+				items.map((item) => makeOption(item, context)),
+			);
 		},
 	};
 }

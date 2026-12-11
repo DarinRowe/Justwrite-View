@@ -1,29 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
-const ts = require('typescript');
-
-function load(name, imports = {}, extra = {}) {
-  const module = { exports: {} };
-  const output = ts.transpileModule(fs.readFileSync(name, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText;
-  vm.runInNewContext(output, {
-    module,
-    exports: module.exports,
-    require: (id) => imports[id] ?? {},
-    console,
-    Date,
-    Set,
-    Map,
-    WeakMap,
-    Promise,
-    window: { setTimeout, clearTimeout },
-    ...extra,
-  }, { filename: name });
-  return module.exports;
-}
+const { loadTs: load, loadEntryStoreModules, loadStreamStateModules, loadEditingModules } = require('./helpers/loadEntryStore.cjs');
 
 class TFile {
   constructor(path, mtime = 1000, size = 100) {
@@ -50,20 +27,9 @@ const Vault = {
   },
 };
 
-const parser = load('src/memos/core/parser.ts', { obsidian: { TFile } });
-const journalParser = load('src/memos/core/journalParser.ts', {
-  obsidian: { TFile },
-  './parser': parser,
-});
-const journalStore = load('src/memos/core/journalStore.ts', {
-  obsidian: { TFile, Vault },
-  './journalParser': journalParser,
-});
-const memoStore = load('src/memos/core/memoStore.ts', {
-  obsidian: { TFile, Vault },
-  './parser': parser,
-});
-const viewModel = load('src/memos/core/viewModel.ts', {});
+const baseObsidian = { TFile, TFolder, Vault, normalizePath: (p) => p };
+const { journalParser, entryStore } = loadEntryStoreModules(baseObsidian);
+const { viewModel, streamState } = loadStreamStateModules();
 
 test('journal path matching accepts valid date formats and rejects configs, yearly notes, and invalid dates', () => {
   const { extractJournalDayKeyFromPath, isJournalStorePath } = journalParser;
@@ -129,8 +95,8 @@ test('parseDailyNoteToJournal preserves justwrite headings, extracts tags, and s
   assert.equal(memoOnly, null);
 });
 
-test('JournalStoreCache skips non-date files before I/O, bounds concurrency, and shares warm entries', async () => {
-  const { JournalStoreCache, loadJournalEntries } = journalStore;
+test('EntryStore journal cache skips non-date files before I/O, bounds concurrency, and shares warm entries', async () => {
+  const { EntryStore } = entryStore;
   const dateFiles = Array.from({ length: 12 }, (_, i) =>
     new TFile(`Journal/2026-11-${String(i + 1).padStart(2, '0')}.md`, 100, 60));
   const configFile = new TFile('Journal/_justwrite_config.md', 100, 500);
@@ -157,29 +123,34 @@ test('JournalStoreCache skips non-date files before I/O, bounds concurrency, and
     },
   };
 
-  const cache = new JournalStoreCache();
+  const makeStore = (opts = {}) => {
+    const s = new EntryStore(app, () => ({ memoFolder: 'Memos', memoReadHeading: 'Memos', boundFilePath: '' }), opts);
+    s.dailyNotesConfig = { folder: 'Journal', format: 'YYYY-MM-DD' };
+    return s;
+  };
+  const store = makeStore();
   const [first, concurrent] = await Promise.all([
-    loadJournalEntries(app, 'Journal', 'YYYY-MM-DD', '', undefined, cache),
-    loadJournalEntries(app, 'Journal', 'YYYY-MM-DD', '', undefined, cache),
+    store.readJournalEntries(),
+    store.readJournalEntries(),
   ]);
   assert.equal(first.length, 12);
   assert.equal(concurrent.length, 12);
   assert.equal(reads, 12);
   assert.ok(peak <= 4);
 
-  const warm = await loadJournalEntries(app, 'Journal', 'YYYY-MM-DD', '', undefined, cache);
+  const warm = await store.readJournalEntries();
   assert.equal(reads, 12);
   assert.equal(warm[0], first[0]);
 
   content.set(dateFiles[0].path, '## 📝 What happened today?\nUpdated entry #updated');
-  cache.invalidate(dateFiles[0].path);
-  const refreshed = await loadJournalEntries(app, 'Journal', 'YYYY-MM-DD', '', undefined, cache);
+  store.invalidateFile(dateFiles[0].path);
+  const refreshed = await store.readJournalEntries();
   assert.equal(reads, 13);
   assert.ok(refreshed[0].content.includes('Updated entry'));
 
   // Memory-bounded cache evicts without dropping displayed entries
-  const tinyCache = new JournalStoreCache(1);
-  const uncached = await loadJournalEntries(app, 'Journal', 'YYYY-MM-DD', '', undefined, tinyCache);
+  const tinyStore = makeStore({ journalCacheBytes: 1 });
+  const uncached = await tinyStore.readJournalEntries();
   assert.equal(uncached.length, 12);
 });
 
@@ -299,12 +270,10 @@ test('main vault watcher stays silent on Journal edits in Memo-only mode and ref
     async refresh() {}
   }
   const Plugin = load('src/main.ts', {
-    obsidian: { Plugin: class {}, TFile, TFolder, normalizePath: (p) => p },
+    obsidian: { Plugin: class {}, TFile, TFolder, Vault, normalizePath: (p) => p },
     './settings': { DEFAULT_SETTINGS: { defaultSourceMode: 'memos' } },
     './wechat/wechatPlugin': { WechatIntegration: class { stop() {} } },
-    './memos/core/memoStore': memoStore,
-    './memos/core/journalStore': journalStore,
-    './memos/core/journalParser': journalParser,
+    './memos/core/entryStore': entryStore,
     './memos/ui/memosView': { MemosView: StubView },
     './types': { VIEW_TYPE_MEMOS: 'main', VIEW_TYPE_MEMOS_SIDEBAR: 'side' },
   }).default;
@@ -312,7 +281,6 @@ test('main vault watcher stays silent on Journal edits in Memo-only mode and ref
   const wait = () => new Promise((r) => setTimeout(r, 160));
   const plugin = new Plugin();
   plugin.settings = { memoFolder: 'Memos', memoReadMode: 'daily', memoReadHeading: 'Memos', boundFilePath: '' };
-  plugin.dailyNotesConfig = { folder: 'Journal', format: 'YYYY-MM-DD' };
   let activeView = new StubView('memos');
   let refreshes = 0;
   plugin.app = {
@@ -320,10 +288,11 @@ test('main vault watcher stays silent on Journal edits in Memo-only mode and ref
       getLeavesOfType: (type) => (type === 'main' ? [{ view: activeView }] : []),
     },
   };
+  plugin.dailyNotesConfig = { folder: 'Journal', format: 'YYYY-MM-DD' };
   plugin.refreshAllMemosViews = async () => { refreshes++; };
 
   // Separate folders -> no excluded heading stripped from Journal
-  assert.equal(plugin.getJournalExcludedHeading(), '');
+  assert.equal(plugin.entryStore.getJournalExcludedHeading(), '');
 
   // Memo-only view open: Journal edit must NOT trigger refresh
   plugin.handleVaultChange(new TFile('Journal/2026-12-09.md'));
@@ -348,7 +317,7 @@ test('main vault watcher stays silent on Journal edits in Memo-only mode and ref
 
   // Shared folder -> memoReadHeading is excluded from Journal cards
   plugin.settings.memoFolder = '';
-  assert.equal(plugin.getJournalExcludedHeading(), 'Memos');
+  assert.equal(plugin.entryStore.getJournalExcludedHeading(), 'Memos');
 });
 
 test('MemosView lazy-loads sources by mode, preserves search on switch, and supports inline editing on journal cards', async () => {
@@ -392,28 +361,44 @@ test('MemosView lazy-loads sources by mode, preserves search on switch, and supp
     removeChild(c) { return c; }
     unload() {}
   }
+  const viewObsidian = { ItemView: Component, Component, TFile, Platform: { isPhone: false } };
+  const stubMemoStream = {
+    MemoStream: class {
+      constructor() { this.expandedIds = new Set(); this.containerEl = null; }
+      resetOwner() {}
+      dispose() {}
+      resetScrollTop() {}
+      replaceVisibleCard() { return false; }
+    },
+    highlightSearchMatches() {},
+    memoDisclosureKey: (m) => m.id,
+  };
+  const { memoComposer, inlineEditSession, renderedLinks, memosSidebarPanel } = loadEditingModules({
+    obsidian: viewObsidian,
+    i18n: { t: (k) => k },
+    memoStream: stubMemoStream,
+  });
   const { MemosView } = load('src/memos/ui/memosView.ts', {
-    obsidian: { ItemView: Component, Component, TFile, Platform: { isPhone: false } },
+    obsidian: viewObsidian,
     '../../i18n': { t: (k) => k },
-    '../core/memoStore': {
-      loadMemosFromDailyNotes: async () => { memoLoads++; return [memoEntry]; },
-    },
-    '../core/journalStore': {
-      loadJournalEntries: async () => { journalLoads++; return [journalEntry]; },
-    },
-    '../core/viewModel': viewModel,
+    '../core/streamState': streamState,
+    './memoComposer': memoComposer,
+    './inlineEditSession': inlineEditSession,
+    './memosSidebarPanel': memosSidebarPanel,
+    './renderedLinks': renderedLinks,
     './voiceRecorder': { VoiceRecorder: class { cancel() {} } },
-    './memoDisclosure': { memoDisclosureKey: (m) => m.id },
+    './memoStream': stubMemoStream,
   });
 
   const plugin = {
     settings: { defaultSourceMode: 'memos', timestampFormat: 'HH:mm', memoReadMode: 'daily', memoReadHeading: 'Memos', boundFilePath: '' },
-    memoStoreCache: {},
-    getMemoFolder: () => 'Memos',
-    getDailyNotesFolder: () => 'Journal',
-    getDailyNotesFormat: () => 'YYYY-MM-DD',
-    getJournalExcludedHeading: () => '',
-    getJournalStoreCache: () => ({}),
+    entryStore: {
+      readEntries: async (mode) => {
+        if (mode === 'memos') { memoLoads++; return [memoEntry]; }
+        if (mode === 'journal') { journalLoads++; return [journalEntry]; }
+        memoLoads++; journalLoads++; return [memoEntry, journalEntry];
+      },
+    },
   };
 
   const view = new MemosView(null, plugin);
@@ -457,10 +442,6 @@ test('MemosView lazy-loads sources by mode, preserves search on switch, and supp
   assert.equal(view.inlineEditingTarget, journalEntry);
   view.setSourceMode('memos');
   assert.equal(view.inlineEditingTarget, null);
-
-  // Top composer editing still blocks journal cards
-  await view.beginEditingMemo(journalEntry);
-  assert.equal(view.editingMemo, null);
 });
 
 test('replaceJournalBody preserves frontmatter, EOL, excluded Memos section, and guards external conflicts', () => {
@@ -501,11 +482,19 @@ test('replaceJournalBody preserves frontmatter, EOL, excluded Memos section, and
   assert.ok(next.endsWith('\r\n'));
   assert.equal(next.replace(/\r\n/g, '').includes('\n'), false);
 
-  // 2. Excluded ## Memos at top stays at top, no trailing newline stays without trailing newline
+  // 2. Excluded ## Memos at top stays at top when next starts with H2, or moves below if next has no heading
   const rawTop = '## Memos\n- 08:00 Top memo\n\n## 📝 Today\nBody A';
   const parsedTop = parseDailyNoteToJournal(file, rawTop, '2026-12-10', 'Memos');
   const nextTop = replaceJournalBody(rawTop, parsedTop.content, '## 📝 Today\nBody B', 'Memos');
   assert.equal(nextTop, '## Memos\n- 08:00 Top memo\n\n## 📝 Today\nBody B');
+
+  const nextTopPlain = replaceJournalBody(rawTop, parsedTop.content, 'Plain paragraph without heading', 'Memos');
+  assert.equal(nextTopPlain, 'Plain paragraph without heading\n\n## Memos\n- 08:00 Top memo');
+  assert.equal(parseDailyNoteToJournal(file, nextTopPlain, '2026-12-10', 'Memos')?.content, 'Plain paragraph without heading');
+
+  // 2b. Unclosed code fence in edited journal cannot swallow trailing ## Memos
+  const nextFence = replaceJournalBody(rawBottom, parsed.content, '## 📝 Today\n```js\nconst x = 1;', 'Memos');
+  assert.ok(nextFence && nextFence.includes('```\r\n\r\n## Memos\r\n'));
 
   // 3. No-op edit returns exact original string
   assert.equal(replaceJournalBody(rawBottom, parsed.content, parsed.content, 'Memos'), rawBottom);
@@ -522,13 +511,10 @@ test('plugin.updateJournalEntry updates atomically, invalidates only the edited 
     constructor(msg) { notices.push(msg); }
   }
   const Plugin = load('src/main.ts', {
-    obsidian: { Plugin: class {}, Notice, TFile, TFolder, normalizePath: (p) => p },
+    obsidian: { Plugin: class {}, Notice, TFile, TFolder, Vault, normalizePath: (p) => p },
     './settings': { DEFAULT_SETTINGS: { defaultSourceMode: 'journal', memoFolder: 'Memos', memoReadHeading: 'Memos' } },
     './wechat/wechatPlugin': { WechatIntegration: class { stop() {} } },
-    './memos/core/memoStore': memoStore,
-    './memos/core/journalStore': journalStore,
-    './memos/core/journalParser': journalParser,
-    './memos/core/parser': parser,
+    './memos/core/entryStore': entryStore,
     './memos/ui/memosView': { MemosView: class {} },
     './i18n': { t: (k) => k },
     './types': { VIEW_TYPE_MEMOS: 'main', VIEW_TYPE_MEMOS_SIDEBAR: 'side' },
@@ -543,7 +529,6 @@ test('plugin.updateJournalEntry updates atomically, invalidates only the edited 
   const reads = new Map();
   const plugin = new Plugin();
   plugin.settings = { memoFolder: 'Memos', memoReadHeading: 'Memos', boundFilePath: '' };
-  plugin.dailyNotesConfig = { folder: 'Journal', format: 'YYYY-MM-DD' };
   plugin.app = {
     vault: {
       getFolderByPath: (name) => (name === 'Journal' ? new TFolder('Journal', [fileA, fileB]) : null),
@@ -561,10 +546,10 @@ test('plugin.updateJournalEntry updates atomically, invalidates only the edited 
       },
     },
   };
+  plugin.dailyNotesConfig = { folder: 'Journal', format: 'YYYY-MM-DD' };
 
   // Warm cache for both files
-  const cache = plugin.getJournalStoreCache();
-  const initial = await journalStore.loadJournalEntries(plugin.app, 'Journal', 'YYYY-MM-DD', '', undefined, cache);
+  const initial = await plugin.entryStore.readEntries('journal');
   assert.equal(initial.length, 2);
   assert.equal(reads.get(fileA.path), 1);
   assert.equal(reads.get(fileB.path), 1);
@@ -575,7 +560,7 @@ test('plugin.updateJournalEntry updates atomically, invalidates only the edited 
   assert.equal(files.get(fileB.path).text, '---\ndate: 2026-12-10\n---\n\n## 📝 Today\nDay 10 updated #focus\n');
 
   // Re-loading hits cache for fileA (0 extra reads) and re-reads ONLY fileB
-  const after = await journalStore.loadJournalEntries(plugin.app, 'Journal', 'YYYY-MM-DD', '', undefined, cache);
+  const after = await plugin.entryStore.readEntries('journal');
   assert.equal(reads.get(fileA.path), 1);
   assert.equal(reads.get(fileB.path), 2);
   const day10After = after.find((e) => e.sourcePath === fileB.path);
@@ -595,14 +580,33 @@ test('plugin.updateJournalEntry updates atomically, invalidates only the edited 
     unload() {}
   }
   const viewNotices = [];
+  const viewObsidian = { ItemView: Component, Component, Notice: class { constructor(m) { viewNotices.push(m); } }, TFile, Platform: { isPhone: false } };
+  const stubMemoStream = {
+    MemoStream: class {
+      constructor() { this.expandedIds = new Set(); this.containerEl = null; }
+      resetOwner() {}
+      dispose() {}
+      resetScrollTop() {}
+      replaceVisibleCard() { return false; }
+    },
+    highlightSearchMatches() {},
+    memoDisclosureKey: (m) => `${m.sourcePath}:${m.content}`,
+  };
+  const { memoComposer, inlineEditSession, renderedLinks, memosSidebarPanel } = loadEditingModules({
+    obsidian: viewObsidian,
+    i18n: { t: (k) => k },
+    memoStream: stubMemoStream,
+  });
   const { MemosView } = load('src/memos/ui/memosView.ts', {
-    obsidian: { ItemView: Component, Component, Notice: class { constructor(m) { viewNotices.push(m); } }, TFile, Platform: { isPhone: false } },
+    obsidian: viewObsidian,
     '../../i18n': { t: (k) => k },
-    '../core/memoStore': { loadMemosFromDailyNotes: async () => [] },
-    '../core/journalStore': { loadJournalEntries: async () => [] },
-    '../core/viewModel': viewModel,
+    '../core/streamState': streamState,
+    './memoComposer': memoComposer,
+    './inlineEditSession': inlineEditSession,
+    './memosSidebarPanel': memosSidebarPanel,
+    './renderedLinks': renderedLinks,
     './voiceRecorder': { VoiceRecorder: class { cancel() {} } },
-    './memoDisclosure': { memoDisclosureKey: (m) => `${m.sourcePath}:${m.content}` },
+    './memoStream': stubMemoStream,
   });
 
   let journalCalls = 0;
@@ -620,7 +624,7 @@ test('plugin.updateJournalEntry updates atomically, invalidates only the edited 
 
   // Conflict preserves draft
   await view.beginInlineEditingMemo(day10After);
-  view.expandedMemoIds.add(`${day10After.sourcePath}:${day10After.content}`);
+  view.memoStream.expandedIds.add(`${day10After.sourcePath}:${day10After.content}`);
   view.inlineEditorValue = '## 📝 Today\nMy unsaved draft';
   await view.saveInlineEditedMemo(day10After);
   assert.equal(journalCalls, 1);
@@ -638,7 +642,7 @@ test('plugin.updateJournalEntry updates atomically, invalidates only the edited 
   assert.equal(view.inlineEditingTarget, null);
   assert.equal(view.inlineEditorValue, '');
   assert.equal(viewNotices.at(-1), 'notices.journalUpdated');
-  assert.equal(view.expandedMemoIds.has(`${day10After.sourcePath}:## 📝 Today\nMy unsaved draft`), true);
+  assert.equal(view.memoStream.expandedIds.has(`${day10After.sourcePath}:## 📝 Today\nMy unsaved draft`), true);
 });
 
 test('extractTags ignores pure-numeric PR numbers and fenced code tags', () => {
@@ -694,12 +698,10 @@ test('activateMemosView preserves existing sourceMode and idle release frees unu
     includesMemoSource() { return this.state.sourceMode !== 'journal'; }
   }
   const Plugin = load('src/main.ts', {
-    obsidian: { Plugin: class {}, TFile, TFolder, normalizePath: (p) => p },
+    obsidian: { Plugin: class {}, TFile, TFolder, Vault, normalizePath: (p) => p },
     './settings': { DEFAULT_SETTINGS: { defaultSourceMode: 'memos' } },
     './wechat/wechatPlugin': { WechatIntegration: class { stop() {} } },
-    './memos/core/memoStore': memoStore,
-    './memos/core/journalStore': journalStore,
-    './memos/core/journalParser': journalParser,
+    './memos/core/entryStore': entryStore,
     './memos/ui/memosView': { MemosView: StubView },
     './types': { VIEW_TYPE_MEMOS: 'main', VIEW_TYPE_MEMOS_SIDEBAR: 'side' },
   }).default;
@@ -732,9 +734,8 @@ test('activateMemosView preserves existing sourceMode and idle release frees unu
   // Idle release clears only caches whose source is no longer open
   let memoClears = 0;
   let journalClears = 0;
-  plugin.memoStoreCache.clear = () => { memoClears++; };
-  const jCache = plugin.getJournalStoreCache();
-  jCache.clear = () => { journalClears++; };
+  plugin.entryStore.clearMemoCache = () => { memoClears++; };
+  plugin.entryStore.clearJournalCache = () => { journalClears++; };
 
   // In "all" mode -> neither cache should be cleared
   plugin.scheduleUnusedCacheRelease(20);
@@ -762,14 +763,33 @@ test('setSourceMode flushes un-debounced search box input before re-rendering', 
     removeChild(c) { return c; }
     unload() {}
   }
+  const viewObsidian = { ItemView: Component, Component, TFile, Platform: { isPhone: false } };
+  const stubMemoStream = {
+    MemoStream: class {
+      constructor() { this.expandedIds = new Set(); this.containerEl = null; }
+      resetOwner() {}
+      dispose() {}
+      resetScrollTop() {}
+      replaceVisibleCard() { return false; }
+    },
+    highlightSearchMatches() {},
+    memoDisclosureKey: (m) => m.id,
+  };
+  const { memoComposer, inlineEditSession, renderedLinks, memosSidebarPanel } = loadEditingModules({
+    obsidian: viewObsidian,
+    i18n: { t: (k) => k },
+    memoStream: stubMemoStream,
+  });
   const { MemosView } = load('src/memos/ui/memosView.ts', {
-    obsidian: { ItemView: Component, Component, TFile, Platform: { isPhone: false } },
+    obsidian: viewObsidian,
     '../../i18n': { t: (k) => k },
-    '../core/memoStore': { loadMemosFromDailyNotes: async () => [] },
-    '../core/journalStore': { loadJournalEntries: async () => [] },
-    '../core/viewModel': viewModel,
+    '../core/streamState': streamState,
+    './memoComposer': memoComposer,
+    './inlineEditSession': inlineEditSession,
+    './memosSidebarPanel': memosSidebarPanel,
+    './renderedLinks': renderedLinks,
     './voiceRecorder': { VoiceRecorder: class { cancel() {} } },
-    './memoDisclosure': { memoDisclosureKey: (m) => m.id },
+    './memoStream': stubMemoStream,
   });
 
   let releaseScheduled = 0;

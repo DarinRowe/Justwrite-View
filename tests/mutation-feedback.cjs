@@ -1,42 +1,53 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
-const ts = require('typescript');
-
-function load(path, imports) {
-  const source = fs.readFileSync(path, 'utf8');
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  });
-  const module = { exports: {} };
-  vm.runInNewContext(compiled.outputText, {
-    module, exports: module.exports, require: name => imports[name] ?? {}, console,
-  }, { filename: path });
-  return module.exports;
-}
+const { loadTs: load, loadEntryStoreModules, loadStreamStateModules, loadEditingModules } = require('./helpers/loadEntryStore.cjs');
 
 const notices = [];
 class TFile {}
+class TFolder {}
 const obsidian = {
   TFile,
+  TFolder,
+  Vault: { recurseChildren() {} },
   Plugin: class {},
   ItemView: class {},
   Notice: class { constructor(key) { notices.push(key); } },
+  normalizePath: (s) => s,
 };
 const i18n = { t: key => key };
 const viewTypes = { VIEW_TYPE_MEMOS: 'main', VIEW_TYPE_MEMOS_SIDEBAR: 'sidebar' };
-const parser = load('src/memos/core/parser.ts', { obsidian });
-const writer = load('src/memos/core/memoWriter.ts', {
-  obsidian, './parser': parser, '../../i18n': i18n,
+const { parser, entryStore } = loadEntryStoreModules(obsidian);
+const { streamState } = loadStreamStateModules();
+const stubMemoStream = {
+  MemoStream: class {
+    constructor() { this.expandedIds = new Set(); this.containerEl = null; }
+    resetOwner() {}
+    dispose() {}
+    resetScrollTop() {}
+    replaceVisibleCard() { return false; }
+  },
+  highlightSearchMatches() {},
+  memoDisclosureKey: memo => memo.id,
+};
+const { memoComposer, inlineEditSession, renderedLinks, memosSidebarPanel } = loadEditingModules({
+  obsidian,
+  i18n,
+  parser,
+  memoStream: stubMemoStream,
+  types: viewTypes,
 });
 const { MemosView } = load('src/memos/ui/memosView.ts', {
   obsidian, '../../i18n': i18n, '../../types': viewTypes,
-  './memoDisclosure': { memoDisclosureKey: memo => memo.id },
+  '../core/streamState': streamState,
+  './memoComposer': memoComposer,
+  './inlineEditSession': inlineEditSession,
+  './memosSidebarPanel': memosSidebarPanel,
+  './renderedLinks': renderedLinks,
+  './memoStream': stubMemoStream,
 });
 const { default: Plugin } = load('src/main.ts', {
   obsidian, './i18n': i18n, './types': viewTypes,
-  './memos/core/parser': parser, './memos/core/memoWriter': writer,
+  './memos/core/entryStore': entryStore,
   './memos/ui/memosView': { MemosView },
 });
 

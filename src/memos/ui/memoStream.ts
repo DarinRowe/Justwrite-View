@@ -1,0 +1,505 @@
+import { Component, setIcon } from "obsidian";
+import type { MemoEntry } from "../../types";
+import { t, isZhLocale } from "../../i18n";
+
+const PREVIEW_HEIGHT = 320;
+const WEEKDAY_NAMES_EN = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const WEEKDAY_NAMES_ZH = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
+
+let nextContentId = 0;
+const disclosureKeys = new WeakMap<MemoEntry, string>();
+
+/** Keep expansion attached to the memo when another entry is inserted before it. */
+export function memoDisclosureKey(memo: MemoEntry): string {
+	const cached = disclosureKeys.get(memo);
+	if (cached !== undefined) return cached;
+	let hash = 0;
+	for (let i = 0; i < memo.content.length; i++) hash = (hash * 31 + memo.content.charCodeAt(i)) | 0;
+	const key = `${memo.sourcePath}:${memo.createdAt}:${memo.content.length}:${hash}`;
+	disclosureKeys.set(memo, key);
+	return key;
+}
+
+export function formatReadableDay(dayKey: string): string {
+	const today = new Date();
+	const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+	const yesterday = new Date(today);
+	yesterday.setDate(yesterday.getDate() - 1);
+	const yesterdayKey = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, "0")}-${String(yesterday.getDate()).padStart(2, "0")}`;
+	if (dayKey === todayKey) return t("view.dayToday");
+	if (dayKey === yesterdayKey) return t("view.dayYesterday");
+	const date = new Date(`${dayKey}T00:00:00`);
+	const names = isZhLocale() ? WEEKDAY_NAMES_ZH : WEEKDAY_NAMES_EN;
+	const weekday = names[date.getDay()] ?? "";
+	return t("view.dayLabel", dayKey, weekday);
+}
+
+function escapeRegExp(value: string): string {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Highlight search matches across text nodes while skipping code/input/existing marks. */
+export function highlightSearchMatches(rootEl: HTMLElement, rawKeyword: string): void {
+	const keyword = rawKeyword.trim();
+	if (!keyword) return;
+
+	const excluded = "mark, code, pre, textarea, input";
+	if (rootEl.closest(excluded)) return;
+	const pattern = new RegExp(`(${escapeRegExp(keyword)})`, "gi");
+	const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+		acceptNode: (node) => {
+			if (node.nodeType === 1) {
+				return (node as Element).matches(excluded) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+			}
+			if (!node.textContent?.trim()) return NodeFilter.FILTER_REJECT;
+			pattern.lastIndex = 0;
+			return pattern.test(node.textContent) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+		},
+	});
+	const textNodes: Text[] = [];
+	let currentNode = walker.nextNode();
+	while (currentNode) {
+		if (currentNode instanceof Text) textNodes.push(currentNode);
+		currentNode = walker.nextNode();
+	}
+
+	for (const textNode of textNodes) {
+		const text = textNode.textContent;
+		if (!text) continue;
+		pattern.lastIndex = 0;
+		if (!pattern.test(text)) continue;
+
+		pattern.lastIndex = 0;
+		const fragment = document.createDocumentFragment();
+		let lastIndex = 0;
+		let match: RegExpExecArray | null;
+		while ((match = pattern.exec(text)) !== null) {
+			const matchText = match[0];
+			const startIndex = match.index;
+			if (startIndex > lastIndex) fragment.append(text.slice(lastIndex, startIndex));
+			const markEl = document.createElement("mark");
+			markEl.addClass("memos-search-highlight");
+			markEl.textContent = matchText;
+			fragment.append(markEl);
+			lastIndex = startIndex + matchText.length;
+		}
+		if (lastIndex < text.length) fragment.append(text.slice(lastIndex));
+		textNode.replaceWith(fragment);
+	}
+}
+
+// Observe natural content height even while its parent is clipped.
+const streamObservers = new WeakMap<Component, { observer: ResizeObserver; updates: WeakMap<Element, { measure: () => boolean; update: (long: boolean) => void }> }>();
+
+function observeContent(stream: Component, owner: Component, body: HTMLElement, measure: () => boolean, update: (long: boolean) => void): void {
+	let shared = streamObservers.get(stream);
+	if (!shared) {
+		const updates = new WeakMap<Element, { measure: () => boolean; update: (long: boolean) => void }>();
+		const observer = new ResizeObserver((entries) => {
+			// Read all geometry before writing classes or labels.
+			const pending = entries.flatMap((entry) => {
+				const target = updates.get(entry.target);
+				return target ? [{ target, long: target.measure() }] : [];
+			});
+			for (const { target, long } of pending) target.update(long);
+		});
+		shared = { observer, updates };
+		streamObservers.set(stream, shared);
+		stream.register(() => {
+			observer.disconnect();
+			streamObservers.delete(stream);
+		});
+	}
+	const entry = shared;
+	entry.updates.set(body, { measure, update });
+	entry.observer.observe(body);
+	owner.register(() => {
+		entry.updates.delete(body);
+		entry.observer.unobserve(body);
+	});
+}
+
+export interface MemoStreamRenderCallbacks {
+	renderActiveFilterBar: (listEl: HTMLElement, matchedCount: number) => void;
+	renderEmptyState: (listEl: HTMLElement) => void;
+	renderCard: (
+		listEl: HTMLElement,
+		memo: MemoEntry,
+		owner: Component,
+		options: { previous?: HTMLElement; outsideFilter?: boolean },
+	) => HTMLElement;
+	beforeRebuild?: (containerEl: HTMLElement) => void;
+	getPendingInlineTarget: () => { memo: MemoEntry; id: string } | null;
+	getVisibleCount: () => number;
+	onLoadMore: (step: number) => void;
+	scheduleTimeout: (callback: () => void, delay: number) => void;
+	scheduleFrame: (callback: () => void) => void;
+	isClosed: () => boolean;
+}
+
+export interface MemoStreamOptions {
+	compact: boolean;
+	pageSize?: number;
+	batchSize?: number;
+	parentComponent: Component;
+}
+
+/**
+ * Deep stream module owning batched card rendering, Load More pagination,
+ * in-place single-card replacement, sticky day-header binary search,
+ * ResizeObserver scroll anchoring, scroll-to-top/bottom controls, and long-memo disclosure.
+ * Composed by both MemosView and MemosSidebarView.
+ */
+export class MemoStream {
+	readonly compact: boolean;
+	readonly pageSize: number;
+	readonly batchSize: number;
+	readonly expandedIds = new Set<string>();
+
+	containerEl: HTMLElement | null = null;
+	stickyDayHeadEl: HTMLElement | null = null;
+	dayHeads: HTMLElement[] = [];
+	activeDayHeadEl: HTMLElement | null = null;
+	memoRenderOwner = new Component();
+
+	private readonly parentComponent: Component;
+	private renderedCards = new WeakMap<MemoEntry, { card: HTMLElement; owner: Component }>();
+	private stopScrollTracking: (() => void) | null = null;
+	private scrollFramePending = false;
+	private renderGeneration = 0;
+	private lastCallbacks: MemoStreamRenderCallbacks | null = null;
+
+	constructor(options: MemoStreamOptions) {
+		this.compact = options.compact;
+		this.pageSize = options.pageSize ?? 50;
+		this.batchSize = options.batchSize ?? 10;
+		this.parentComponent = options.parentComponent;
+		this.parentComponent.addChild?.(this.memoRenderOwner);
+		this.memoRenderOwner.register(() => this.stopScrollTracking?.());
+	}
+
+	/** Mount the scrollable body, sticky day header, and top/bottom scroll button inside `mainEl`. */
+	mount(
+		mainEl: HTMLElement,
+		scheduleFrame: (callback: () => void) => void,
+	): { bodyEl: HTMLElement; stickyDayHeadEl: HTMLElement; scrollButtonEl: HTMLButtonElement } {
+		const bodyEl = mainEl.createDiv({ cls: "memos-main-body" });
+		const stickyDayHeadEl = bodyEl.createDiv({ cls: "memos-sticky-day-head" });
+		stickyDayHeadEl.createSpan({ cls: "memos-sticky-day-head-label" });
+		stickyDayHeadEl.addEventListener("click", () => {
+			if (this.activeDayHeadEl?.isConnected) {
+				this.activeDayHeadEl.scrollIntoView({ behavior: "smooth", block: "start" });
+				return;
+			}
+			const labelText = stickyDayHeadEl.querySelector(".memos-sticky-day-head-label")?.textContent ?? "";
+			if (!labelText) return;
+			for (const head of Array.from(bodyEl.querySelectorAll<HTMLElement>(".memos-day-head"))) {
+				const text = head.querySelector(".memos-day-head-label")?.textContent ?? head.textContent;
+				if (text === labelText) {
+					head.scrollIntoView({ behavior: "smooth", block: "start" });
+					break;
+				}
+			}
+		});
+
+		const scrollButtonEl = this.createScrollButton(mainEl, bodyEl);
+		this.containerEl = bodyEl;
+		this.stickyDayHeadEl = stickyDayHeadEl;
+
+		scrollButtonEl.toggleClass("is-visible", this.isScrollButtonVisible(bodyEl));
+		bodyEl.addEventListener("scroll", () => {
+			if (this.scrollFramePending) return;
+			this.scrollFramePending = true;
+			scheduleFrame(() => {
+				this.scrollFramePending = false;
+				if (!bodyEl.isConnected) return;
+				scrollButtonEl.toggleClass("is-visible", this.isScrollButtonVisible(bodyEl));
+				this.updateStickyDayHead();
+			});
+		}, { passive: true });
+
+		return { bodyEl, stickyDayHeadEl, scrollButtonEl };
+	}
+
+	private createScrollButton(mainEl: HTMLElement, bodyEl: HTMLElement): HTMLButtonElement {
+		if (this.compact) {
+			const buttonEl = bodyEl.createEl("button", {
+				cls: "memos-back-to-top memos-scroll-to-bottom",
+				attr: { type: "button", "aria-label": t("view.backToTop") },
+			});
+			setIcon(buttonEl, "arrow-down");
+			buttonEl.addEventListener("click", () => {
+				bodyEl.scrollTo({ top: bodyEl.scrollHeight, behavior: "smooth" });
+			});
+			return buttonEl;
+		}
+		const buttonEl = mainEl.createEl("button", {
+			cls: "memos-back-to-top",
+			attr: { type: "button", "aria-label": t("view.backToTop") },
+		});
+		setIcon(buttonEl, "arrow-up");
+		buttonEl.addEventListener("click", () => {
+			bodyEl.scrollTo({ top: 0, behavior: "smooth" });
+		});
+		return buttonEl;
+	}
+
+	isScrollButtonVisible(bodyEl: HTMLElement): boolean {
+		return this.compact
+			? bodyEl.scrollHeight - bodyEl.scrollTop - bodyEl.clientHeight > 240
+			: bodyEl.scrollTop > 240;
+	}
+
+	resetOwner(): void {
+		this.parentComponent.removeChild?.(this.memoRenderOwner);
+		this.memoRenderOwner = new Component();
+		this.parentComponent.addChild?.(this.memoRenderOwner);
+		this.memoRenderOwner.register(() => this.stopScrollTracking?.());
+	}
+
+	cancelPendingRender(): void {
+		this.renderGeneration++;
+	}
+
+	dispose(): void {
+		this.cancelPendingRender();
+		this.stopScrollTracking?.();
+		this.stopScrollTracking = null;
+		this.memoRenderOwner.unload();
+		this.dayHeads = [];
+		this.expandedIds.clear();
+		this.activeDayHeadEl = null;
+		this.renderedCards = new WeakMap();
+		this.containerEl = null;
+		this.stickyDayHeadEl = null;
+		this.lastCallbacks = null;
+	}
+
+	resetScrollTop(): void {
+		if (this.containerEl) {
+			this.containerEl.scrollTop = 0;
+		}
+	}
+
+	isNearBottom(threshold = 100): boolean {
+		const container = this.containerEl;
+		if (!container) return false;
+		return container.scrollHeight - container.scrollTop - container.clientHeight < threshold;
+	}
+
+	/** Follow async layout changes without polling every frame; stops on user navigation. */
+	trackLayout(adjust: () => void, durationMs = 1000): void {
+		this.stopScrollTracking?.();
+		const container = this.containerEl;
+		const stream = container?.querySelector(".memos-stream");
+		if (!container || !stream) return;
+		adjust();
+		const observer = new ResizeObserver(adjust);
+		observer.observe(stream);
+		const events = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+		const stop = (): void => {
+			observer.disconnect();
+			window.clearTimeout(timer);
+			for (const event of events) container.removeEventListener(event, stop);
+			if (this.stopScrollTracking === stop) this.stopScrollTracking = null;
+		};
+		const timer = window.setTimeout(stop, durationMs);
+		for (const event of events) container.addEventListener(event, stop, { passive: true });
+		this.stopScrollTracking = stop;
+	}
+
+	pinScrollToBottom(): void {
+		const container = this.containerEl;
+		if (!container) return;
+		this.trackLayout(() => {
+			const bottom = Math.max(0, container.scrollHeight - container.clientHeight);
+			if (Math.abs(container.scrollTop - bottom) > 1) container.scrollTop = bottom;
+		});
+	}
+
+	scrollToNewMemoIfNeeded(wasNearBottom: boolean): void {
+		if (this.compact && wasNearBottom) {
+			this.pinScrollToBottom();
+		}
+	}
+
+	updateStickyDayHead(): void {
+		if (!this.stickyDayHeadEl || !this.containerEl) return;
+		if (this.containerEl.scrollTop <= 4 || this.dayHeads.length === 0) {
+			this.activeDayHeadEl = null;
+			const label = this.stickyDayHeadEl.querySelector(".memos-sticky-day-head-label");
+			if (label?.textContent) label.textContent = "";
+			this.stickyDayHeadEl.toggleClass("is-visible", false);
+			return;
+		}
+		const containerTop = this.containerEl.getBoundingClientRect().top;
+		let low = 0;
+		let high = this.dayHeads.length;
+		while (low < high) {
+			const mid = Math.floor((low + high) / 2);
+			if (this.dayHeads[mid]!.getBoundingClientRect().top <= containerTop + 4) low = mid + 1;
+			else high = mid;
+		}
+		const activeHead = this.dayHeads[low - 1] ?? null;
+		this.activeDayHeadEl = activeHead;
+		const currentLabel = activeHead?.textContent ?? "";
+		const labelEl = this.stickyDayHeadEl.querySelector(".memos-sticky-day-head-label");
+		if (labelEl && labelEl.textContent !== currentLabel) {
+			labelEl.textContent = currentLabel;
+		}
+		this.stickyDayHeadEl.toggleClass("is-visible", Boolean(currentLabel) && this.containerEl.scrollTop > 4);
+	}
+
+	registerRenderedCard(memo: MemoEntry, card: HTMLElement, owner: Component): void {
+		this.renderedCards.set(memo, { card, owner });
+	}
+
+	/** Replace one mounted card in place without tearing down the rest of the stream. */
+	replaceVisibleCard(memo: MemoEntry): boolean {
+		const entry = this.renderedCards.get(memo);
+		const parent = entry?.card.parentElement;
+		if (!entry || !parent || !entry.card.isConnected || !this.lastCallbacks) return false;
+		this.memoRenderOwner.removeChild(entry.owner);
+		const owner = this.memoRenderOwner.addChild(new Component());
+		const card = this.lastCallbacks.renderCard(parent, memo, owner, { previous: entry.card });
+		this.renderedCards.set(memo, { card, owner });
+		return true;
+	}
+
+	/** Attach long-memo collapse/expand disclosure to a rendered card body. */
+	attachDisclosure(
+		owner: Component,
+		card: HTMLElement,
+		content: HTMLElement,
+		body: HTMLElement,
+		resolveKey: () => string,
+	): void {
+		const button = card.createEl("button", { cls: "memos-disclosure", attr: { type: "button" } });
+		content.id = `memos-disclosure-${++nextContentId}`;
+		button.setAttribute("aria-controls", content.id);
+		const isExpanded = () => this.expandedIds.size > 0 && this.expandedIds.has(resolveKey());
+		const setExpanded = (expanded: boolean) => {
+			if (expanded) this.expandedIds.add(resolveKey());
+			else this.expandedIds.delete(resolveKey());
+		};
+		let previousLong: boolean | undefined;
+		let previousExpanded: boolean | undefined;
+		const measure = () => content.scrollHeight > PREVIEW_HEIGHT + 2;
+		const update = (long = measure()): void => {
+			if (!content.isConnected) return;
+			const expanded = isExpanded();
+			if (long === previousLong && expanded === previousExpanded) return;
+			previousLong = long;
+			previousExpanded = expanded;
+			content.toggleClass("is-preview", long && !expanded);
+			button.hidden = !long;
+			button.textContent = t(expanded ? "view.collapseMemo" : "view.expandMemo");
+			button.setAttribute("aria-expanded", String(expanded));
+		};
+		owner.registerDomEvent(button, "click", (event: MouseEvent) => {
+			event.stopPropagation();
+			const collapsing = isExpanded();
+			const scroller = this.containerEl ?? card.closest<HTMLElement>(".memos-main-body");
+			const aboveViewport = scroller && card.getBoundingClientRect().top < scroller.getBoundingClientRect().top;
+			setExpanded(!collapsing);
+			update();
+			if (collapsing && aboveViewport && scroller) {
+				scroller.scrollTop += card.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 40;
+			}
+		});
+		owner.registerDomEvent(content, "focusin", () => {
+			if (!isExpanded() && content.hasClass("is-preview")) {
+				setExpanded(true);
+				update();
+			}
+		});
+		button.hidden = true;
+		// ResizeObserver delivers initial geometry before paint, without a per-card forced layout.
+		observeContent(this.memoRenderOwner, owner, body, measure, update);
+	}
+
+	render(parentEl: HTMLElement, memos: MemoEntry[], callbacks: MemoStreamRenderCallbacks): void {
+		const generation = ++this.renderGeneration;
+		this.lastCallbacks = callbacks;
+		callbacks.beforeRebuild?.(parentEl);
+		this.resetOwner();
+		this.dayHeads = [];
+		this.activeDayHeadEl = null;
+		this.renderedCards = new WeakMap();
+
+		const oldStreams = parentEl.querySelectorAll(".memos-stream");
+		const listEl = parentEl.createDiv({ cls: "memos-stream" });
+		oldStreams.forEach((el) => el.remove());
+
+		callbacks.renderActiveFilterBar(listEl, memos.length);
+
+		const visibleEndInitial = Math.min(memos.length, callbacks.getVisibleCount());
+		const pending = callbacks.getPendingInlineTarget();
+		if (pending && !memos.slice(0, visibleEndInitial).some((memo) => memoDisclosureKey(memo) === pending.id)) {
+			const owner = this.memoRenderOwner.addChild(new Component());
+			callbacks.renderCard(listEl, pending.memo, owner, { outsideFilter: true });
+		}
+
+		if (!memos.length && !pending) {
+			callbacks.renderEmptyState(listEl);
+			return;
+		}
+
+		let visibleEnd = Math.min(memos.length, callbacks.getVisibleCount());
+		let lastDayKey = "";
+		let index = 0;
+
+		const renderLoadMore = (): void => {
+			if (visibleEnd < memos.length) {
+				const loadMoreWrapEl = listEl.createDiv({ cls: "memos-load-more-wrap" });
+				const remainingCount = memos.length - visibleEnd;
+				const loadMoreButtonEl = loadMoreWrapEl.createEl("button", {
+					cls: "memos-load-more-button",
+					text: t("view.loadMore", remainingCount),
+					attr: {
+						type: "button",
+						"aria-label": `Load ${Math.min(this.pageSize, remainingCount)} more memos`,
+					},
+				});
+				loadMoreButtonEl.addEventListener("click", () => {
+					loadMoreWrapEl.remove();
+					listEl.querySelector(".memos-new-memo-hint")?.remove();
+					callbacks.onLoadMore(this.pageSize);
+					visibleEnd = Math.min(memos.length, callbacks.getVisibleCount());
+					renderBatch();
+				});
+			}
+		};
+
+		const renderBatch = (): void => {
+			if (generation !== this.renderGeneration || callbacks.isClosed() || !listEl.isConnected) return;
+			const started = Date.now();
+			const end = Math.min(index + this.batchSize, visibleEnd);
+			for (; index < end; index++) {
+				const memo = memos[index]!;
+				if (memo.dayKey !== lastDayKey) {
+					lastDayKey = memo.dayKey;
+					const dayHeadEl = listEl.createDiv({ cls: "memos-day-head" });
+					this.dayHeads.push(dayHeadEl);
+					dayHeadEl.createSpan({ cls: "memos-day-head-label", text: formatReadableDay(memo.dayKey) });
+				}
+				const owner = this.memoRenderOwner.addChild(new Component());
+				const card = callbacks.renderCard(listEl, memo, owner, {});
+				this.renderedCards.set(memo, { card, owner });
+				// Expensive Markdown must yield before it delays the first viewport.
+				if (Date.now() - started >= 6) { index++; break; }
+			}
+			if (index < visibleEnd) {
+				callbacks.scheduleTimeout(renderBatch, 0);
+			} else if (this.compact) {
+				listEl.querySelector(".memos-new-memo-hint")?.remove();
+				const hintEl = listEl.createDiv({ cls: "memos-new-memo-hint" });
+				setIcon(hintEl, "plus");
+				const scrollBtn = parentEl.querySelector(":scope > .memos-scroll-to-bottom");
+				if (scrollBtn) parentEl.appendChild(scrollBtn);
+			}
+			if (index === visibleEnd) renderLoadMore();
+		};
+		renderBatch();
+	}
+}
