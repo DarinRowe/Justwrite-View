@@ -127,11 +127,7 @@ npm run dev
 
 ## Acknowledgements
 
-Justwrite-View is forked from [Memos View](https://github.com/likemuuxi/obsidian-memos-view) by [Muuxi](https://github.com/likemuuxi). If you appreciate the original upstream work, you can support the original author:
-
-<a href="https://ko-fi.com/muuxi" target="_blank">
-  <img src="https://img.shields.io/badge/Ko--fi-Support%20Muuxi-orange?logo=ko-fi&logoColor=white" alt="Ko-fi">
-</a>
+Justwrite-View is forked from [Memos View](https://github.com/likemuuxi/obsidian-memos-view) by [Muuxi](https://github.com/likemuuxi).
 
 ## License
 

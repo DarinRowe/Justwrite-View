@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { loadEditingModules } = require('./helpers/loadEntryStore.cjs');
+const { loadTs, loadEditingModules } = require('./helpers/loadEntryStore.cjs');
 
 test('InlineEditSession atomically resets preview flag across save, cancel, source-mode switch, and clearIfMatching', async () => {
   const notices = [];
@@ -186,4 +186,17 @@ test('MemoComposer routes writes by Source Mode, updates Journal placeholders, q
   await composer.save();
   assert.deepEqual(calls[1], ['memo', 'All-mode memo']);
   assert.equal(notices.at(-1), 'notices.savedToToday');
+});
+
+test('i18n unifies all save/submit button labels to Save / 保存 across memos, journal, and inline editing', () => {
+  const i18n = loadTs('src/i18n/index.ts');
+  i18n.setLocale('en');
+  assert.equal(i18n.t('view.save'), 'Save');
+  assert.equal(i18n.t('view.saveMemo'), 'Save');
+  assert.equal(i18n.t('view.saveJournal'), 'Save');
+
+  i18n.setLocale('zh-CN');
+  assert.equal(i18n.t('view.save'), '保存');
+  assert.equal(i18n.t('view.saveMemo'), '保存');
+  assert.equal(i18n.t('view.saveJournal'), '保存');
 });
