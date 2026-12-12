@@ -1,7 +1,7 @@
 {
 	"id": "justwrite-view",
 	"name": "Justwrite-View",
-	"version": "1.0.3",
+	"version": "1.0.4",
 	"minAppVersion": "1.7.2",
 	"description": "A flomo-inspired Memos and Journal stream built from your daily notes.",
 	"author": "DarinRowe",
