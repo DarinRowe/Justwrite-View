@@ -44,8 +44,8 @@ function createLocalTimestampForFileName(date: Date): string {
 
 export function lockEditorControls(rootEl: ParentNode | null | undefined, selector?: string): () => void {
 	if (!rootEl) return () => {};
-	const query = selector ? `${selector} button, ${selector} textarea` : "button, textarea";
-	const controls = [...rootEl.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>(query)];
+	const query = selector ? `${selector} button, ${selector} textarea, ${selector} input[type=date], ${selector} select` : "button, textarea";
+	const controls = [...rootEl.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement | HTMLInputElement | HTMLSelectElement>(query)];
 	const previous = controls.map((control) => control.disabled);
 	controls.forEach((control) => {
 		control.disabled = true;
@@ -149,7 +149,7 @@ async function renderOwnedMarkdownPreview(
  * image paste, wikilink/tag completions, preview lifecycle, and mobile fullscreen modal.
  */
 export function mountMemoEditor(options: MemoEditorOptions): MountedMemoEditor {
-	const { host, editorWrapEl, toolsEl, sourcePath } = options;
+	const { host, editorWrapEl, toolsEl } = options;
 
 	const textareaEl = editorWrapEl.createEl("textarea", {
 		cls: options.textareaClass,
@@ -170,7 +170,7 @@ export function mountMemoEditor(options: MemoEditorOptions): MountedMemoEditor {
 			});
 			return;
 		}
-		await renderOwnedMarkdownPreview(host, targetPreviewEl, value, sourcePath);
+		await renderOwnedMarkdownPreview(host, targetPreviewEl, value, options.sourcePath);
 	};
 
 	const notifyValueChange = (nextValue: string): void => {
@@ -243,7 +243,7 @@ export function mountMemoEditor(options: MemoEditorOptions): MountedMemoEditor {
 		notifyValueChange(textareaEl.value);
 	});
 	textareaEl.addEventListener("paste", (event) => {
-		void handleImagePaste(host, event, textareaEl, sourcePath);
+		void handleImagePaste(host, event, textareaEl, options.sourcePath);
 	});
 
 	const renderPreviewState = async (): Promise<void> => {
@@ -300,8 +300,11 @@ export function mountMemoEditor(options: MemoEditorOptions): MountedMemoEditor {
 		toolsEl.createDiv({ cls: "memos-tool-divider" });
 	};
 
-	addTool("square-check", t("view.insertTaskList"), () => {
+	addTool("square", t("view.insertTaskList"), () => {
 		applyEdit(toggleLinePrefixText(textareaEl.value, textareaEl.selectionStart ?? 0, textareaEl.selectionEnd ?? 0, "- [ ] "));
+	});
+	addTool("square-check", t("view.insertCompletedTask"), () => {
+		applyEdit(toggleLinePrefixText(textareaEl.value, textareaEl.selectionStart, textareaEl.selectionEnd, "- [x] "));
 	});
 	addTool("list", t("view.insertBulletList"), () => {
 		applyEdit(toggleLinePrefixText(textareaEl.value, textareaEl.selectionStart ?? 0, textareaEl.selectionEnd ?? 0, "- "));
@@ -311,11 +314,11 @@ export function mountMemoEditor(options: MemoEditorOptions): MountedMemoEditor {
 	});
 	addDivider();
 	addTool("image", t("view.insertImage"), () => {
-		new AttachmentPickerModal(host.app, sourcePath, host.getImageEmbedStyle(), (markdownLink) => {
+		new AttachmentPickerModal(host.app, options.sourcePath, host.getImageEmbedStyle(), (markdownLink) => {
 			insertText(markdownLink);
 		}).open();
 	});
-	mountVoiceToolButton(host, toolsEl, sourcePath, insertText);
+	mountVoiceToolButton(host, toolsEl, () => options.sourcePath, insertText);
 
 	addDivider();
 	const previewBtn = addTool(options.getPreview() ? "pencil" : "eye", t("view.togglePreview"), () => {
@@ -354,7 +357,7 @@ export function mountMemoEditor(options: MemoEditorOptions): MountedMemoEditor {
 				app: host.app,
 				input: textareaEl,
 				panel: wikilinkSuggestEl,
-				sourcePath,
+				get sourcePath() { return options.sourcePath; },
 				onChange: notifyValueChange,
 				ensureBlockId: host.ensureBlockId,
 				onBlockError: host.onBlockError,
@@ -413,7 +416,7 @@ function updateSelectionToolbar(toolbarEl: HTMLElement, textareaEl: HTMLTextArea
 function mountVoiceToolButton(
 	host: RichEditorHost,
 	parentEl: HTMLElement,
-	sourcePath: string,
+	getSourcePath: () => string,
 	onInsert: (markdownLink: string) => void,
 ): void {
 	const buttonEl = parentEl.createEl("button", {
@@ -449,6 +452,7 @@ function mountVoiceToolButton(
 					if (recording) {
 						try {
 							const filename = `Voice recording ${createLocalTimestampForFileName(new Date())}.${recording.ext}`;
+							const sourcePath = getSourcePath();
 							const attachmentPath = await host.app.fileManager.getAvailablePathForAttachment(filename, sourcePath);
 							const file = await host.app.vault.createBinary(attachmentPath, recording.buffer);
 							onInsert(buildAttachmentEmbedLink(file, sourcePath, host.getImageEmbedStyle()));

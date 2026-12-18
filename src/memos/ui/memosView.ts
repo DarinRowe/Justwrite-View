@@ -81,8 +81,9 @@ export class MemosView extends ItemView {
 				},
 				createEditorHost: (owner) => this.createEditorHost(owner),
 				saveMemo: async (content) => Boolean(await this.plugin.appendMemoToToday(content, { refresh: false })),
-				saveJournal: async (concept, content) => Boolean(await this.plugin.appendJournalEntry(concept, content, { refresh: false })),
-				openTodayJournal: () => this.plugin.openTodayJournalNote(),
+				saveJournal: async (concept, content, day) => Boolean(await this.plugin.appendJournalEntry(concept, content, { refresh: false, day })),
+				openJournal: (day) => this.plugin.openJournalNote(day),
+				getJournalToday: () => this.plugin.entryStore.getJournalDate(),
 				afterSave: () => this.refreshAfterMutation(),
 				scheduleTimeout: (callback, delay) => this.scheduleTimeout(callback, delay),
 			});
@@ -535,7 +536,7 @@ export class MemosView extends ItemView {
 	private getComposerSourcePath(): string {
 		const store = this.plugin.entryStore;
 		if (this.getActiveSourceMode() === "journal") {
-			return store?.getTodayJournalNotePath?.() ?? store?.getTodayDailyNotePath?.() ?? "";
+			return store?.getJournalNotePath?.(store.getJournalDate(this.composer.journalDay)) ?? store?.getTodayDailyNotePath?.() ?? "";
 		}
 		return store?.getTodayDailyNotePath?.() ?? "";
 	}

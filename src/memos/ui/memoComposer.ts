@@ -1,4 +1,4 @@
-import { Component, Notice, Platform, setIcon } from "obsidian";
+import { Component, Menu, Notice, Platform, setIcon } from "obsidian";
 import type { MemoEntry, StreamSourceMode } from "../../types";
 import { t } from "../../i18n";
 import {
@@ -23,8 +23,9 @@ export interface MemoComposerHost {
 	onJournalConceptChange: (concept: JournalConcept) => void;
 	createEditorHost: (owner: Component) => RichEditorHost;
 	saveMemo: (content: string) => Promise<boolean>;
-	saveJournal: (concept: JournalConcept, content: string) => Promise<boolean>;
-	openTodayJournal: () => Promise<void>;
+	saveJournal: (concept: JournalConcept, content: string, day?: string) => Promise<boolean>;
+	openJournal: (day?: string) => Promise<void>;
+	getJournalToday: () => Date;
 	afterSave: () => Promise<void>;
 	scheduleTimeout: (callback: () => void, delay: number) => void;
 }
@@ -38,6 +39,7 @@ export class MemoComposer {
 	isPreview = false;
 	isSaving = false;
 	isExpanded = !Platform?.isPhone;
+	journalDay?: string;
 	journalSections: JournalSectionOption[] = DEFAULT_JOURNAL_HEADINGS
 		? DEFAULT_JOURNAL_HEADINGS.map((item) => ({ ...item }))
 		: [];
@@ -161,6 +163,7 @@ export class MemoComposer {
 		const footerEl = composerEl.createDiv({ cls: "memos-composer-footer" });
 		const toolsEl = footerEl.createDiv({ cls: "memos-composer-tools" });
 
+		const { host } = this;
 		const mounted = mountMemoEditor({
 			host: this.host.createEditorHost(owner),
 			editorWrapEl,
@@ -170,7 +173,7 @@ export class MemoComposer {
 			previewToggleClass: "memos-preview-toggle",
 			placeholder: composerPlaceholder,
 			emptyPreviewText: t("view.composerPlaceholder"),
-			sourcePath: this.host.getSourcePath(),
+			get sourcePath() { return host.getSourcePath(); },
 			getValue: () => this.value,
 			setValue: (value) => {
 				this.value = value;
@@ -297,19 +300,19 @@ export class MemoComposer {
 		const unlock = lockEditorControls(this.host.getRootContainer(), ".memos-composer");
 		const isJournalMode = this.host.getSourceMode() === "journal";
 		const content = this.value;
+		const day = isJournalMode ? this.journalDay : undefined;
 		try {
 			const saved = isJournalMode
-				? await this.host.saveJournal(this.getActiveJournalConcept(), content)
+				? await this.host.saveJournal(this.getActiveJournalConcept(), content, day)
 				: await this.host.saveMemo(content);
 			if (!saved) return;
 			if (this.value === content) {
-				this.value = "";
-				this.clearInput();
+				this.clearDraft(false);
 				if (Platform?.isPhone) {
 					this.setCollapsed(true);
 				}
 			}
-			new Notice(t(isJournalMode ? "notices.journalSaved" : "notices.savedToToday"));
+			new Notice(day ? t("notices.journalSavedForDate", day) : t(isJournalMode ? "notices.journalSaved" : "notices.savedToToday"));
 			await this.host.afterSave();
 		} finally {
 			this.isSaving = false;
@@ -347,6 +350,8 @@ export class MemoComposer {
 
 	clearDraft(focusInput = true): void {
 		this.value = "";
+		this.journalDay = undefined;
+		this.syncJournalDate();
 		this.clearInput();
 		if (focusInput) {
 			this.resolveLiveTextarea()?.focus();
@@ -432,16 +437,76 @@ export class MemoComposer {
 			this.setJournalConcept(selectEl.value as JournalConcept);
 		});
 
-		const openTodayBtn = headerRowEl.createEl("button", {
-			cls: "memos-journal-open-today-ghost",
-			attr: { type: "button", "aria-label": t("view.openTodayJournal") },
+		const picker = headerRowEl.createDiv({ cls: "memos-journal-picker" });
+		const trigger = picker.createEl("button", {
+			cls: "memos-journal-day",
+			attr: { type: "button", "aria-haspopup": "menu" },
 		});
-		const btnIcon = openTodayBtn.createSpan({ cls: "memos-journal-open-today-icon" });
+		setIcon(trigger.createSpan(), "calendar-days");
+		trigger.createSpan({ cls: "memos-journal-day-label" });
+		setIcon(trigger.createSpan(), "chevron-down");
+		const date = picker.createEl("input", {
+			cls: "memos-journal-date",
+			attr: { type: "date", "aria-label": t("view.journalDate"), tabindex: "-1" },
+		});
+		const selectDay = (day?: string) => {
+			this.journalDay = day === this.host.getJournalToday().toISOString().slice(0, 10) ? undefined : day;
+			this.syncJournalDate(composerEl);
+		};
+		trigger.addEventListener("click", () => {
+			this.syncJournalDate(composerEl);
+			const menu = new Menu().setUseNativeMenu(false);
+			for (const { day, label } of this.recentDays()) {
+				menu.addItem(item => item.setTitle(label).setChecked(date.value === day)
+					.onClick(() => selectDay(day)));
+			}
+			menu.addItem(item => item.setTitle(t("view.chooseDate")).setIcon("calendar-days").onClick(() => {
+				try {
+					date.showPicker();
+				} catch {
+					// WebViews without a native picker still allow direct date entry.
+					picker.addClass("is-editing");
+					date.focus();
+					date.click();
+				}
+			}));
+			const rect = trigger.getBoundingClientRect();
+			menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 }, trigger.ownerDocument);
+		});
+		date.addEventListener("blur", () => picker.removeClass("is-editing"));
+		date.addEventListener("change", () => selectDay(date.value || undefined));
+		this.syncJournalDate(composerEl);
+
+		const openBtn = headerRowEl.createEl("button", {
+			cls: "memos-journal-open-ghost",
+			attr: { type: "button", "aria-label": t("view.openJournal") },
+		});
+		const btnIcon = openBtn.createSpan({ cls: "memos-journal-open-icon" });
 		setIcon(btnIcon, "file-pen-line");
-		openTodayBtn.createSpan({ text: t("view.openTodayJournal") });
-		openTodayBtn.addEventListener("click", () => {
-			void this.host.openTodayJournal();
+		openBtn.addEventListener("click", () => {
+			void this.host.openJournal(this.journalDay);
 		});
+	}
+
+	private recentDays(): { day: string; label: string }[] {
+		const date = this.host.getJournalToday();
+		return ["dayToday", "dayYesterday", "dayTwoDaysAgo", "dayThreeDaysAgo"].map(key => {
+			const day = date.toISOString().slice(0, 10);
+			date.setUTCDate(date.getUTCDate() - 1);
+			return { day, label: t(`view.${key}`) };
+		});
+	}
+
+	private syncJournalDate(root = this.resolveLiveComposer()): void {
+		const date = root?.querySelector<HTMLInputElement>(".memos-journal-date");
+		const trigger = root?.querySelector<HTMLButtonElement>(".memos-journal-day");
+		const label = trigger?.querySelector(".memos-journal-day-label");
+		if (!date || !trigger || !label) return;
+		const days = this.recentDays();
+		date.value = this.journalDay ?? days[0]!.day;
+		label.textContent = days.find(item => item.day === date.value)?.label ?? date.value;
+		trigger.toggleClass("is-selected", Boolean(this.journalDay));
+		trigger.setAttribute("aria-label", `${t("view.journalDate")} · ${date.value}`);
 	}
 
 	private resolveLiveComposer(): HTMLElement | null {

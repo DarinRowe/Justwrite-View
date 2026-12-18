@@ -92,13 +92,24 @@ test('MemoComposer routes writes by Source Mode, updates Journal placeholders, q
   const notices = [];
   const calls = [];
   const conceptChanges = [];
+  const menuActions = [];
+  class Menu {
+    constructor() { menuActions.length = 0; }
+    addItem(build) { build(this); }
+    setUseNativeMenu() { return this; }
+    setTitle() { return this; }
+    setChecked() { return this; }
+    setIcon() { return this; }
+    onClick(action) { menuActions.push(action); }
+    showAtPosition() {}
+  }
   let sourceMode = 'journal';
   let savedConcept = undefined;
   let afterSaves = 0;
 
   const obsidian = {
     Notice: class { constructor(msg) { notices.push(msg); } },
-    Platform: { isPhone: true },
+    Platform: { isPhone: true }, Menu,
     setIcon() {},
   };
   const { memoComposer } = loadEditingModules({ obsidian });
@@ -113,6 +124,15 @@ test('MemoComposer routes writes by Source Mode, updates Journal placeholders, q
     placeholder: '',
     disabled: false,
     children: [],
+    getBoundingClientRect() { return {left: 0, bottom: 0}; },
+    createEl(tag, opts) {
+      const el = makeEl(opts?.cls);
+      this.children.push(el);
+      return el;
+    },
+    createSpan(opts) { return this.createEl('span', opts); },
+    createDiv(opts) { return this.createEl('div', opts); },
+    addEventListener(event, callback) { this[event] = callback; },
     toggleClass(name, force) { if (force) this.classes.add(name); else this.classes.delete(name); },
     setAttribute() {},
     focus() {},
@@ -142,6 +162,8 @@ test('MemoComposer routes writes by Source Mode, updates Journal placeholders, q
   const wrapper = makeEl('root');
   wrapper.children.push(root);
 
+  let saveOk = false;
+  let openedDay;
   const composer = new MemoComposer({
     getSourceMode: () => sourceMode,
     getSourcePath: () => '2026-12-10.md',
@@ -151,8 +173,12 @@ test('MemoComposer routes writes by Source Mode, updates Journal placeholders, q
     onJournalConceptChange: (concept) => { savedConcept = concept; conceptChanges.push(concept); },
     createEditorHost: () => ({}),
     saveMemo: async (content) => { calls.push(['memo', content]); return true; },
-    saveJournal: async (concept, content) => { calls.push(['journal', concept, content]); return true; },
-    openTodayJournal: async () => {},
+    saveJournal: async (concept, content, day) => {
+      if (saveOk) calls.push(['journal', concept, content, day]);
+      return saveOk;
+    },
+    getJournalToday: () => new Date('2026-01-01T01:00:00Z'),
+    openJournal: async (day) => { openedDay = day; },
     afterSave: async () => { afterSaves++; },
     scheduleTimeout: (cb) => cb(),
   });
@@ -172,10 +198,40 @@ test('MemoComposer routes writes by Source Mode, updates Journal placeholders, q
   assert.equal(collapsedText.textContent, 'view.draftPrefix:2026-12-10 09:30');
   assert.equal(collapsedClear.hidden, false);
 
+  composer.renderJournalHeader(root);
+  const date = root.querySelector('.memos-journal-date');
+  const shortcut = root.querySelector('.memos-journal-day');
+  assert.equal(date.value, '2026-01-01');
+  shortcut.click();
+  menuActions[1]();
+  assert.equal(date.value, '2025-12-31');
+  root.querySelector('.memos-journal-open-ghost').click();
+  assert.equal(openedDay, date.value);
+  shortcut.click();
+  menuActions[2]();
+  assert.equal(date.value, '2025-12-30');
+  assert.equal(root.querySelector('.memos-journal-day-label').textContent, 'view.dayTwoDaysAgo');
+  shortcut.click();
+  menuActions[3]();
+  assert.equal(date.value, '2025-12-29');
+  assert.equal(root.querySelector('.memos-journal-day-label').textContent, 'view.dayThreeDaysAgo');
+  shortcut.click();
+  menuActions[0]();
+  assert.equal(date.value, '2026-01-01');
+  date.value = '2025-12-25';
+  date.change();
+  const draft = composer.value;
+  await composer.save();
+  assert.equal(composer.value, draft);
+  assert.equal(composer.journalDay, '2025-12-25');
+  saveOk = true;
+
   // Saving in journal mode routes to saveJournal and collapses back on phone
   await composer.save();
   assert.equal(calls[0][0], 'journal');
   assert.equal(calls[0][1], 'Done');
+  assert.equal(calls[0][3], '2025-12-25');
+  assert.equal(date.value, '2026-01-01');
   assert.equal(composer.value, '');
   assert.equal(composer.isExpanded, false);
   assert.equal(afterSaves, 1);

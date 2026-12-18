@@ -292,12 +292,12 @@ export default class MemosViewPlugin extends Plugin {
 		await this.app.workspace.openLinkText(`${file.basename}#${heading}`, file.path, false);
 	}
 
-	async openTodayJournalNote(): Promise<void> {
+	async openJournalNote(day?: string): Promise<void> {
 		try {
-			const file = await this.entryStore.ensureTodayJournalNote();
+			const file = await this.entryStore.ensureJournalNote(day);
 			await this.app.workspace.getLeaf(false).openFile(file);
 		} catch (error) {
-			console.error("Failed to open today's journal note", error);
+			console.error("Failed to open journal note", error);
 			new Notice(t("notices.journalSaveFailed"));
 		}
 	}
@@ -307,10 +307,10 @@ export default class MemosViewPlugin extends Plugin {
 	async appendJournalEntry(
 		concept: JournalConcept,
 		content: string,
-		options: { refresh?: boolean; timestamp?: Date } = {},
+		options: { refresh?: boolean; timestamp?: Date; day?: string } = {},
 	): Promise<string | null> {
 		try {
-			const filePath = await this.entryStore.captureJournal(concept, content, options.timestamp);
+			const filePath = await this.entryStore.captureJournal(concept, content, options.timestamp, options.day);
 			if (!filePath) return null;
 			if (options.refresh !== false) await this.refreshAllMemosViews();
 			return filePath;

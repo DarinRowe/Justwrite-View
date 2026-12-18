@@ -125,16 +125,24 @@ export function toggleLinePrefixText(
 	const lineEndIndex = value.indexOf("\n", end);
 	const lineEnd = lineEndIndex === -1 ? value.length : lineEndIndex;
 	const lines = value.slice(lineStart, lineEnd).split("\n");
-	const shouldRemove = lines.every((line) => line.startsWith(prefix));
-	const replacement = lines
-		.map((line) => (shouldRemove ? line.slice(prefix.length) : `${prefix}${line}`))
-		.join("\n");
+	const isTask = prefix === "- [ ] " || prefix === "- [x] ";
+	const shouldRemove = lines.every(line => isTask
+		? line.trimStart().slice(0, prefix.length).toLowerCase() === prefix
+		: line.startsWith(prefix));
+	const replacement = lines.map(line => {
+		if (!isTask) return shouldRemove ? line.slice(prefix.length) : prefix + line;
+		// Keep indentation and replace an existing list marker instead of nesting tasks.
+		return line.replace(/^(\s*)(?:[-*+][ \t]+(?:\[[ xX]\](?:[ \t]+|$))?)?/, "$1" + (shouldRemove ? "" : prefix));
+	}).join("\n");
+	const caret = isTask && start === end
+		? Math.max(lineStart, start + replacement.length - (lineEnd - lineStart))
+		: null;
 	return {
 		insertStart: lineStart,
 		insertEnd: lineEnd,
 		replacement,
-		nextStart: lineStart,
-		nextEnd: lineStart + replacement.length,
+		nextStart: caret ?? lineStart,
+		nextEnd: caret ?? lineStart + replacement.length,
 	};
 }
 

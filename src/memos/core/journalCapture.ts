@@ -141,8 +141,8 @@ export function formatJournalEntryLines(
 		const items: string[] = [];
 		for (const line of rawLines) {
 			if (!line.trim()) continue;
-			// Preserve indented sub-bullets while prefixing top-level items with the section marker.
-			if (/^[ \t]+/.test(line)) {
+			// Explicit task states take precedence over the section default.
+			if (/^[ \t]+/.test(line) || /^[-*+][ \t]+\[[ xX]\](?:[ \t]|$)/.test(line)) {
 				items.push(line);
 			} else {
 				items.push(marker + line.replace(/^[-*][ \t]+(?:\[[ xX]\][ \t]*)?/, ""));

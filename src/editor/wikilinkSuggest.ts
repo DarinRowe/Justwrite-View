@@ -70,7 +70,7 @@ const kindLabels = {
 
 /** Cohesive wikilink completion adapter behind CompletionPanel's CompletionSource seam. */
 export function wikilinkSource(options: WikilinkCompletionOptions): CompletionSource {
-	const { app, input, panel, sourcePath, onChange, ensureBlockId, onBlockError } = options;
+	const { app, input, panel, onChange, ensureBlockId, onBlockError } = options;
 	let lockedPath: string | null = null;
 	const replace = (value: string, cursor: number): void => {
 		input.value = value;
@@ -130,6 +130,7 @@ export function wikilinkSource(options: WikilinkCompletionOptions): CompletionSo
 				const query = context.filePart.trim();
 				if (!(file instanceof TFile) || (query && query !== file.basename && query !== file.path)) lockedPath = null;
 			}
+			const { sourcePath } = options;
 			const normalized = expandEmptyAnchorToCurrentFile(app, context, sourcePath);
 			return getWikilinkSuggestions(app, normalized, sourcePath, lockedPath).then((items) =>
 				items.map((item) => makeOption(item, context)),
