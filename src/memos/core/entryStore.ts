@@ -400,10 +400,20 @@ export class EntryStore {
 		return normalizePath(folder ? `${folder}/${fileName}.md` : `${fileName}.md`);
 	}
 
-	getTodayJournalNotePath(timezone?: string, timestamp = new Date()): string {
+	getJournalDate(day?: string, timestamp = new Date(), timezone = this.justwriteConfigCache?.value.timezone): Date {
+		const wall = captureDate(timestamp, this.getSettings().captureTimezone || timezone);
+		if (!day) return wall;
+
+		// The calendar day is already in the capture timezone. Only borrow the clock.
+		const selected = new Date(day + "T00:00:00Z");
+		if (selected.toISOString().slice(0, 10) !== day) throw new Error("Invalid journal date");
+		selected.setUTCHours(wall.getUTCHours(), wall.getUTCMinutes(), wall.getUTCSeconds());
+		return selected;
+	}
+
+	getJournalNotePath(date: Date): string {
 		const folder = normalizeFolder(this.getDailyNotesFolder());
-		const now = captureDate(timestamp, timezone || this.getSettings().captureTimezone);
-		const fileName = formatDateByPattern(now, this.getDailyNotesFormat());
+		const fileName = formatDateByPattern(date, this.getDailyNotesFormat());
 		return normalizePath(folder ? `${folder}/${fileName}.md` : `${fileName}.md`);
 	}
 
@@ -634,51 +644,39 @@ export class EntryStore {
 		concept: JournalConcept,
 		content: string,
 		timestamp = new Date(),
+		day?: string,
 	): Promise<string | null> {
 		const normalized = normalizeMemoBody(content);
 		if (!normalized) return null;
 
 		const config = await this.loadJustwriteConfig();
-		const timezone = this.getSettings().captureTimezone || config.timezone;
-		const now = captureDate(timestamp, timezone);
+		const now = this.getJournalDate(day, timestamp, config.timezone);
 		const timeLabel = formatTimeByPattern(now, "HH:mm");
 		const { items, separator } = formatJournalEntryLines(concept, normalized, timeLabel);
 		if (!items.length) return null;
 
-		const folder = normalizeFolder(this.getDailyNotesFolder());
-		const fileName = formatDateByPattern(now, this.getDailyNotesFormat());
-		const filePath = normalizePath(folder ? `${folder}/${fileName}.md` : `${fileName}.md`);
 		const heading = resolveJournalHeading(concept, config);
-		const templatePath = this.dailyNotesConfig?.template;
-		const template = async (): Promise<string> => (
-			templatePath
-				? renderDailyNoteTemplate(await readDailyNoteTemplate(this.app, templatePath), now, fileName, true)
-				: ""
-		);
-
-		this.invalidateFile(filePath);
-		await createOrProcessNote(
-			this.app.vault,
-			filePath,
-			(raw) => insertJournalEntry(raw, heading, items, separator),
-			template,
-		);
-		return filePath;
+		const file = await this.writeJournalNote(now, (raw) => insertJournalEntry(raw, heading, items, separator));
+		return file.path;
 	}
 
-	async ensureTodayJournalNote(timestamp = new Date()): Promise<TFile> {
+	async ensureJournalNote(day?: string, timestamp = new Date()): Promise<TFile> {
 		await this.loadDailyNotesConfig();
-		const now = captureDate(timestamp, this.getSettings().captureTimezone);
-		const folder = normalizeFolder(this.getDailyNotesFolder());
+		const config = await this.loadJustwriteConfig();
+		return this.writeJournalNote(this.getJournalDate(day, timestamp, config.timezone), null);
+	}
+
+	private async writeJournalNote(now: Date, transform: ((raw: string) => string) | null): Promise<TFile> {
+		const filePath = this.getJournalNotePath(now);
+		if (transform) this.invalidateFile(filePath);
 		const fileName = formatDateByPattern(now, this.getDailyNotesFormat());
-		const filePath = normalizePath(folder ? `${folder}/${fileName}.md` : `${fileName}.md`);
 		const templatePath = this.dailyNotesConfig?.template;
 		const template = async (): Promise<string> => (
 			templatePath
 				? renderDailyNoteTemplate(await readDailyNoteTemplate(this.app, templatePath), now, fileName, true)
 				: ""
 		);
-		return createOrProcessNote(this.app.vault, filePath, null, template);
+		return createOrProcessNote(this.app.vault, filePath, transform, template);
 	}
 
 	async updateMemo(memo: MemoEntry, nextContent: string): Promise<MutationStatus> {

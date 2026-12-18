@@ -37,6 +37,8 @@ interface TranslationStrings {
 		newMemoHint: string;
 		dayToday: string;
 		dayYesterday: string;
+		dayTwoDaysAgo: string;
+		dayThreeDaysAgo: string;
 		dayLabel: string;
 		loadMore: string;
 		backToTop: string;
@@ -76,6 +78,7 @@ interface TranslationStrings {
 		insertBulletList: string;
 		insertNumberedList: string;
 		insertTaskList: string;
+		insertCompletedTask: string;
 		openSourceFile: string;
 		nextRandomMemo: string;
 		editing: string;
@@ -91,7 +94,9 @@ interface TranslationStrings {
 		sourceModeAll: string;
 		sourceModeLabel: string;
 		journalBadge: string;
-		openTodayJournal: string;
+		openJournal: string;
+		journalDate: string;
+		chooseDate: string;
 		journalBarSubtitle: string;
 		journalSectionLabel: string;
 		journalComposerPlaceholder: string;
@@ -172,6 +177,7 @@ interface TranslationStrings {
 		voiceMicDenied: string;
 		memoUpdateFailed: string;
 		journalSaved: string;
+		journalSavedForDate: string;
 		journalUpdated: string;
 		journalSaveFailed: string;
 		journalChangedExternally: string;
@@ -293,6 +299,8 @@ const en: TranslationStrings = {
 		newMemoHint: "New memo will appear here",
 		dayToday: "Today",
 		dayYesterday: "Yesterday",
+		dayTwoDaysAgo: "2 days ago",
+		dayThreeDaysAgo: "3 days ago",
 		dayLabel: "{} · {}",
 		loadMore: "Load more ({} remaining)",
 		backToTop: "Back to top",
@@ -331,7 +339,8 @@ const en: TranslationStrings = {
 		clearFormat: "Clear formatting",
 		insertBulletList: "Insert bullet list",
 		insertNumberedList: "Insert numbered list",
-		insertTaskList: "Insert task list",
+		insertTaskList: "Incomplete task",
+		insertCompletedTask: "Completed task",
 		openSourceFile: "Open source file",
 		nextRandomMemo: "Next random memo",
 		editing: "Editing: {}",
@@ -347,11 +356,13 @@ const en: TranslationStrings = {
 		sourceModeAll: "All",
 		sourceModeLabel: "Content source",
 		journalBadge: "Journal",
-		openTodayJournal: "Open today's journal",
+		openJournal: "Open journal",
+		journalDate: "Journal date",
+		chooseDate: "Choose date…",
 		journalBarSubtitle: "Daily notes · {}",
 		journalSectionLabel: "Journal section",
-		journalComposerPlaceholder: "Write to today's journal...",
-		journalPlaceholderProse: "Write to today's journal (adds **HH:mm** timestamp)...",
+		journalComposerPlaceholder: "Write to journal...",
+		journalPlaceholderProse: "Write to journal (adds **HH:mm** timestamp)...",
 		journalPlaceholderDone: "Log completed item (auto-adds - [x] per line)...",
 		journalPlaceholderTodo: "Add a to-do item (auto-adds - [ ] per line)...",
 		journalPlaceholderBullet: "Add a list item (auto-adds - per line)...",
@@ -427,9 +438,10 @@ const en: TranslationStrings = {
 		voiceUnsupported: "Voice recording is not supported in this environment.",
 		voiceMicDenied: "Microphone access was denied.",
 		memoUpdateFailed: "Failed to update the memo file.",
+		journalSavedForDate: "Saved to journal for {}.",
 		journalSaved: "Saved to today's journal.",
 		journalUpdated: "Journal updated.",
-		journalSaveFailed: "Failed to update today's journal.",
+		journalSaveFailed: "Failed to update journal.",
 		journalChangedExternally: "Journal changed externally; refresh before saving.",
 		wechatDesktopOnly: "WeChat integration is only available on desktop.",
 		wechatStarted: "WeChat receiver started.",
@@ -549,6 +561,8 @@ const zhCN: TranslationStrings = {
 		newMemoHint: "新条目会出现在这里",
 		dayToday: "今天",
 		dayYesterday: "昨天",
+		dayTwoDaysAgo: "前天",
+		dayThreeDaysAgo: "大前天",
 		dayLabel: "{} · {}",
 		loadMore: "加载更多（剩余 {} 条）",
 		backToTop: "回到顶部",
@@ -587,7 +601,8 @@ const zhCN: TranslationStrings = {
 		clearFormat: "清除格式",
 		insertBulletList: "无序列表",
 		insertNumberedList: "有序列表",
-		insertTaskList: "任务列表",
+		insertTaskList: "未完成任务",
+		insertCompletedTask: "已完成任务",
 		openSourceFile: "打开源文件",
 		nextRandomMemo: "下一条随机备忘录",
 		editing: "正在编辑：{}",
@@ -603,11 +618,13 @@ const zhCN: TranslationStrings = {
 		sourceModeAll: "全部",
 		sourceModeLabel: "内容视图",
 		journalBadge: "日记",
-		openTodayJournal: "打开今日日记",
+		openJournal: "打开日记",
+		journalDate: "日记日期",
+		chooseDate: "选择日期…",
 		journalBarSubtitle: "每日笔记 · {}",
 		journalSectionLabel: "日记分区",
-		journalComposerPlaceholder: "补记到今日日记...",
-		journalPlaceholderProse: "补记到今日日记（自动带 **HH:mm** 时间戳）...",
+		journalComposerPlaceholder: "写日记...",
+		journalPlaceholderProse: "写日记（自动带 **HH:mm** 时间戳）...",
 		journalPlaceholderDone: "记录已完成事项（每行自动加 - [x]）...",
 		journalPlaceholderTodo: "记录待办事项（每行自动加 - [ ]）...",
 		journalPlaceholderBullet: "记录一条列表项（每行自动加 - ）...",
@@ -683,9 +700,10 @@ const zhCN: TranslationStrings = {
 		voiceUnsupported: "当前环境不支持录音。",
 		voiceMicDenied: "麦克风访问被拒绝。",
 		memoUpdateFailed: "更新备忘录文件失败。",
+		journalSavedForDate: "已写入 {} 的日记。",
 		journalSaved: "已写入今日日记。",
 		journalUpdated: "日记已更新。",
-		journalSaveFailed: "写入今日日记失败。",
+		journalSaveFailed: "写入日记失败。",
 		journalChangedExternally: "日记已被外部修改，请刷新后再保存（当前草稿已保留）。",
 		wechatDesktopOnly: "微信功能仅支持桌面端。",
 		wechatStarted: "已开始接收微信消息。",

@@ -70,3 +70,15 @@ test('toggleLinePrefixText and toggleOrderedListText toggle multi-line blocks cl
   const unordered = applyTextEdit(ordered.value, toggleOrderedListText(ordered.value, 0, ordered.value.length));
   assert.equal(unordered.value, raw);
 });
+
+test('task buttons switch status without stacking markers and leave an empty task ready for typing', () => {
+  const empty = applyTextEdit('', toggleLinePrefixText('', 0, 0, '- [x] '));
+  assert.equal(empty.value, '- [x] ');
+  assert.equal(empty.start, 6);
+  assert.equal(empty.end, 6);
+  const raw = '- [ ] write\n  - [X] test\n- publish';
+  const done = applyTextEdit(raw, toggleLinePrefixText(raw, 0, raw.length, '- [x] '));
+  assert.equal(done.value, '- [x] write\n  - [x] test\n- [x] publish');
+  const todo = applyTextEdit(done.value, toggleLinePrefixText(done.value, 0, done.value.length, '- [ ] '));
+  assert.equal(todo.value, '- [ ] write\n  - [ ] test\n- [ ] publish');
+});

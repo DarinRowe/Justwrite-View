@@ -242,6 +242,16 @@ test('plugin caches _justwrite_config.md by mtime and MemosView routes composer 
   assert.equal(writtenPath, 'Journal/2026-12-09.md');
   assert.equal(todayFile.body, '## ✅ 完成\n- [x] Shipped Phase 2');
 
+  // Singapore has crossed midnight. An explicit calendar date must not shift again.
+  plugin.app.vault.adapter = { read: async () => JSON.stringify(plugin.dailyNotesConfig) };
+  const timestamp = new Date('2026-12-09T17:35:00Z');
+  const day = '2026-11-30';
+  const backfill = await plugin.appendJournalEntry('Summary', 'Late entry', { refresh: false, timestamp, day });
+  assert.equal(backfill, 'Journal/2026-11-30.md');
+  assert.match(todayFile.body, /\*\*01:35\*\*\nLate entry/);
+  assert.equal((await plugin.entryStore.ensureJournalNote(day, timestamp)).path, backfill);
+  assert.equal((await plugin.entryStore.ensureJournalNote(undefined, timestamp)).path, 'Journal/2026-12-10.md');
+
   // Modifying config invalidates cache cleanly
   cfgFile.stat.mtime = 200;
   cfgText = '---\ntimezone: UTC\n---\n\n## Heading Map\nDone: "## ✅ Done New"\n';
@@ -743,4 +753,11 @@ test('renderTopbar places random walk button beside sort before source switcher'
   );
   const actions = topbar.children[4];
   assert.deepEqual(actions.children.map((c) => c.cls), ['memos-search-wrap']);
+});
+
+test('explicit checkbox states survive journal section defaults', () => {
+  for (const section of ['Todo', 'Done', 'Highlights', 'Grateful']) {
+    const tasks = ['- [x] finished', '- [ ] pending'];
+    assert.deepEqual([...journalCapture.formatJournalEntryLines(section, tasks.join('\n'), '12:00').items], tasks);
+  }
 });
