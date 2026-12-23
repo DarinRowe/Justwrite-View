@@ -35,6 +35,10 @@ const MIME_TO_EXTENSION: Record<string, string> = {
 	"image/gif": "gif",
 	"image/svg+xml": "svg",
 	"image/bmp": "bmp",
+	"image/avif": "avif",
+	"image/heic": "heic",
+	"image/heif": "heif",
+	"image/tiff": "tiff",
 };
 
 function createLocalTimestampForFileName(date: Date): string {
@@ -56,10 +60,18 @@ export function lockEditorControls(rootEl: ParentNode | null | undefined, select
 }
 
 export function autosizeTextarea(textareaEl: HTMLTextAreaElement, scrollContainer?: HTMLElement | null): void {
+	if (!textareaEl.isConnected) return;
 	const prevScrollTop = textareaEl.scrollTop;
 	const prevStreamScrollTop = scrollContainer ? scrollContainer.scrollTop : 0;
+	const prevHeight = textareaEl.style.height;
 	textareaEl.setCssStyles({ height: "auto" });
-	textareaEl.setCssStyles({ height: `${textareaEl.scrollHeight}px` });
+	const nextScrollHeight = textareaEl.scrollHeight;
+	if (nextScrollHeight === 0) {
+		if (prevHeight) textareaEl.setCssStyles({ height: prevHeight });
+		return;
+	}
+	const nextHeight = `${nextScrollHeight}px`;
+	textareaEl.setCssStyles({ height: nextHeight });
 	if (textareaEl.scrollTop !== prevScrollTop) {
 		textareaEl.scrollTop = prevScrollTop;
 	}
@@ -100,6 +112,7 @@ export interface MemoEditorOptions {
 	setValue: (value: string) => void;
 	getPreview: () => boolean;
 	setPreview: (preview: boolean) => void;
+	onBeforeInsert?: () => void;
 	onAfterFullscreenSave?: (value: string) => void;
 	resolveLiveTextarea?: () => HTMLTextAreaElement | null;
 	resolveLivePreview?: () => HTMLElement | null;
@@ -189,12 +202,18 @@ export function mountMemoEditor(options: MemoEditorOptions): MountedMemoEditor {
 	};
 
 	const insertText = (text: string): void => {
-		textareaEl.focus();
-		textareaEl.setSelectionRange(
-			textareaEl.selectionStart ?? textareaEl.value.length,
-			textareaEl.selectionEnd ?? textareaEl.value.length,
+		options.onBeforeInsert?.();
+		const liveTextarea = options.resolveLiveTextarea?.() ?? (textareaEl.isConnected ? textareaEl : null);
+		if (!liveTextarea) {
+			options.setValue(`${options.getValue()}${text}`);
+			return;
+		}
+		liveTextarea.focus();
+		liveTextarea.setSelectionRange(
+			liveTextarea.selectionStart ?? liveTextarea.value.length,
+			liveTextarea.selectionEnd ?? liveTextarea.value.length,
 		);
-		insertTextAtCaret(textareaEl, text);
+		insertTextAtCaret(liveTextarea, text);
 	};
 
 	// Floating selection toolbar
@@ -235,6 +254,7 @@ export function mountMemoEditor(options: MemoEditorOptions): MountedMemoEditor {
 	textareaEl.addEventListener("select", syncToolbar);
 	textareaEl.addEventListener("mouseup", () => { host.scheduleTimeout(syncToolbar, 10); });
 	textareaEl.addEventListener("keyup", syncToolbar);
+	textareaEl.addEventListener("scroll", syncToolbar, { passive: true });
 	textareaEl.addEventListener("blur", () => { selectionToolbarEl.removeClass("is-visible"); });
 
 	textareaEl.value = options.getValue();
@@ -386,7 +406,8 @@ export function mountMemoEditor(options: MemoEditorOptions): MountedMemoEditor {
 function updateSelectionToolbar(toolbarEl: HTMLElement, textareaEl: HTMLTextAreaElement): void {
 	const start = textareaEl.selectionStart ?? 0;
 	const end = textareaEl.selectionEnd ?? 0;
-	if (start === end || document.activeElement !== textareaEl) {
+	const ownerDoc = textareaEl.ownerDocument ?? document;
+	if (start === end || ownerDoc.activeElement !== textareaEl) {
 		toolbarEl.removeClass("is-visible");
 		return;
 	}
@@ -394,7 +415,9 @@ function updateSelectionToolbar(toolbarEl: HTMLElement, textareaEl: HTMLTextArea
 	const toolbarHeight = 36;
 	const gap = 6;
 	const rawTop = caretOffset.top - toolbarHeight - gap;
-	const top = rawTop < 0 ? caretOffset.top + caretOffset.lineHeight + gap : rawTop;
+	const preferredTop = rawTop < 0 ? caretOffset.top + caretOffset.lineHeight + gap : rawTop;
+	const maxTop = Math.max(0, textareaEl.clientHeight - toolbarHeight);
+	const top = Math.min(Math.max(0, preferredTop), maxTop);
 	toolbarEl.addClass("is-visible");
 	const toolbarWidth = toolbarEl.offsetWidth || 250;
 	const maxLeft = Math.max(0, textareaEl.clientWidth - toolbarWidth);

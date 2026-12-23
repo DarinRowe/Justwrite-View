@@ -13,12 +13,15 @@ import {
 	STALE_TOKEN_ERRCODE,
 } from "./ilink";
 import { WechatQrLoginModal } from "./qrLoginModal";
+import * as silk from "./silk";
 import { abortableSleep, createNodeWechatTransport, type WechatTransport } from "./transport";
 import type { WeixinMessage } from "./types";
 
 const STATE_FILE = "wechat-state.json";
-const RETRY_DELAY_MS = 5_000;
+const RETRY_BASE_DELAY_MS = 2_000;
+const RETRY_MAX_DELAY_MS = 60_000;
 const PAUSE_POLL_MS = 30_000;
+const MAX_PROCESSED_MESSAGE_IDS = 500;
 
 export interface WechatIntegrationOptions {
 	transport?: WechatTransport;
@@ -33,6 +36,9 @@ export class WechatIntegration {
 	private getUpdatesBuf = "";
 	private staleNoticeAt = 0;
 	private agent: WechatAgent | null = null;
+	private activeLoginModal: WechatQrLoginModal | null = null;
+	private stateWriteChain: Promise<void> = Promise.resolve();
+	private recentMessageIds = new Set<string>();
 	private readonly transport: WechatTransport;
 	private readonly sleepFn: (ms: number, signal: AbortSignal) => Promise<void>;
 	private readonly nowFn: () => number;
@@ -74,42 +80,61 @@ export class WechatIntegration {
 		}
 
 		this.running = true;
+		this.pausedUntil = 0;
+		this.staleNoticeAt = 0;
+		const abort = new AbortController();
+		this.abort = abort;
 		await this.loadState();
-		this.abort = new AbortController();
+		if (!this.running || this.abort !== abort || abort.signal.aborted) {
+			return;
+		}
 		new Notice(t("notices.wechatStarted"));
-		void this.loop();
+		void this.loop(abort.signal);
 	}
 
 	async stop(options: { notify?: boolean } = {}): Promise<void> {
 		this.running = false;
 		this.abort?.abort();
 		this.abort = null;
+		this.activeLoginModal?.close();
+		this.activeLoginModal = null;
+		silk.disposeSilkWasm?.();
 		if (options.notify && this.transport.isAvailable() && this.wechat.botToken.trim()) {
 			await this.transport.notifyStop(this.clientOptions).catch(() => undefined);
 		}
 	}
 
-	/** 打开扫码登录弹窗；成功后保存凭证并启动。 */
+	/** 打开扫码登录弹窗；成功后保存凭证并重启接收循环。 */
 	openLogin(): void {
 		if (!this.transport.isAvailable()) {
 			new Notice(t("notices.wechatDesktopOnly"));
 			return;
 		}
-		new WechatQrLoginModal(
+		this.activeLoginModal?.close();
+		const modal = new WechatQrLoginModal(
 			this.plugin.app,
 			this.plugin.manifest.version,
 			this.wechat.botToken,
 			async (result) => {
+				if (this.activeLoginModal === modal) {
+					this.activeLoginModal = null;
+				}
+				await this.stop();
 				this.wechat.botToken = result.botToken;
 				this.wechat.baseUrl = result.baseUrl;
-				this.getUpdatesBuf = "";
+				this.pausedUntil = 0;
+				this.staleNoticeAt = 0;
+				this.agent = null;
+				this.recentMessageIds.clear();
 				await this.clearState();
 				await this.plugin.saveSettings();
 				this.plugin.refreshSettingTab();
 				new Notice(t("notices.wechatLoginSuccess"));
 				await this.start();
 			},
-		).open();
+		);
+		this.activeLoginModal = modal;
+		modal.open();
 	}
 
 	/** 登出：停止接收、清凭证与游标。 */
@@ -117,8 +142,11 @@ export class WechatIntegration {
 		await this.stop({ notify: true });
 		this.wechat.botToken = "";
 		this.wechat.baseUrl = "";
+		this.pausedUntil = 0;
+		this.staleNoticeAt = 0;
 		this.getUpdatesBuf = "";
 		this.agent = null;
+		this.recentMessageIds.clear();
 		await this.clearState();
 		await this.plugin.saveSettings();
 		this.plugin.refreshSettingTab();
@@ -130,6 +158,7 @@ export class WechatIntegration {
 			const sink: WechatMemoSink = {
 				app: this.plugin.app,
 				getImageEmbedStyle: () => this.plugin.settings.imageEmbedStyle,
+				getTargetNotePath: (timestamp) => this.plugin.entryStore?.getTodayDailyNotePath?.(timestamp) ?? "",
 				captureMemo: (content, options) => this.plugin.appendMemoToToday(content, options),
 				undoCapturedMemo: (capture) => this.plugin.undoCapturedMemo(capture),
 			};
@@ -142,12 +171,30 @@ export class WechatIntegration {
 		return this.agent;
 	}
 
-	private async loop(): Promise<void> {
-		const signal = this.abort?.signal;
-		if (!signal) {
-			return;
+	private computeRetryDelay(consecutiveErrors: number): number {
+		const exp = Math.min(consecutiveErrors - 1, 5);
+		return Math.min(RETRY_MAX_DELAY_MS, RETRY_BASE_DELAY_MS * (2 ** exp));
+	}
+
+	private rememberMessageKey(msg: WeixinMessage): boolean {
+		const key = msg.message_id !== undefined
+			? `id:${msg.message_id}`
+			: msg.seq !== undefined
+				? `seq:${msg.seq}`
+				: null;
+		if (!key) return true;
+		if (this.recentMessageIds.has(key)) return false;
+		this.recentMessageIds.add(key);
+		if (this.recentMessageIds.size > MAX_PROCESSED_MESSAGE_IDS) {
+			const oldest = this.recentMessageIds.values().next().value;
+			if (oldest !== undefined) this.recentMessageIds.delete(oldest);
 		}
+		return true;
+	}
+
+	private async loop(signal: AbortSignal): Promise<void> {
 		const agent = this.getOrCreateAgent();
+		let consecutiveErrors = 0;
 
 		while (this.running && !signal.aborted) {
 			if (this.nowFn() < this.pausedUntil) {
@@ -155,10 +202,11 @@ export class WechatIntegration {
 				continue;
 			}
 
+			const snapshotClient = this.clientOptions;
 			let resp;
 			try {
 				resp = await this.transport.getUpdates({
-					...this.clientOptions,
+					...snapshotClient,
 					getUpdatesBuf: this.getUpdatesBuf,
 					signal,
 				});
@@ -166,12 +214,14 @@ export class WechatIntegration {
 				if (!this.running || signal.aborted) {
 					break;
 				}
+				consecutiveErrors += 1;
 				console.warn("[wechat] getupdates failed, retrying:", err);
-				await this.sleepFn(RETRY_DELAY_MS, signal);
+				await this.sleepFn(this.computeRetryDelay(consecutiveErrors), signal);
 				continue;
 			}
 
 			if (resp.errcode === STALE_TOKEN_ERRCODE) {
+				consecutiveErrors = 0;
 				const now = this.nowFn();
 				this.pausedUntil = now + SESSION_PAUSE_MS;
 				if (now - this.staleNoticeAt > SESSION_PAUSE_MS) {
@@ -180,40 +230,66 @@ export class WechatIntegration {
 				}
 				continue;
 			}
-			if (resp.ret !== undefined && resp.ret !== 0) {
-				console.warn(`[wechat] getupdates ret=${resp.ret} ${resp.errmsg ?? ""}`);
-				await this.sleepFn(RETRY_DELAY_MS, signal);
+			if ((resp.ret !== undefined && resp.ret !== 0) || (resp.errcode !== undefined && resp.errcode !== 0)) {
+				consecutiveErrors += 1;
+				console.warn(`[wechat] getupdates ret=${resp.ret ?? 0} errcode=${resp.errcode ?? 0} ${resp.errmsg ?? ""}`);
+				await this.sleepFn(this.computeRetryDelay(consecutiveErrors), signal);
 				continue;
 			}
+			consecutiveErrors = 0;
 
-			if (typeof resp.get_updates_buf === "string" && resp.get_updates_buf) {
-				this.getUpdatesBuf = resp.get_updates_buf;
-				void this.persistState();
-			}
-
+			let abortedMidBatch = false;
 			for (const msg of resp.msgs ?? []) {
 				if (!this.running || signal.aborted) {
+					abortedMidBatch = true;
 					break;
 				}
-				await this.dispatch(msg, agent);
+				if (!this.rememberMessageKey(msg)) {
+					continue;
+				}
+				await this.dispatch(msg, agent, snapshotClient, signal);
+				if (!this.running || signal.aborted) {
+					abortedMidBatch = true;
+					break;
+				}
+			}
+
+			if (
+				!abortedMidBatch &&
+				this.running &&
+				!signal.aborted &&
+				typeof resp.get_updates_buf === "string" &&
+				resp.get_updates_buf &&
+				resp.get_updates_buf !== this.getUpdatesBuf
+			) {
+				this.getUpdatesBuf = resp.get_updates_buf;
+				await this.persistState();
 			}
 		}
 	}
 
-	private async dispatch(msg: WeixinMessage, agent: WechatAgent): Promise<void> {
+	private async dispatch(
+		msg: WeixinMessage,
+		agent: WechatAgent,
+		client: { baseUrl: string; botToken: string; clientVersion: string },
+		signal: AbortSignal,
+	): Promise<void> {
 		try {
-			const reply = await agent.handle(msg);
-			if (!reply || !msg.from_user_id) {
+			const reply = await agent.handle(msg, signal);
+			if (!reply || !msg.from_user_id || signal.aborted || !this.running) {
 				return;
 			}
 			await this.transport.sendTextMessage({
-				...this.clientOptions,
+				...client,
 				to: msg.from_user_id,
 				text: reply,
 				contextToken: msg.context_token,
-				signal: this.abort?.signal,
+				signal,
 			});
 		} catch (err) {
+			if (signal.aborted || (err instanceof Error && err.name === "AbortError")) {
+				return;
+			}
 			console.error("[wechat] dispatch message failed:", err);
 		}
 	}
@@ -223,7 +299,14 @@ export class WechatIntegration {
 		return dir ? `${dir}/${STATE_FILE}` : STATE_FILE;
 	}
 
+	private enqueueStateOp(op: () => Promise<void>): Promise<void> {
+		const next = this.stateWriteChain.then(op, op);
+		this.stateWriteChain = next.catch(() => undefined);
+		return next;
+	}
+
 	private async loadState(): Promise<void> {
+		await this.stateWriteChain;
 		try {
 			const adapter = this.plugin.app.vault.adapter;
 			if (await adapter.exists(this.statePath())) {
@@ -237,26 +320,31 @@ export class WechatIntegration {
 		}
 	}
 
-	private async persistState(): Promise<void> {
-		try {
-			await this.plugin.app.vault.adapter.write(
-				this.statePath(),
-				JSON.stringify({ getUpdatesBuf: this.getUpdatesBuf }),
-			);
-		} catch (err) {
-			console.warn("[wechat] persist state failed:", err);
-		}
+	private persistState(): Promise<void> {
+		const bufToSave = this.getUpdatesBuf;
+		return this.enqueueStateOp(async () => {
+			try {
+				await this.plugin.app.vault.adapter.write(
+					this.statePath(),
+					JSON.stringify({ getUpdatesBuf: bufToSave }),
+				);
+			} catch (err) {
+				console.warn("[wechat] persist state failed:", err);
+			}
+		});
 	}
 
-	private async clearState(): Promise<void> {
+	private clearState(): Promise<void> {
 		this.getUpdatesBuf = "";
-		try {
-			const adapter = this.plugin.app.vault.adapter;
-			if (await adapter.exists(this.statePath())) {
-				await adapter.remove(this.statePath());
+		return this.enqueueStateOp(async () => {
+			try {
+				const adapter = this.plugin.app.vault.adapter;
+				if (await adapter.exists(this.statePath())) {
+					await adapter.remove(this.statePath());
+				}
+			} catch (err) {
+				console.warn("[wechat] clear state failed:", err);
 			}
-		} catch (err) {
-			console.warn("[wechat] clear state failed:", err);
-		}
+		});
 	}
 }

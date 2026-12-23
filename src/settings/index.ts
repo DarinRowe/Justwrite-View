@@ -15,14 +15,39 @@ export { DEFAULT_SETTINGS };
 
 export class MemosSettingTab extends PluginSettingTab {
 	plugin: MemosViewPlugin;
+	private pendingTimers = new Map<string, number>();
 
 	constructor(app: App, plugin: MemosViewPlugin) {
 		super(app, plugin);
 		this.plugin = plugin;
 	}
 
+	private debounceCommit(key: string, fn: () => void | Promise<void>, delayMs = 300): void {
+		const prev = this.pendingTimers.get(key);
+		if (prev !== undefined) window.clearTimeout(prev);
+		this.pendingTimers.set(key, window.setTimeout(() => {
+			this.pendingTimers.delete(key);
+			void fn();
+		}, delayMs));
+	}
+
+	private flushOrCommit(key: string, fn: () => void | Promise<void>): void {
+		const prev = this.pendingTimers.get(key);
+		if (prev !== undefined) {
+			window.clearTimeout(prev);
+			this.pendingTimers.delete(key);
+		}
+		void fn();
+	}
+
+	hide(): void {
+		for (const timer of this.pendingTimers.values()) window.clearTimeout(timer);
+		this.pendingTimers.clear();
+	}
+
 	display(): void {
 		const { containerEl } = this;
+		this.hide();
 		containerEl.empty();
 
 		const entry = this.plugin.mobileEntry;
@@ -60,17 +85,21 @@ export class MemosSettingTab extends PluginSettingTab {
 		new Setting(containerEl)
 			.setName(t("settings.displayName"))
 			.setDesc(t("settings.displayNameDesc"))
-			.addText((text) =>
+			.addText((text) => {
+				const commit = async (value: string) => {
+					const next = value.trim();
+					if (next === this.plugin.settings.displayName) return;
+					this.plugin.settings.displayName = next;
+					await this.plugin.saveSettings();
+					this.plugin.updateMemosViewHeaders();
+					await this.plugin.refreshAllMemosViews();
+				};
 				text
 					.setPlaceholder("Your name")
 					.setValue(this.plugin.settings.displayName)
-					.onChange(async (value) => {
-						this.plugin.settings.displayName = value.trim();
-						await this.plugin.saveSettings();
-						this.plugin.updateMemosViewHeaders();
-						await this.plugin.refreshAllMemosViews();
-					}),
-			);
+					.onChange((value) => this.debounceCommit("displayName", () => commit(value)));
+				text.inputEl.addEventListener("change", () => this.flushOrCommit("displayName", () => commit(text.getValue())));
+			});
 
 		new Setting(containerEl)
 			.setName(t("settings.shareTitle"))
@@ -118,13 +147,17 @@ export class MemosSettingTab extends PluginSettingTab {
 		new Setting(containerEl)
 			.setName(t("settings.memoFolder"))
 			.setDesc(t("settings.memoFolderDesc"))
-			.addText(text => text.setValue(this.plugin.settings.memoFolder).onChange(async value => {
-				const folder = validateMemoFolder(value);
-				if (folder === null) return;
-				this.plugin.settings.memoFolder = folder;
-				await this.plugin.saveSettings();
-				await this.plugin.refreshAllMemosViews();
-			}));
+			.addText((text) => {
+				const commit = async (value: string) => {
+					const folder = validateMemoFolder(value);
+					if (folder === null || folder === this.plugin.settings.memoFolder) return;
+					this.plugin.settings.memoFolder = folder;
+					await this.plugin.saveSettings();
+					await this.plugin.refreshAllMemosViews();
+				};
+				text.setValue(this.plugin.settings.memoFolder);
+				text.inputEl.addEventListener("change", () => this.flushOrCommit("memoFolder", () => commit(text.getValue())));
+			});
 
 		new Setting(containerEl)
 			.setName(t("settings.captureTimezone"))
@@ -147,16 +180,19 @@ export class MemosSettingTab extends PluginSettingTab {
 		new Setting(containerEl)
 			.setName(t("settings.timestampFormat"))
 			.setDesc(t("settings.timestampFormatDesc"))
-			.addText((text) =>
+			.addText((text) => {
+				const commit = async (value: string) => {
+					const next = normalizeTimestampFormat(value);
+					if (next === this.plugin.settings.timestampFormat) return;
+					this.plugin.settings.timestampFormat = next;
+					await this.plugin.saveSettings();
+					await this.plugin.refreshAllMemosViews();
+				};
 				text
 					.setPlaceholder("Time format")
-					.setValue(this.plugin.settings.timestampFormat)
-					.onChange(async (value) => {
-						this.plugin.settings.timestampFormat = normalizeTimestampFormat(value);
-						await this.plugin.saveSettings();
-						await this.plugin.refreshAllMemosViews();
-					}),
-			);
+					.setValue(this.plugin.settings.timestampFormat);
+				text.inputEl.addEventListener("change", () => this.flushOrCommit("timestampFormat", () => commit(text.getValue())));
+			});
 
 		new Setting(containerEl)
 			.setName(t("settings.boundFile"))
@@ -191,16 +227,19 @@ export class MemosSettingTab extends PluginSettingTab {
 			new Setting(containerEl)
 				.setName(t("settings.memoStoreHeading"))
 				.setDesc(t("settings.memoStoreHeadingDesc"))
-				.addText((text) =>
+				.addText((text) => {
+					const commit = async (value: string) => {
+						const next = value.trim();
+						if (next === this.plugin.settings.memoStoreHeading) return;
+						this.plugin.settings.memoStoreHeading = next;
+						await this.plugin.saveSettings();
+					};
 					text
 						.setPlaceholder("## memos")
 						.setValue(this.plugin.settings.memoStoreHeading)
-						.onChange(async (value) => {
-							this.plugin.settings.memoStoreHeading = value.trim();
-							await this.plugin.saveSettings();
-							await this.plugin.refreshAllMemosViews();
-						}),
-				);
+						.onChange((value) => this.debounceCommit("memoStoreHeading", () => commit(value)));
+					text.inputEl.addEventListener("change", () => this.flushOrCommit("memoStoreHeading", () => commit(text.getValue())));
+				});
 		}
 
 		new Setting(containerEl)
@@ -224,16 +263,19 @@ export class MemosSettingTab extends PluginSettingTab {
 			new Setting(containerEl)
 				.setName(t("settings.memoReadHeading"))
 				.setDesc(t("settings.memoReadHeadingDesc"))
-				.addText((text) =>
+				.addText((text) => {
+					const commit = async (value: string) => {
+						const next = value.trim();
+						if (next === this.plugin.settings.memoReadHeading) return;
+						this.plugin.settings.memoReadHeading = next;
+						await this.plugin.saveSettings();
+						await this.plugin.refreshAllMemosViews();
+					};
 					text
 						.setPlaceholder("## memos")
-						.setValue(this.plugin.settings.memoReadHeading)
-						.onChange(async (value) => {
-							this.plugin.settings.memoReadHeading = value.trim();
-							await this.plugin.saveSettings();
-							await this.plugin.refreshAllMemosViews();
-						}),
-				);
+						.setValue(this.plugin.settings.memoReadHeading);
+					text.inputEl.addEventListener("change", () => this.flushOrCommit("memoReadHeading", () => commit(text.getValue())));
+				});
 		}
 
 		this.displayWechatSettings(containerEl);

@@ -37,8 +37,11 @@ function compileDateFormatPattern(format: string): { pattern: RegExp | null; has
 
 	const hasSlash = normalized.includes("/");
 	let seenYear = false;
+	let seenYYYY = false;
 	let seenMonth = false;
+	let seenMM = false;
 	let seenDay = false;
+	let seenDD = false;
 	// Replace Moment date tokens in a single pass; literal text is escaped.
 	const tokenPattern = /\[([^\]]*)\]|YYYY|YY|MM|M|DD|D|dddd|ddd|dd/g;
 	let regexText = "^";
@@ -52,19 +55,22 @@ function compileDateFormatPattern(format: string): { pattern: RegExp | null; has
 		if (match[1] !== undefined) {
 			regexText += escapeRegExp(match[1]);
 		} else if (token === "YYYY") {
-			regexText += seenYear ? "\\k<YYYY>" : "(?<YYYY>\\d{4})";
+			regexText += seenYYYY ? "\\k<YYYY>" : seenYear ? "\\d{4}" : "(?<YYYY>\\d{4})";
+			if (!seenYear) seenYYYY = true;
 			seenYear = true;
 		} else if (token === "YY") {
 			regexText += seenYear ? "\\d{2}" : "(?<YY>\\d{2})";
 			seenYear = true;
 		} else if (token === "MM") {
-			regexText += seenMonth ? "\\k<MM>" : "(?<MM>\\d{2})";
+			regexText += seenMM ? "\\k<MM>" : seenMonth ? "\\d{2}" : "(?<MM>\\d{2})";
+			if (!seenMonth) seenMM = true;
 			seenMonth = true;
 		} else if (token === "M") {
 			regexText += seenMonth ? "\\d{1,2}" : "(?<MM>\\d{1,2})";
 			seenMonth = true;
 		} else if (token === "DD") {
-			regexText += seenDay ? "\\k<DD>" : "(?<DD>\\d{2})";
+			regexText += seenDD ? "\\k<DD>" : seenDay ? "\\d{2}" : "(?<DD>\\d{2})";
+			if (!seenDay) seenDD = true;
 			seenDay = true;
 		} else if (token === "D") {
 			regexText += seenDay ? "\\d{1,2}" : "(?<DD>\\d{1,2})";

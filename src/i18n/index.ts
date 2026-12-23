@@ -829,6 +829,16 @@ function resolve(obj: Record<string, unknown>, path: string[]): string | undefin
 }
 
 function detectLocale(): string {
+	try {
+		if (typeof window !== "undefined" && window.localStorage) {
+			const obsidianLang = window.localStorage.getItem("language");
+			if (obsidianLang && obsidianLang.trim()) {
+				return obsidianLang.trim();
+			}
+		}
+	} catch {
+		// Ignore storage access errors in restricted contexts.
+	}
 	if (typeof navigator !== "undefined" && navigator.language) {
 		return navigator.language;
 	}
@@ -855,9 +865,14 @@ export function setLocale(locale: string): void {
 }
 
 function getTranslations(): TranslationStrings {
-	const localeVariants = [currentLocale];
-	const base = currentLocale.split("-")[0];
-	if (base && base !== currentLocale) {
+	const normalized = currentLocale.replace(/_/g, "-");
+	const parts = normalized.split("-");
+	const canonical = parts.length > 1
+		? `${parts[0]!.toLowerCase()}-${parts.slice(1).map((p) => p.toUpperCase()).join("-")}`
+		: normalized.toLowerCase();
+	const localeVariants = [currentLocale, normalized, canonical];
+	const base = parts[0]?.toLowerCase();
+	if (base) {
 		localeVariants.push(base);
 	}
 
@@ -892,7 +907,7 @@ function t(path: string, ...args: (string | number)[]): string {
 		value = resolve(en as unknown as Record<string, unknown>, keys) ?? path;
 	}
 	args.forEach((arg) => {
-		value = value!.replace("{}", String(arg));
+		value = value!.replace("{}", () => String(arg));
 	});
 	return value;
 }

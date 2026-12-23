@@ -422,9 +422,12 @@ test('setJournalConcept updates composer placeholder dynamically and clearAllFil
 
 test('styles.css keeps mobile stream, back-to-top, and sidebar drawer clear of Obsidian bottom bar', () => {
   const css = fs.readFileSync('styles.css', 'utf8');
-  assert.match(css, /body\.is-mobile\s+\.memos-main-body\s*\{[^}]*padding-bottom:\s*calc\(96px\s*\+\s*env\(safe-area-inset-bottom\)\)/);
-  assert.match(css, /body\.is-mobile\s+\.memos-back-to-top\s*\{[^}]*bottom:\s*calc\(76px\s*\+\s*env\(safe-area-inset-bottom\)\)/);
-  assert.match(css, /body\.is-mobile\s+\.memos-sidebar\s*\{[^}]*padding-bottom:\s*calc\(88px\s*\+\s*env\(safe-area-inset-bottom\)\)/);
+  assert.match(css, /body\.is-mobile\s+\.memos-main-body\s*\{[^}]*padding-bottom:\s*calc\(96px\s*\+\s*var\(--safe-area-inset-bottom,\s*env\(safe-area-inset-bottom,\s*0px\)\)\)/);
+  assert.match(css, /body\.is-mobile\s+\.memos-back-to-top\s*\{[^}]*bottom:\s*calc\(76px\s*\+\s*var\(--safe-area-inset-bottom,\s*env\(safe-area-inset-bottom,\s*0px\)\)\)/);
+  assert.match(css, /body\.is-mobile\s+\.memos-sidebar\s*\{[^}]*padding-bottom:\s*calc\(88px\s*\+\s*var\(--safe-area-inset-bottom,\s*env\(safe-area-inset-bottom,\s*0px\)\)\)/);
+  assert.match(css, /body\.is-mobile\.is-android\.is-phone\s+\.memos-main-body\s*\{[^}]*--navbar-bottom-offset[^}]*--navbar-height/);
+  assert.match(css, /body\.is-mobile\.is-android\.is-phone\s+\.memos-back-to-top\s*\{[^}]*--navbar-bottom-offset[^}]*--navbar-height/);
+  assert.match(css, /body\.is-mobile\.is-android\.is-phone\s+\.memos-sidebar\s*\{[^}]*--navbar-bottom-offset[^}]*--navbar-height/);
   assert.doesNotMatch(css, /\.memos-main-body\s*\{\s*padding-bottom:\s*max\(20px/);
   // Mobile inline edit fills visible viewport with single-row non-wrapping save bar and hides obstructing overlays
   assert.match(css, /body\.is-mobile\s+\.memos-inline-editor-footer\s*\{[^}]*flex-wrap:\s*nowrap/);

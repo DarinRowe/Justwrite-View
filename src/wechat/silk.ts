@@ -14,6 +14,19 @@ const SILK_SAMPLE_RATE = 24_000;
 
 type SilkWasmGlobal = typeof globalThis & { __SILK_WASM_URL__?: string };
 
+/** 释放缓存的 silk.wasm Blob URL，避免插件卸载或重载泄漏。 */
+export function disposeSilkWasm(): void {
+	const globalScope = globalThis as SilkWasmGlobal;
+	if (globalScope.__SILK_WASM_URL__) {
+		try {
+			URL.revokeObjectURL(globalScope.__SILK_WASM_URL__);
+		} catch {
+			// Ignore revoke failures in non-DOM test environments.
+		}
+		delete globalScope.__SILK_WASM_URL__;
+	}
+}
+
 /** 首次解码前把内联的 wasm 二进制注册为 blob URL。 */
 function ensureSilkWasmUrl(): void {
 	const globalScope = globalThis as SilkWasmGlobal;

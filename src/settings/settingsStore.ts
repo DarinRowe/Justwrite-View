@@ -55,7 +55,12 @@ export function validateCaptureTimezone(value: string): string | null {
 
 export function normalizeTimestampFormat(format: string | undefined): string {
 	const trimmed = (format ?? "").trim();
-	return trimmed || "HH:mm";
+	if (!trimmed) return "HH:mm";
+	const hh = trimmed.match(/HH/g)?.length ?? 0;
+	const mm = trimmed.match(/mm/g)?.length ?? 0;
+	const ss = trimmed.match(/ss/g)?.length ?? 0;
+	if (hh !== 1 || mm !== 1 || ss > 1) return "HH:mm";
+	return trimmed;
 }
 
 /**

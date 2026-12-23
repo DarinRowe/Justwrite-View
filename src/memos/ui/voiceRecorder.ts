@@ -57,6 +57,16 @@ export class VoiceRecorder {
 			recorder.ondataavailable = (event) => {
 				if (this.session === session && event.data.size > 0) this.chunks.push(event.data);
 			};
+			recorder.onerror = () => {
+				if (this.session === session) this.cleanup();
+			};
+			for (const track of stream.getTracks()) {
+				track.onended = () => {
+					if (this.session === session && this.recorder?.state === "inactive") {
+						this.cleanup();
+					}
+				};
+			}
 			this.startedAt = Date.now();
 			this.stoppedAt = 0;
 			recorder.start(500);
@@ -71,13 +81,27 @@ export class VoiceRecorder {
 	/** 停止录音并返回完整音频数据；未在录音或无数据返回 null。 */
 	async stop(): Promise<{ buffer: ArrayBuffer; ext: string } | null> {
 		const recorder = this.recorder;
-		if (!recorder || recorder.state === "inactive") return null;
 		const session = this.session;
+		if (!recorder || recorder.state === "inactive") {
+			if (session !== null && session === this.session) this.cleanup();
+			return null;
+		}
 		this.stoppedAt = Date.now();
 		try {
 			await new Promise<void>((resolve) => {
-				recorder.onstop = () => resolve();
-				recorder.stop();
+				let settled = false;
+				const done = () => {
+					if (settled) return;
+					settled = true;
+					resolve();
+				};
+				recorder.onstop = done;
+				recorder.onerror = done;
+				try {
+					recorder.stop();
+				} catch {
+					done();
+				}
 			});
 			if (session !== this.session) return null;
 			const blob = new Blob(this.chunks, { type: recorder.mimeType });

@@ -74,7 +74,7 @@
 .memos-heatmap-preview {
 	display: none;
 	position: fixed;
-	z-index: 100;
+	z-index: var(--layer-popover, 30);
 	width: 280px;
 	max-height: 320px;
 	overflow-y: auto;
@@ -1866,6 +1866,10 @@ body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-main-body {
 	padding: 0 !important;
 }
 
+body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-stream {
+	position: static !important;
+}
+
 body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-card.is-editing {
 	position: absolute;
 	inset: 0;
@@ -1875,10 +1879,18 @@ body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-card.is-editing {
 	margin: 0;
 	border: 0;
 	border-radius: 0;
-	padding: 6px 8px calc(68px + env(safe-area-inset-bottom));
+	padding: 6px 8px calc(68px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
 	box-sizing: border-box;
 	background: var(--background-primary);
 	transition: padding-bottom 140ms ease 120ms;
+}
+
+body.is-mobile.is-android.is-phone .memos-shell:has(.memos-card.is-editing) .memos-card.is-editing:not(:focus-within) {
+	padding-bottom: calc(
+		var(--navbar-bottom-offset, calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 16px))
+		+ var(--navbar-height, 64px)
+		+ 8px
+	);
 }
 
 body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-card.is-editing:focus-within {
@@ -1886,7 +1898,7 @@ body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-card.is-editing:f
 	transition-delay: 0ms;
 }
 
-body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-card.is-editing .memos-card-head {
+body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-card.is-editing .memos-card-meta {
 	flex: 0 0 auto;
 	margin-bottom: 4px;
 }
@@ -2660,7 +2672,7 @@ body.is-mobile .memos-shell:not(.is-compact) .memos-composer:not(.is-collapsed) 
 		left: 0;
 		bottom: 0;
 		width: 280px;
-		z-index: 20;
+		z-index: 45;
 		padding: 16px;
 		border-right: 1px solid var(--background-modifier-border);
 		border-radius: 0;
@@ -2674,6 +2686,7 @@ body.is-mobile .memos-shell:not(.is-compact) .memos-composer:not(.is-collapsed) 
 
 	.memos-sidebar-overlay.is-visible {
 		display: block;
+		z-index: 44;
 	}
 
 	.memos-main {
@@ -3438,10 +3451,17 @@ body.is-mobile .memos-shell:not(.is-compact) .memos-composer:not(.is-collapsed) 
 	transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
 }
 
-.memos-card-content input.task-list-item-checkbox:hover:not(:checked),
-.memos-random-walk-body input.task-list-item-checkbox:hover:not(:checked) {
+.memos-card-content input.task-list-item-checkbox:hover:not(:checked) {
 	border-color: var(--interactive-accent);
 	background-color: color-mix(in srgb, var(--interactive-accent) 10%, transparent);
+}
+
+.memos-composer-preview input.task-list-item-checkbox,
+.memos-inline-editor-preview input.task-list-item-checkbox,
+.memos-random-walk-body input.task-list-item-checkbox,
+.memos-heatmap-preview-content input.task-list-item-checkbox,
+.memos-share-card-content input.task-list-item-checkbox {
+	pointer-events: none;
 }
 
 .memos-card-content input.task-list-item-checkbox:checked,
@@ -3624,15 +3644,39 @@ body.is-mobile .memos-stream {
 }
 
 body.is-mobile .memos-main-body {
-	padding-bottom: calc(96px + env(safe-area-inset-bottom));
+	padding-bottom: calc(96px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
 body.is-mobile .memos-back-to-top {
-	bottom: calc(76px + env(safe-area-inset-bottom));
+	bottom: calc(76px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
 body.is-mobile .memos-sidebar {
-	padding-bottom: calc(88px + env(safe-area-inset-bottom));
+	padding-bottom: calc(88px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+}
+
+body.is-mobile.is-android.is-phone .memos-main-body {
+	padding-bottom: calc(
+		var(--navbar-bottom-offset, calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 16px))
+		+ var(--navbar-height, 64px)
+		+ 32px
+	);
+}
+
+body.is-mobile.is-android.is-phone .memos-back-to-top {
+	bottom: calc(
+		var(--navbar-bottom-offset, calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 16px))
+		+ var(--navbar-height, 64px)
+		+ 12px
+	);
+}
+
+body.is-mobile.is-android.is-phone .memos-sidebar {
+	padding-bottom: calc(
+		var(--navbar-bottom-offset, calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 16px))
+		+ var(--navbar-height, 64px)
+		+ 24px
+	);
 }
 
 /* Larger touch-friendly topbar controls on phones and tablets */
@@ -3734,7 +3778,7 @@ body.is-mobile .memos-topbar-icon-button svg {
 	}
 
 	.memos-main-body {
-		padding-bottom: calc(88px + env(safe-area-inset-bottom));
+		padding-bottom: calc(88px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
 	}
 }
 
@@ -3783,7 +3827,7 @@ body.is-mobile .memos-topbar-icon-button svg {
 		left: 0;
 		bottom: 0;
 		width: min(280px, 82cqi);
-		z-index: 20;
+		z-index: 45;
 		padding: 16px;
 		border-right: 1px solid var(--background-modifier-border);
 		border-radius: 0;
@@ -3797,6 +3841,7 @@ body.is-mobile .memos-topbar-icon-button svg {
 
 	.memos-sidebar-overlay.is-visible {
 		display: block;
+		z-index: 44;
 	}
 
 	.memos-main {
@@ -4093,8 +4138,8 @@ body.is-mobile .memos-topbar-icon-button svg {
 /* Leave room for the mobile navigation bar and the home indicator. */
 body.is-mobile button.justwrite-mobile-launcher {
 	position: absolute;
-	inset-inline-end: max(16px, env(safe-area-inset-right));
-	bottom: calc(72px + env(safe-area-inset-bottom));
+	inset-inline-end: max(16px, var(--safe-area-inline-end, var(--safe-area-inset-right, env(safe-area-inset-right, 0px))));
+	bottom: calc(72px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
 	z-index: var(--layer-popover, 30);
 	display: flex;
 	align-items: center;
@@ -4113,10 +4158,26 @@ body.is-mobile button.justwrite-mobile-launcher {
 	--icon-stroke: 2.25px;
 }
 
+/* Android WebView reports 0px for env(safe-area-inset-bottom); rely on Obsidian's injected navbar/safe-area tokens and center over the 56px FAB. */
+body.is-mobile.is-android.is-phone button.justwrite-mobile-launcher {
+	inset-inline-end: calc(var(--safe-area-inline-end, var(--safe-area-inset-right, env(safe-area-inset-right, 0px))) + 20px);
+	bottom: calc(
+		var(--navbar-bottom-offset, calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 16px))
+		+ var(--navbar-height, 64px)
+		+ 8px
+	);
+}
+
 /* Match the inset of the iPhone's floating New note action. */
 body.is-mobile.is-ios.is-phone button.justwrite-mobile-launcher {
-	inset-inline-end: max(28px, env(safe-area-inset-right));
-	bottom: calc(60px + env(safe-area-inset-bottom));
+	inset-inline-end: max(28px, var(--safe-area-inline-end, var(--safe-area-inset-right, env(safe-area-inset-right, 0px))));
+	bottom: calc(60px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+}
+
+/* Tablets hide the phone bottom navbar, so keep the launcher near the bottom-right corner. */
+body.is-mobile.is-tablet button.justwrite-mobile-launcher {
+	inset-inline-end: calc(var(--safe-area-inline-end, var(--safe-area-inset-right, env(safe-area-inset-right, 0px))) + 20px);
+	bottom: calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 24px);
 }
 
 body.is-mobile button.justwrite-mobile-launcher:focus-visible {

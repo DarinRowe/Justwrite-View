@@ -79,6 +79,7 @@ export class MemosSidebarPanel {
 	isAllViewsExpanded = false;
 	private viewFiltersTreeEl: HTMLElement | null = null;
 	private heatmapOwner: Component | null = null;
+	private clearHeatmapPreview: (() => void) | null = null;
 
 	constructor(private readonly host: MemosSidebarPanelHost) {}
 
@@ -108,6 +109,7 @@ export class MemosSidebarPanel {
 
 	close(): void {
 		this.isOpen = false;
+		this.clearHeatmapPreview?.();
 		this.sidebarEl?.removeClass("is-open");
 		this.overlayEl?.removeClass("is-visible");
 	}
@@ -262,6 +264,10 @@ export class MemosSidebarPanel {
 		heatmapPreviewEl.addEventListener("mouseleave", () => {
 			clearPreview();
 		});
+		this.clearHeatmapPreview = () => {
+			cancelHideHeatmapPreview();
+			clearPreview();
+		};
 
 		const streamState = this.host.getStreamState();
 		const activeDayKey = streamState.activeDayKey;
@@ -282,6 +288,7 @@ export class MemosSidebarPanel {
 				const showCellPreview = async (): Promise<void> => {
 					cancelHideHeatmapPreview();
 					if (cell.count === 0) {
+						clearPreview();
 						return;
 					}
 					clearPreview();
@@ -316,7 +323,7 @@ export class MemosSidebarPanel {
 					}
 					let top = cellRect.top;
 					if (top + 300 > window.innerHeight) {
-						top = window.innerHeight - 300;
+						top = Math.max(4, window.innerHeight - 300);
 					}
 					heatmapPreviewEl.style.left = `${left}px`;
 					heatmapPreviewEl.style.top = `${top}px`;

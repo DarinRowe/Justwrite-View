@@ -275,10 +275,11 @@ function extractTargetExtension(target: string): string {
 }
 
 function* attachmentTargets(content: string): Generator<string> {
-	const embeds = /!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]|!\[[^\]]*\]\(([^)\s]+)(?:\s[^)]*)?\)/g;
+	if (!content.includes("![")) return;
+	const embeds = /!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]|!\[[^\]]*\]\((?:<([^>]+)>|([^)\s]+))(?:\s[^)]*)?\)/g;
 	let match: RegExpExecArray | null;
 	while ((match = embeds.exec(content)) !== null) {
-		const target = (match[1] ?? match[2] ?? "").trim();
+		const target = (match[1] ?? match[2] ?? match[3] ?? "").trim();
 		if (target) yield target;
 	}
 }

@@ -3,6 +3,8 @@ import { t } from "../../../i18n";
 import { buildAttachmentEmbedLink } from "../../../utils/embed";
 import { IMAGE_ATTACHMENT_EXTENSIONS } from "../../core/viewModel";
 
+const ATTACHMENT_PAGE_SIZE = 60;
+
 export class AttachmentPickerModal extends Modal {
 	private readonly onSelect: (markdownLink: string) => void;
 	private readonly sourcePath: string;
@@ -11,6 +13,11 @@ export class AttachmentPickerModal extends Modal {
 	private gridEl: HTMLElement | null = null;
 	private allFiles: TFile[] = [];
 	private filteredFiles: TFile[] = [];
+	private renderedCount = 0;
+	private searchTimer: number | null = null;
+	private focusTimer: number | null = null;
+	private isComposing = false;
+	private observer: IntersectionObserver | null = null;
 
 	constructor(app: App, sourcePath: string, embedStyle: "wikilink" | "markdown", onSelect: (markdownLink: string) => void) {
 		super(app);
@@ -32,28 +39,56 @@ export class AttachmentPickerModal extends Modal {
 			placeholder: t("view.attachmentPickerSearch"),
 			attr: { autocomplete: "off" },
 		});
-		let attachmentSearchTimer: number | null = null;
-		this.searchInput.addEventListener("input", () => {
-			if (attachmentSearchTimer !== null) {
-				window.clearTimeout(attachmentSearchTimer);
+		this.searchInput.addEventListener("compositionstart", () => {
+			this.isComposing = true;
+			if (this.searchTimer !== null) {
+				window.clearTimeout(this.searchTimer);
+				this.searchTimer = null;
 			}
-			attachmentSearchTimer = window.setTimeout(() => {
-				this.filterFiles(this.searchInput?.value ?? "");
-			}, 200);
 		});
 		this.searchInput.addEventListener("compositionend", () => {
+			this.isComposing = false;
+			if (this.searchTimer !== null) {
+				window.clearTimeout(this.searchTimer);
+				this.searchTimer = null;
+			}
 			this.filterFiles(this.searchInput?.value ?? "");
+		});
+		this.searchInput.addEventListener("input", () => {
+			if (this.isComposing) return;
+			if (this.searchTimer !== null) {
+				window.clearTimeout(this.searchTimer);
+			}
+			this.searchTimer = window.setTimeout(() => {
+				this.searchTimer = null;
+				this.filterFiles(this.searchInput?.value ?? "");
+			}, 200);
 		});
 
 		this.gridEl = this.contentEl.createDiv({ cls: "memos-attachment-picker-grid" });
 		this.renderGrid();
 
-		window.setTimeout(() => {
+		this.focusTimer = window.setTimeout(() => {
+			this.focusTimer = null;
 			this.searchInput?.focus();
 		}, 0);
 	}
 
 	onClose(): void {
+		if (this.searchTimer !== null) {
+			window.clearTimeout(this.searchTimer);
+			this.searchTimer = null;
+		}
+		if (this.focusTimer !== null) {
+			window.clearTimeout(this.focusTimer);
+			this.focusTimer = null;
+		}
+		this.observer?.disconnect();
+		this.observer = null;
+		this.searchInput = null;
+		this.gridEl = null;
+		this.allFiles = [];
+		this.filteredFiles = [];
 		this.contentEl.empty();
 		this.modalEl.removeClass("memos-attachment-picker-modal");
 	}
@@ -79,15 +114,30 @@ export class AttachmentPickerModal extends Modal {
 
 	private renderGrid(): void {
 		if (!this.gridEl) return;
+		this.observer?.disconnect();
+		this.observer = null;
 		this.gridEl.empty();
+		this.renderedCount = 0;
 
 		if (!this.filteredFiles.length) {
 			this.gridEl.createDiv({ cls: "memos-attachment-picker-empty", text: t("view.attachmentPickerEmpty") });
 			return;
 		}
 
-		for (const file of this.filteredFiles) {
-			const itemEl = this.gridEl.createDiv({ cls: "memos-attachment-picker-item" });
+		this.appendNextPage();
+	}
+
+	private appendNextPage(): void {
+		const gridEl = this.gridEl;
+		if (!gridEl) return;
+		gridEl.querySelector(".memos-attachment-picker-sentinel")?.remove();
+		const end = Math.min(this.renderedCount + ATTACHMENT_PAGE_SIZE, this.filteredFiles.length);
+		for (let i = this.renderedCount; i < end; i++) {
+			const file = this.filteredFiles[i]!;
+			const itemEl = gridEl.createEl("button", {
+				cls: "memos-attachment-picker-item",
+				attr: { type: "button", title: file.path },
+			});
 			itemEl.addEventListener("click", () => {
 				this.selectFile(file);
 			});
@@ -96,7 +146,27 @@ export class AttachmentPickerModal extends Modal {
 			this.renderThumbnail(thumbEl, file);
 
 			itemEl.createDiv({ cls: "memos-attachment-picker-name", text: file.name });
-			itemEl.title = file.path;
+		}
+		this.renderedCount = end;
+
+		if (this.renderedCount < this.filteredFiles.length) {
+			const sentinel = gridEl.createDiv({ cls: "memos-attachment-picker-sentinel" });
+			if (typeof IntersectionObserver === "function") {
+				this.observer?.disconnect();
+				this.observer = new IntersectionObserver((entries) => {
+					if (entries.some((entry) => entry.isIntersecting)) {
+						this.appendNextPage();
+					}
+				}, { root: gridEl, rootMargin: "120px" });
+				this.observer.observe(sentinel);
+			} else {
+				const moreBtn = sentinel.createEl("button", {
+					cls: "memos-load-more-button",
+					text: t("view.loadMore", this.filteredFiles.length - this.renderedCount),
+					attr: { type: "button" },
+				});
+				moreBtn.addEventListener("click", () => this.appendNextPage());
+			}
 		}
 	}
 
