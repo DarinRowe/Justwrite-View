@@ -153,3 +153,16 @@ test('mobile launcher CSS adapts to Android native chrome, iOS phones, and table
   assert.match(css, /body\.is-mobile\.is-ios\.is-phone\s+button\.justwrite-mobile-launcher\s*\{[^}]*inset-inline-end:\s*max\(28px,\s*var\(--safe-area-inline-end,/);
   assert.match(css, /body\.is-mobile\.is-tablet\s+button\.justwrite-mobile-launcher\s*\{[^}]*bottom:\s*calc\(var\(--safe-area-inset-bottom,/);
 });
+
+test('iPad tablet CSS keeps topbar visible, beats Obsidian tablet button padding, and enables card containment', () => {
+  const fs = require('node:fs');
+  const css = fs.readFileSync('styles.css', 'utf8');
+  assert.doesNotMatch(css, /body\.is-mobile\s+\.memos-shell:not\(\.is-compact\)\s+\.memos-main-header:has\(\.memos-composer:not\(\.is-collapsed\)\)/);
+  assert.match(css, /body\.is-mobile\.is-phone\s+\.memos-shell:not\(\.is-compact\)\s+\.memos-main-header:has\(\.memos-composer:not\(\.is-collapsed\)\)\s+\.memos-topbar/);
+  assert.match(css, /body\.is-mobile\.is-phone\s+\.memos-shell:has\(\.memos-composer:not\(\.is-collapsed\)\)\s+\.memos-sticky-day-head/);
+  assert.match(css, /body\.is-mobile\.is-tablet\s+\.memos-shell\s+button\.memos-heatmap-cell\s*\{[^}]*padding:\s*0/);
+  assert.match(css, /body\.is-mobile\.is-tablet\s+\.memos-shell\s+button\.memos-tool-button\s*\{[^}]*padding:\s*0/);
+  assert.match(css, /body\.is-mobile\.is-tablet\s+\.memos-shell\s+button\.memos-menu-button\s*\{[^}]*padding:\s*0/);
+  assert.match(css, /body\.is-mobile\.is-tablet\s+\.memos-shell\s+button\.memos-status-all-toggle\s*\{[^}]*padding:\s*0/);
+  assert.match(css, /\.memos-card:not\(\.is-editing\)\s*\{[^}]*contain:\s*layout\s+style[^}]*content-visibility:\s*auto/);
+});
