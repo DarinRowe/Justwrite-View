@@ -617,3 +617,162 @@ test('media deduplication preserves dotted folder names and articleExtractor han
   );
   assert.match(note, /^---\ntitle: "\[Guide\] Line2"\nauthor: "true"\n/);
 });
+
+test('MemoStream scroll batches reads before writes and skips redundant DOM mutations', () => {
+  const ops = [];
+  class Component {
+    addChild(child) { return child; }
+    removeChild() {}
+    register() {}
+    unload() {}
+  }
+  class El {
+    constructor(cls = '', parent = null) {
+      this.cls = cls;
+      this.parentElement = parent;
+      this.children = [];
+      this.listeners = new Map();
+      this.classes = new Set(cls.split(' ').filter(Boolean));
+      this.isConnected = true;
+      this.scrollTop = 0;
+      this.textContent = '';
+      this._top = 0;
+    }
+    createDiv({ cls = '' } = {}) { const c = new El(cls, this); this.children.push(c); return c; }
+    createSpan({ cls = '', text = '' } = {}) { const c = new El(cls, this); c.textContent = text; this.children.push(c); return c; }
+    createEl(_tag, { cls = '' } = {}) { const c = new El(cls, this); this.children.push(c); return c; }
+    addEventListener(name, fn) { this.listeners.set(name, fn); }
+    hasClass(name) { return this.classes.has(name); }
+    toggleClass(name, force) {
+      ops.push(`write:${this.cls}:${name}:${force}`);
+      if (force) this.classes.add(name);
+      else this.classes.delete(name);
+    }
+    getBoundingClientRect() {
+      ops.push(`read:${this.cls}`);
+      return { top: this._top };
+    }
+    querySelector() {
+      ops.push(`query:${this.cls}`);
+      return null;
+    }
+  }
+  const { MemoStream } = loadTs('src/memos/ui/memoStream.ts', {
+    obsidian: { Component, setIcon() {} },
+    '../../i18n': { t: (k) => k, isZhLocale: () => false },
+  }, {});
+  const stream = new MemoStream({ compact: false, parentComponent: new Component() });
+  const mainEl = new El('memos-main');
+  const frames = [];
+  const { bodyEl } = stream.mount(mainEl, (cb) => frames.push(cb));
+  const head = new El('memos-day-head');
+  head.textContent = 'Today';
+  head._top = -20;
+  stream.dayHeads = [head];
+  ops.length = 0;
+
+  bodyEl.scrollTop = 300;
+  bodyEl.listeners.get('scroll')();
+  frames.shift()();
+  const firstWrite = ops.findIndex((o) => o.startsWith('write:'));
+  const lastRead = ops.map((o, i) => (o.startsWith('read:') ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
+  assert.ok(firstWrite > lastRead, `expected all reads before writes, got ${JSON.stringify(ops)}`);
+  assert.equal(ops.some((o) => o.startsWith('query:')), false, 'should not querySelector on scroll');
+
+  ops.length = 0;
+  bodyEl.scrollTop = 340;
+  bodyEl.listeners.get('scroll')();
+  frames.shift()();
+  assert.equal(ops.some((o) => o.startsWith('write:')), false, `steady scroll should skip redundant class writes: ${JSON.stringify(ops)}`);
+});
+
+test('MemosSidebarPanel delegates heatmap events and skips touch pointerover previews', async () => {
+  class Component {
+    constructor() { this.cleanups = []; }
+    addChild(child) { return child; }
+    removeChild(child) { child?.unload?.(); }
+    register(fn) { this.cleanups.push(fn); }
+    unload() { while (this.cleanups.length) this.cleanups.pop()(); }
+  }
+  class El {
+    constructor(cls = '', parent = null) {
+      this.cls = cls;
+      this.parentElement = parent;
+      this.children = [];
+      this.listeners = new Map();
+      this.classes = new Set(cls.split(' ').filter(Boolean));
+      this.attrs = new Map();
+      this.style = { setProperty() {} };
+      this.isConnected = true;
+    }
+    createDiv({ cls = '', text = '' } = {}) { const c = new El(cls, this); c.textContent = text; this.children.push(c); return c; }
+    createEl(_tag, { cls = '', attr = {} } = {}) {
+      const c = new El(cls, this);
+      for (const [k, v] of Object.entries(attr)) c.attrs.set(k, String(v));
+      this.children.push(c);
+      return c;
+    }
+    getAttribute(k) { return this.attrs.get(k) ?? null; }
+    setText(t) { this.textContent = t; }
+    addEventListener(name, fn) { this.listeners.set(name, fn); }
+    removeEventListener(name) { this.listeners.delete(name); }
+    addClass(c) { this.classes.add(c); }
+    removeClass(c) { this.classes.delete(c); }
+    hasClass(c) { return this.classes.has(c); }
+    empty() { this.children = []; }
+    remove() {}
+    getBoundingClientRect() { return { left: 10, right: 22, top: 20 }; }
+  }
+  let markdownRenders = 0;
+  let toggledDay = '';
+  const body = new El('body');
+  const { MemosSidebarPanel } = loadTs('src/memos/ui/memosSidebarPanel.ts', {
+    obsidian: {
+      Component,
+      MarkdownRenderer: { async render() { markdownRenders++; } },
+      Menu: class {},
+      setIcon() {},
+    },
+    '../../i18n': { t: (k) => k },
+  }, { document: { body }, window: { innerWidth: 1024, innerHeight: 768 }, setTimeout, clearTimeout });
+
+  const shellOwner = new Component();
+  const panel = new MemosSidebarPanel({
+    getApp: () => ({}),
+    getStreamState: () => ({ activeDayKey: null, toggleDay: (day) => { toggledDay = day; return {}; } }),
+    getSourceMode: () => 'memos',
+    getShellOwner: () => shellOwner,
+    renderSourceModeSwitcher() {},
+    onTransition() {},
+    onOpenDeletedMenu() {},
+  });
+  panel.sidebarEl = new El('memos-sidebar');
+  const sectionEl = new El('memos-heatmap-section');
+  const cells = Array.from({ length: 7 }, (_, i) => ({
+    dayKey: `2026-12-1${i}`,
+    count: 2,
+    level: 2,
+    isToday: i === 6,
+    previews: [{ isJournal: false, time: '10:00', content: 'note' }],
+  }));
+  panel.populateHeatmapSection(sectionEl, [{ cells }], [{ label: 'Dec', column: 1 }]);
+
+  const gridEl = sectionEl.children[0];
+  const firstCell = gridEl.children[0].children[0];
+  assert.equal(firstCell.listeners.size, 0, 'heatmap cells should not bind per-cell listeners');
+
+  // Touch hover must not trigger MarkdownRenderer preview work
+  gridEl.listeners.get('pointerover')({ pointerType: 'touch', target: firstCell });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(markdownRenders, 0);
+
+  // Mouse hover renders preview
+  gridEl.listeners.get('pointerover')({ pointerType: 'mouse', target: firstCell });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(markdownRenders, 1);
+
+  // Delegated click toggles day
+  gridEl.listeners.get('click')({ target: firstCell });
+  assert.equal(toggledDay, '2026-12-10');
+  shellOwner.unload();
+});

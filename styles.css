@@ -37,6 +37,8 @@
 	padding: 16px 12px 16px 0;
 	overflow-y: auto;
 	overflow-x: hidden;
+	overscroll-behavior: contain;
+	contain: layout style;
 	border-right: 1px solid var(--background-modifier-border);
 }
 
@@ -182,8 +184,10 @@
 	transition: transform 100ms ease;
 }
 
-.memos-heatmap-cell:hover {
-	transform: scale(1.2);
+@media (hover: hover) {
+	.memos-heatmap-cell:hover {
+		transform: scale(1.2);
+	}
 }
 
 .memos-heatmap-cell.is-today {
@@ -1425,6 +1429,8 @@ body.is-mobile .modal.memos-fs-editor {
 	min-height: 0;
 	overflow-y: auto;
 	overflow-x: hidden;
+	overscroll-behavior: contain;
+	contain: layout style;
 	padding: 0 0 80px;
 	position: relative;
 }
@@ -1538,10 +1544,18 @@ body.is-mobile .modal.memos-fs-editor {
 	box-shadow: none;
 }
 
-.memos-card:hover {
-	border-color: var(--background-modifier-hover);
-	background: var(--background-secondary);
-	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+.memos-card:not(.is-editing) {
+	contain: layout style;
+	content-visibility: auto;
+	contain-intrinsic-size: auto 120px;
+}
+
+@media (hover: hover) {
+	.memos-card:hover {
+		border-color: var(--background-modifier-hover);
+		background: var(--background-secondary);
+		box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+	}
 }
 
 .memos-card.is-pinned {
@@ -1855,8 +1869,8 @@ body.is-mobile .memos-inline-editor-count {
 body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-main-header,
 body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-sticky-day-head,
 body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-back-to-top,
-body.is-mobile .memos-shell:has(.memos-composer:not(.is-collapsed)) .memos-sticky-day-head,
-body.is-mobile .memos-shell:has(.memos-composer:not(.is-collapsed)) .memos-back-to-top {
+body.is-mobile.is-phone .memos-shell:has(.memos-composer:not(.is-collapsed)) .memos-sticky-day-head,
+body.is-mobile.is-phone .memos-shell:has(.memos-composer:not(.is-collapsed)) .memos-back-to-top {
 	display: none !important;
 }
 
@@ -1930,18 +1944,18 @@ body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-inline-editor-pre
 	padding: 4px 2px;
 }
 
-/* Mobile expanded top composer: hide topbar & search row to maximize writing space above keyboard */
-body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer:not(.is-collapsed)) .memos-topbar,
-body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer:not(.is-collapsed)) .memos-sidebar-toggle,
-body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer:not(.is-collapsed)) .memos-title,
-body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer:not(.is-collapsed)) .memos-topbar-icon-button,
-body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer:not(.is-collapsed)) .memos-source-switcher.is-mobile,
-body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer:not(.is-collapsed)) .memos-search-wrap,
-body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer:not(.is-collapsed))::after {
+/* Phone expanded top composer: hide topbar & search row to maximize writing space above keyboard (never hide on tablets) */
+body.is-mobile.is-phone .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer:not(.is-collapsed)) .memos-topbar,
+body.is-mobile.is-phone .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer:not(.is-collapsed)) .memos-sidebar-toggle,
+body.is-mobile.is-phone .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer:not(.is-collapsed)) .memos-title,
+body.is-mobile.is-phone .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer:not(.is-collapsed)) .memos-topbar-icon-button,
+body.is-mobile.is-phone .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer:not(.is-collapsed)) .memos-source-switcher.is-mobile,
+body.is-mobile.is-phone .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer:not(.is-collapsed)) .memos-search-wrap,
+body.is-mobile.is-phone .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer:not(.is-collapsed))::after {
 	display: none !important;
 }
 
-body.is-mobile .memos-shell:not(.is-compact) .memos-composer:not(.is-collapsed) {
+body.is-mobile.is-phone .memos-shell:not(.is-compact) .memos-composer:not(.is-collapsed) {
 	padding: 10px 10px 8px;
 }
 
@@ -4119,6 +4133,11 @@ body.is-mobile .memos-topbar-icon-button svg {
 		padding: 12px 8px 12px 0;
 	}
 
+	.memos-stats {
+		gap: 10px;
+		max-width: calc(var(--memos-heatmap-columns, 12) * 14px);
+	}
+
 	.memos-heatmap-grid,
 	.memos-heatmap-week {
 		gap: 2px;
@@ -4133,6 +4152,218 @@ body.is-mobile .memos-topbar-icon-button svg {
 		padding: 3px 4px;
 		font-size: 11.5px;
 	}
+}
+
+/* ===== Tablet (iPad / Android tablet) adaptation =====
+   Obsidian app.css applies `.is-tablet button:not(.clickable-icon, .stepper-button) { padding: 4px 20px; }`
+   with (0,2,1) specificity and `height: var(--input-height)` (44px), which crushes icon buttons to 0px SVGs
+   and stretches 12px heatmap cells to 40px. Restore explicit paddings, heights, and balanced tablet spacing. */
+body.is-mobile.is-tablet .memos-main {
+	padding: 12px 14px 0;
+}
+
+body.is-mobile.is-tablet .memos-main-header {
+	padding-bottom: 8px;
+}
+
+body.is-mobile.is-tablet .memos-main-body {
+	padding-bottom: calc(28px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+}
+
+body.is-mobile.is-tablet .memos-sidebar {
+	padding-bottom: calc(28px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+}
+
+body.is-mobile.is-tablet .memos-back-to-top {
+	bottom: calc(20px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+}
+
+body.is-mobile.is-tablet .memos-composer textarea.memos-composer-input {
+	min-height: 84px;
+	max-height: min(38vh, 280px);
+	max-height: min(38dvh, 280px);
+}
+
+body.is-mobile.is-tablet .memos-shell button.memos-heatmap-cell {
+	padding: 0;
+	height: 14px;
+	min-width: 0;
+	min-height: 0;
+}
+
+@container memos-shell (min-width: 769px) and (max-width: 1024px) {
+	body.is-mobile.is-tablet .memos-shell button.memos-heatmap-cell {
+		width: 12px;
+		height: 12px;
+		padding: 0;
+	}
+
+	body.is-mobile.is-tablet .memos-shell button.memos-source-switcher-button {
+		padding: 3px 4px;
+	}
+}
+
+body.is-mobile.is-tablet .memos-shell button.memos-tool-button {
+	width: 32px;
+	height: 32px;
+	min-width: 32px;
+	min-height: 32px;
+	padding: 0;
+}
+
+body.is-mobile.is-tablet .memos-shell button.memos-menu-button {
+	width: 30px;
+	height: 30px;
+	min-width: 30px;
+	min-height: 30px;
+	padding: 0;
+}
+
+body.is-mobile.is-tablet .memos-shell button.memos-status-all-toggle {
+	width: 24px;
+	height: 32px;
+	padding: 0;
+}
+
+body.is-mobile.is-tablet .memos-shell button.memos-sidebar-toggle,
+body.is-mobile.is-tablet .memos-shell button.memos-title-menu-button,
+body.is-mobile.is-tablet .memos-shell button.memos-topbar-icon-button {
+	width: 34px;
+	height: 34px;
+	min-width: 34px;
+	min-height: 34px;
+	padding: 0;
+}
+
+body.is-mobile.is-tablet .memos-shell button.memos-search-clear,
+body.is-mobile.is-tablet .memos-shell button.memos-composer-collapsed-clear {
+	width: 28px;
+	height: 28px;
+	padding: 0;
+}
+
+body.is-mobile.is-tablet .memos-shell button.memos-selection-toolbar-button {
+	width: 32px;
+	height: 32px;
+	padding: 0;
+}
+
+body.is-mobile.is-tablet .memos-shell button.memos-back-to-top {
+	width: 38px;
+	height: 38px;
+	padding: 0;
+}
+
+body.is-mobile.is-tablet .memos-shell button.memos-source-switcher-button {
+	height: 30px;
+	min-height: 30px;
+	padding: 3px 6px;
+}
+
+body.is-mobile.is-tablet .memos-shell button.memos-status-filter-button {
+	height: auto;
+	min-height: 34px;
+	padding: 6px 8px;
+}
+
+body.is-mobile.is-tablet .memos-shell .memos-status-all-row button.memos-status-filter-button {
+	padding: 6px 8px 6px 4px;
+}
+
+body.is-mobile.is-tablet .memos-shell button.memos-view-filter-button {
+	height: auto;
+	min-height: 34px;
+	padding: 6px 10px;
+}
+
+body.is-mobile.is-tablet .memos-shell button.memos-filter-item {
+	height: auto;
+	min-height: 34px;
+	padding: 5px 8px;
+}
+
+body.is-mobile.is-tablet .memos-shell button.memos-submit {
+	height: 32px;
+	padding: 4px 14px;
+}
+
+body.is-mobile.is-tablet .memos-shell button.memos-inline-editor-cancel,
+body.is-mobile.is-tablet .memos-shell button.memos-inline-editor-submit {
+	height: 32px;
+	padding: 4px 12px;
+}
+
+body.is-mobile.is-tablet .memos-shell button.memos-load-more-button {
+	height: auto;
+	min-height: 34px;
+	padding: 6px 16px;
+}
+
+body.is-mobile.is-tablet .memos-shell button.memos-filter-chip {
+	height: auto;
+	min-height: 28px;
+	padding: 4px 10px;
+}
+
+body.is-mobile.is-tablet .memos-shell button.memos-active-filter-clear {
+	height: auto;
+	padding: 4px 8px;
+}
+
+body.is-mobile.is-tablet .memos-shell button.memos-source-button,
+body.is-mobile.is-tablet .memos-shell button.memos-date-button,
+body.is-mobile.is-tablet .memos-shell button.memos-timestamp-button {
+	height: auto;
+	padding: 2px 4px;
+}
+
+body.is-mobile.is-tablet .memos-shell button.memos-tag {
+	height: auto;
+	padding: 0;
+}
+
+body.is-mobile.is-tablet .memos-shell button.memos-disclosure {
+	height: auto;
+	padding: 4px 8px;
+}
+
+body.is-mobile.is-tablet .memos-shell button.memos-journal-day,
+body.is-mobile.is-tablet .memos-shell button.memos-journal-open-ghost {
+	height: 30px;
+	padding: 0 8px;
+}
+
+body.is-mobile.is-tablet .memos-shell button.memos-wikilink-suggest-item {
+	height: auto;
+	padding: 10px 12px;
+}
+
+body.is-mobile.is-tablet .memos-shell button.memos-tag-suggest-item {
+	height: auto;
+	padding: 6px 10px;
+}
+
+body.is-mobile.is-tablet .modal button.memos-random-walk-next,
+body.is-mobile.is-tablet .modal button.memos-share-icon-button {
+	width: 32px;
+	height: 32px;
+	padding: 0;
+}
+
+body.is-mobile.is-tablet .modal button.memos-share-action {
+	height: auto;
+	min-height: 34px;
+	padding: 6px 16px;
+}
+
+body.is-mobile.is-tablet .modal button.memos-share-style-button {
+	height: auto;
+	padding: 4px 10px;
+}
+
+body.is-mobile.is-tablet .modal button.memos-attachment-picker-item {
+	height: auto;
+	padding: 8px;
 }
 
 /* Leave room for the mobile navigation bar and the home indicator. */

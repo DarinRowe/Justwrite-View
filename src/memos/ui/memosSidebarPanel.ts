@@ -273,10 +273,73 @@ export class MemosSidebarPanel {
 		const activeDayKey = streamState.activeDayKey;
 		const heatmapGridEl = heatmapSectionEl.createDiv({ cls: "memos-heatmap-grid" });
 		heatmapGridEl.style.setProperty("--memos-heatmap-columns", String(heatmap.length));
+		const cellsByDayKey = new Map<string, HeatmapWeek["cells"][number]>();
+		let activePreviewDayKey: string | null = null;
+
+		const resolveCellElement = (target: EventTarget | null): HTMLElement | null => {
+			let node = target as HTMLElement | null;
+			while (node && node !== heatmapGridEl) {
+				if (node.getAttribute?.("data-day-key")) return node;
+				node = node.parentElement;
+			}
+			return null;
+		};
+
+		const showCellPreview = async (cellEl: HTMLElement, cell: HeatmapWeek["cells"][number]): Promise<void> => {
+			cancelHideHeatmapPreview();
+			if (cell.count === 0) {
+				activePreviewDayKey = null;
+				clearPreview();
+				return;
+			}
+			if (activePreviewDayKey === cell.dayKey && heatmapPreviewEl.hasClass("is-visible")) {
+				return;
+			}
+			activePreviewDayKey = cell.dayKey;
+			clearPreview();
+			const currentGeneration = previewGeneration;
+			const renderOwner = new Component();
+			previewOwner = renderOwner;
+			owner.addChild(renderOwner);
+			heatmapPreviewEl.createDiv({ cls: "memos-heatmap-preview-date", text: `${cell.dayKey} · ${cell.count}` });
+			for (const preview of cell.previews) {
+				const itemEl = heatmapPreviewEl.createDiv({ cls: "memos-heatmap-preview-item" });
+				const previewTimeLabel = preview.isJournal
+					? t("view.journalBadge")
+					: preview.time === "--:--"
+						? t("view.timeUnknown")
+						: preview.time;
+				itemEl.createDiv({
+					cls: `memos-heatmap-preview-time${preview.isJournal ? " is-journal" : ""}`,
+					text: previewTimeLabel,
+				});
+				const contentEl = itemEl.createDiv({ cls: "memos-heatmap-preview-content" });
+				await MarkdownRenderer.render(this.host.getApp(), preview.content, contentEl, "", renderOwner);
+				if (currentGeneration !== previewGeneration || !heatmapPreviewEl.isConnected) return;
+			}
+			const cellRect = cellEl.getBoundingClientRect();
+			const previewWidth = 280;
+			let left = cellRect.right + 8;
+			if (left + previewWidth > window.innerWidth) {
+				left = cellRect.left - previewWidth - 8;
+			}
+			if (left < 0) {
+				left = 4;
+			}
+			let top = cellRect.top;
+			if (top + 300 > window.innerHeight) {
+				top = Math.max(4, window.innerHeight - 300);
+			}
+			heatmapPreviewEl.style.left = `${left}px`;
+			heatmapPreviewEl.style.top = `${top}px`;
+			heatmapPreviewEl.addClass("is-visible");
+		};
+
 		heatmap.forEach((week) => {
 			const weekEl = heatmapGridEl.createDiv({ cls: "memos-heatmap-week" });
 			week.cells.forEach((cell) => {
-				const cellEl = weekEl.createEl("button", {
+				cellsByDayKey.set(cell.dayKey, cell);
+				weekEl.createEl("button", {
 					cls: `memos-heatmap-cell memos-heatmap-level-${cell.level}${cell.isToday ? " is-today" : ""}${activeDayKey === cell.dayKey ? " is-active" : ""}`,
 					attr: {
 						type: "button",
@@ -285,61 +348,50 @@ export class MemosSidebarPanel {
 						"data-day-key": cell.dayKey,
 					},
 				});
-				const showCellPreview = async (): Promise<void> => {
-					cancelHideHeatmapPreview();
-					if (cell.count === 0) {
-						clearPreview();
-						return;
-					}
-					clearPreview();
-					const currentGeneration = previewGeneration;
-					const renderOwner = new Component();
-					previewOwner = renderOwner;
-					owner.addChild(renderOwner);
-					heatmapPreviewEl.createDiv({ cls: "memos-heatmap-preview-date", text: `${cell.dayKey} · ${cell.count}` });
-					for (const preview of cell.previews) {
-						const itemEl = heatmapPreviewEl.createDiv({ cls: "memos-heatmap-preview-item" });
-						const previewTimeLabel = preview.isJournal
-							? t("view.journalBadge")
-							: preview.time === "--:--"
-								? t("view.timeUnknown")
-								: preview.time;
-						itemEl.createDiv({
-							cls: `memos-heatmap-preview-time${preview.isJournal ? " is-journal" : ""}`,
-							text: previewTimeLabel,
-						});
-						const contentEl = itemEl.createDiv({ cls: "memos-heatmap-preview-content" });
-						await MarkdownRenderer.render(this.host.getApp(), preview.content, contentEl, "", renderOwner);
-						if (currentGeneration !== previewGeneration || !heatmapPreviewEl.isConnected) return;
-					}
-					const cellRect = cellEl.getBoundingClientRect();
-					const previewWidth = 280;
-					let left = cellRect.right + 8;
-					if (left + previewWidth > window.innerWidth) {
-						left = cellRect.left - previewWidth - 8;
-					}
-					if (left < 0) {
-						left = 4;
-					}
-					let top = cellRect.top;
-					if (top + 300 > window.innerHeight) {
-						top = Math.max(4, window.innerHeight - 300);
-					}
-					heatmapPreviewEl.style.left = `${left}px`;
-					heatmapPreviewEl.style.top = `${top}px`;
-					heatmapPreviewEl.addClass("is-visible");
-				};
-				cellEl.addEventListener("mouseenter", () => void showCellPreview());
-				cellEl.addEventListener("mouseleave", () => {
-					scheduleHideHeatmapPreview();
-				});
-				cellEl.addEventListener("click", () => {
-					cancelHideHeatmapPreview();
-					clearPreview();
-					this.host.onTransition(this.host.getStreamState().toggleDay(cell.dayKey), { closeSidebar: true });
-				});
 			});
 		});
+
+		heatmapGridEl.addEventListener("pointerover", (event) => {
+			if (event.pointerType === "touch") return;
+			const cellEl = resolveCellElement(event.target);
+			const dayKey = cellEl?.getAttribute("data-day-key");
+			if (!cellEl || !dayKey) return;
+			const cell = cellsByDayKey.get(dayKey);
+			if (cell) void showCellPreview(cellEl, cell);
+		});
+		heatmapGridEl.addEventListener("pointerout", (event) => {
+			if (event.pointerType === "touch") return;
+			const cellEl = resolveCellElement(event.target);
+			if (!cellEl) return;
+			const nextCell = resolveCellElement(event.relatedTarget);
+			if (nextCell === cellEl) return;
+			activePreviewDayKey = null;
+			scheduleHideHeatmapPreview();
+		});
+		heatmapGridEl.addEventListener("click", (event) => {
+			const cellEl = resolveCellElement(event.target);
+			const dayKey = cellEl?.getAttribute("data-day-key");
+			if (!dayKey) return;
+			activePreviewDayKey = null;
+			cancelHideHeatmapPreview();
+			clearPreview();
+			this.host.onTransition(this.host.getStreamState().toggleDay(dayKey), { closeSidebar: true });
+		});
+
+		const sidebarEl = this.sidebarEl;
+		if (sidebarEl && typeof sidebarEl.addEventListener === "function") {
+			const dismissOnScroll = (): void => {
+				if (activePreviewDayKey !== null || heatmapPreviewEl.hasClass("is-visible")) {
+					activePreviewDayKey = null;
+					cancelHideHeatmapPreview();
+					clearPreview();
+				}
+			};
+			sidebarEl.addEventListener("scroll", dismissOnScroll, { passive: true });
+			owner.register(() => {
+				sidebarEl.removeEventListener?.("scroll", dismissOnScroll);
+			});
+		}
 
 		const heatmapMonthsEl = heatmapSectionEl.createDiv({ cls: "memos-heatmap-months" });
 		heatmapMonthsEl.style.setProperty("--memos-heatmap-columns", String(heatmap.length));

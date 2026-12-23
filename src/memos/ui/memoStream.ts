@@ -20,18 +20,29 @@ export function memoDisclosureKey(memo: MemoEntry): string {
 	return key;
 }
 
-export function formatReadableDay(dayKey: string): string {
+function hasClassState(el: HTMLElement, className: string): boolean | undefined {
+	if (typeof el.hasClass === "function") return el.hasClass(className);
+	return el.classList?.contains?.(className);
+}
+
+function getRelativeDayKeys(): { todayKey: string; yesterdayKey: string } {
 	const today = new Date();
 	const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
 	const yesterday = new Date(today);
 	yesterday.setDate(yesterday.getDate() - 1);
 	const yesterdayKey = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, "0")}-${String(yesterday.getDate()).padStart(2, "0")}`;
-	if (dayKey === todayKey) return t("view.dayToday");
-	if (dayKey === yesterdayKey) return t("view.dayYesterday");
+	return { todayKey, yesterdayKey };
+}
+
+export function formatReadableDay(dayKey: string, relativeKeys?: { todayKey: string; yesterdayKey: string }): string {
+	const { todayKey, yesterdayKey } = relativeKeys ?? getRelativeDayKeys();
 	const date = new Date(`${dayKey}T00:00:00`);
 	const names = isZhLocale() ? WEEKDAY_NAMES_ZH : WEEKDAY_NAMES_EN;
 	const weekday = names[date.getDay()] ?? "";
-	return t("view.dayLabel", dayKey, weekday);
+	const dateWithWeekday = weekday ? t("view.dayLabel", dayKey, weekday) : dayKey;
+	if (dayKey === todayKey) return t("view.dayLabel", t("view.dayToday"), dateWithWeekday);
+	if (dayKey === yesterdayKey) return t("view.dayLabel", t("view.dayYesterday"), dateWithWeekday);
+	return dateWithWeekday;
 }
 
 function escapeRegExp(value: string): string {
@@ -158,6 +169,7 @@ export class MemoStream {
 
 	containerEl: HTMLElement | null = null;
 	stickyDayHeadEl: HTMLElement | null = null;
+	private stickyDayLabelEl: HTMLElement | null = null;
 	dayHeads: HTMLElement[] = [];
 	activeDayHeadEl: HTMLElement | null = null;
 	memoRenderOwner = new Component();
@@ -185,13 +197,13 @@ export class MemoStream {
 	): { bodyEl: HTMLElement; stickyDayHeadEl: HTMLElement; scrollButtonEl: HTMLButtonElement } {
 		const bodyEl = mainEl.createDiv({ cls: "memos-main-body" });
 		const stickyDayHeadEl = bodyEl.createDiv({ cls: "memos-sticky-day-head" });
-		stickyDayHeadEl.createSpan({ cls: "memos-sticky-day-head-label" });
+		const stickyDayLabelEl = stickyDayHeadEl.createSpan({ cls: "memos-sticky-day-head-label" });
 		stickyDayHeadEl.addEventListener("click", () => {
 			if (this.activeDayHeadEl?.isConnected) {
 				this.activeDayHeadEl.scrollIntoView({ behavior: "smooth", block: "start" });
 				return;
 			}
-			const labelText = stickyDayHeadEl.querySelector(".memos-sticky-day-head-label")?.textContent ?? "";
+			const labelText = stickyDayLabelEl.textContent ?? "";
 			if (!labelText) return;
 			for (const head of Array.from(bodyEl.querySelectorAll<HTMLElement>(".memos-day-head"))) {
 				const text = head.querySelector(".memos-day-head-label")?.textContent ?? head.textContent;
@@ -205,6 +217,7 @@ export class MemoStream {
 		const scrollButtonEl = this.createScrollButton(mainEl, bodyEl);
 		this.containerEl = bodyEl;
 		this.stickyDayHeadEl = stickyDayHeadEl;
+		this.stickyDayLabelEl = stickyDayLabelEl;
 
 		scrollButtonEl.toggleClass("is-visible", this.isScrollButtonVisible(bodyEl));
 		bodyEl.addEventListener("scroll", () => {
@@ -213,8 +226,13 @@ export class MemoStream {
 			scheduleFrame(() => {
 				this.scrollFramePending = false;
 				if (!bodyEl.isConnected) return;
-				scrollButtonEl.toggleClass("is-visible", this.isScrollButtonVisible(bodyEl));
-				this.updateStickyDayHead();
+				// Read all scroll/layout geometry before mutating any classes to avoid forced synchronous layout.
+				const nextScrollButtonVisible = this.isScrollButtonVisible(bodyEl);
+				const stickyUpdate = this.computeStickyDayHead();
+				if (hasClassState(scrollButtonEl, "is-visible") !== nextScrollButtonVisible) {
+					scrollButtonEl.toggleClass("is-visible", nextScrollButtonVisible);
+				}
+				this.applyStickyDayHead(stickyUpdate);
 			});
 		}, { passive: true });
 
@@ -272,6 +290,7 @@ export class MemoStream {
 		this.renderedCards = new WeakMap();
 		this.containerEl = null;
 		this.stickyDayHeadEl = null;
+		this.stickyDayLabelEl = null;
 		this.lastCallbacks = null;
 	}
 
@@ -323,14 +342,11 @@ export class MemoStream {
 		}
 	}
 
-	updateStickyDayHead(): void {
-		if (!this.stickyDayHeadEl || !this.containerEl) return;
-		if (this.containerEl.scrollTop <= 4 || this.dayHeads.length === 0) {
-			this.activeDayHeadEl = null;
-			const label = this.stickyDayHeadEl.querySelector(".memos-sticky-day-head-label");
-			if (label?.textContent) label.textContent = "";
-			this.stickyDayHeadEl.toggleClass("is-visible", false);
-			return;
+	private computeStickyDayHead(): { activeHead: HTMLElement | null; label: string; visible: boolean } | null {
+		if (!this.stickyDayHeadEl || !this.containerEl) return null;
+		const scrollTop = this.containerEl.scrollTop;
+		if (scrollTop <= 4 || this.dayHeads.length === 0) {
+			return { activeHead: null, label: "", visible: false };
 		}
 		const containerTop = this.containerEl.getBoundingClientRect().top;
 		let low = 0;
@@ -341,13 +357,24 @@ export class MemoStream {
 			else high = mid;
 		}
 		const activeHead = this.dayHeads[low - 1] ?? null;
-		this.activeDayHeadEl = activeHead;
-		const currentLabel = activeHead?.textContent ?? "";
-		const labelEl = this.stickyDayHeadEl.querySelector(".memos-sticky-day-head-label");
-		if (labelEl && labelEl.textContent !== currentLabel) {
-			labelEl.textContent = currentLabel;
+		const label = activeHead?.textContent ?? "";
+		return { activeHead, label, visible: Boolean(label) && scrollTop > 4 };
+	}
+
+	private applyStickyDayHead(next: { activeHead: HTMLElement | null; label: string; visible: boolean } | null): void {
+		if (!next || !this.stickyDayHeadEl) return;
+		this.activeDayHeadEl = next.activeHead;
+		const labelEl = this.stickyDayLabelEl ?? this.stickyDayHeadEl.querySelector<HTMLElement>(".memos-sticky-day-head-label");
+		if (labelEl && labelEl.textContent !== next.label) {
+			labelEl.textContent = next.label;
 		}
-		this.stickyDayHeadEl.toggleClass("is-visible", Boolean(currentLabel) && this.containerEl.scrollTop > 4);
+		if (hasClassState(this.stickyDayHeadEl, "is-visible") !== next.visible) {
+			this.stickyDayHeadEl.toggleClass("is-visible", next.visible);
+		}
+	}
+
+	updateStickyDayHead(): void {
+		this.applyStickyDayHead(this.computeStickyDayHead());
 	}
 
 	registerRenderedCard(memo: MemoEntry, card: HTMLElement, owner: Component): void {
@@ -484,6 +511,7 @@ export class MemoStream {
 				loadEarlierWrapEl = null;
 
 				const batchDayHeads: HTMLElement[] = [];
+				const batchRelativeKeys = getRelativeDayKeys();
 				let prevDay = "";
 				const canInsertBefore = typeof listEl.insertBefore === "function";
 				const targetHost = canInsertBefore ? listEl.createDiv() : listEl;
@@ -494,7 +522,7 @@ export class MemoStream {
 						prevDay = memo.dayKey;
 						const dayHeadEl = targetHost.createDiv({ cls: "memos-day-head" });
 						batchDayHeads.push(dayHeadEl);
-						dayHeadEl.createSpan({ cls: "memos-day-head-label", text: formatReadableDay(memo.dayKey) });
+						dayHeadEl.createSpan({ cls: "memos-day-head-label", text: formatReadableDay(memo.dayKey, batchRelativeKeys) });
 					}
 					const owner = this.memoRenderOwner.addChild(new Component());
 					const card = callbacks.renderCard(targetHost, memo, owner, {});
@@ -523,6 +551,7 @@ export class MemoStream {
 
 		let lastDayKey = "";
 		let index = visibleStart;
+		const relativeKeys = getRelativeDayKeys();
 
 		const renderLoadMore = (): void => {
 			if (this.compact) {
@@ -561,7 +590,7 @@ export class MemoStream {
 					lastDayKey = memo.dayKey;
 					const dayHeadEl = listEl.createDiv({ cls: "memos-day-head" });
 					this.dayHeads.push(dayHeadEl);
-					dayHeadEl.createSpan({ cls: "memos-day-head-label", text: formatReadableDay(memo.dayKey) });
+					dayHeadEl.createSpan({ cls: "memos-day-head-label", text: formatReadableDay(memo.dayKey, relativeKeys) });
 				}
 				const owner = this.memoRenderOwner.addChild(new Component());
 				const card = callbacks.renderCard(listEl, memo, owner, {});

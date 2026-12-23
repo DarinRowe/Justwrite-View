@@ -407,3 +407,31 @@ test('sticky date at scroll origin clears without forcing a long document layout
   assert.equal(stream.activeDayHeadEl,null);
   stream.dispose();
 });
+
+test('formatReadableDay includes date and weekday for today and yesterday', () => {
+  const { loadTs } = require('./helpers/loadEntryStore.cjs');
+  const createMod = (zh) => loadTs('src/memos/ui/memoStream.ts', {
+    obsidian: { Component: FakeComponent, setIcon() {} },
+    '../../i18n': {
+      isZhLocale: () => zh,
+      t: (key, ...args) => {
+        const map = zh
+          ? { 'view.dayToday': '今天', 'view.dayYesterday': '昨天', 'view.dayLabel': '{} · {}' }
+          : { 'view.dayToday': 'Today', 'view.dayYesterday': 'Yesterday', 'view.dayLabel': '{} · {}' };
+        let out = map[key] ?? key;
+        for (const arg of args) out = out.replace('{}', String(arg));
+        return out;
+      },
+    },
+  });
+  const keys = { todayKey: '2026-12-23', yesterdayKey: '2026-12-22' };
+  const zhMod = createMod(true);
+  assert.equal(zhMod.formatReadableDay('2026-12-23', keys), '今天 · 2026-12-23 · 星期三');
+  assert.equal(zhMod.formatReadableDay('2026-12-22', keys), '昨天 · 2026-12-22 · 星期二');
+  assert.equal(zhMod.formatReadableDay('2026-12-21', keys), '2026-12-21 · 星期一');
+
+  const enMod = createMod(false);
+  assert.equal(enMod.formatReadableDay('2026-12-23', keys), 'Today · 2026-12-23 · Wednesday');
+  assert.equal(enMod.formatReadableDay('2026-12-22', keys), 'Yesterday · 2026-12-22 · Tuesday');
+  assert.equal(enMod.formatReadableDay('2026-12-21', keys), '2026-12-21 · Monday');
+});
