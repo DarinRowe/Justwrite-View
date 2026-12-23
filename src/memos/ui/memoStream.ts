@@ -1,6 +1,7 @@
 import { Component, setIcon } from "obsidian";
 import type { MemoEntry } from "../../types";
 import { t, isZhLocale } from "../../i18n";
+import { isEinkModeActive } from "../../ui/einkMode";
 
 const PREVIEW_HEIGHT = 320;
 const WEEKDAY_NAMES_EN = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -23,6 +24,12 @@ export function memoDisclosureKey(memo: MemoEntry): string {
 function hasClassState(el: HTMLElement, className: string): boolean | undefined {
 	if (typeof el.hasClass === "function") return el.hasClass(className);
 	return el.classList?.contains?.(className);
+}
+
+function isEinkActive(doc: Document | null | undefined): boolean {
+	return typeof isEinkModeActive === "function"
+		? isEinkModeActive(doc)
+		: Boolean(doc?.body?.classList?.contains?.("justwrite-eink-mode"));
 }
 
 function getRelativeDayKeys(): { todayKey: string; yesterdayKey: string } {
@@ -170,6 +177,7 @@ export class MemoStream {
 	containerEl: HTMLElement | null = null;
 	stickyDayHeadEl: HTMLElement | null = null;
 	private stickyDayLabelEl: HTMLElement | null = null;
+	private scheduleFrameFn: ((callback: () => void) => void) | null = null;
 	dayHeads: HTMLElement[] = [];
 	activeDayHeadEl: HTMLElement | null = null;
 	memoRenderOwner = new Component();
@@ -190,7 +198,7 @@ export class MemoStream {
 		this.memoRenderOwner.register(() => this.stopScrollTracking?.());
 	}
 
-	/** Mount the scrollable body, sticky day header, and top/bottom scroll button inside `mainEl`. */
+	/** Mount the scrollable body, sticky day header, top/bottom scroll button, and E-ink pager inside `mainEl`. */
 	mount(
 		mainEl: HTMLElement,
 		scheduleFrame: (callback: () => void) => void,
@@ -199,8 +207,9 @@ export class MemoStream {
 		const stickyDayHeadEl = bodyEl.createDiv({ cls: "memos-sticky-day-head" });
 		const stickyDayLabelEl = stickyDayHeadEl.createSpan({ cls: "memos-sticky-day-head-label" });
 		stickyDayHeadEl.addEventListener("click", () => {
+			const behavior: ScrollBehavior = isEinkActive(bodyEl.ownerDocument) ? "auto" : "smooth";
 			if (this.activeDayHeadEl?.isConnected) {
-				this.activeDayHeadEl.scrollIntoView({ behavior: "smooth", block: "start" });
+				this.activeDayHeadEl.scrollIntoView({ behavior, block: "start" });
 				return;
 			}
 			const labelText = stickyDayLabelEl.textContent ?? "";
@@ -208,7 +217,7 @@ export class MemoStream {
 			for (const head of Array.from(bodyEl.querySelectorAll<HTMLElement>(".memos-day-head"))) {
 				const text = head.querySelector(".memos-day-head-label")?.textContent ?? head.textContent;
 				if (text === labelText) {
-					head.scrollIntoView({ behavior: "smooth", block: "start" });
+					head.scrollIntoView({ behavior, block: "start" });
 					break;
 				}
 			}
@@ -218,6 +227,7 @@ export class MemoStream {
 		this.containerEl = bodyEl;
 		this.stickyDayHeadEl = stickyDayHeadEl;
 		this.stickyDayLabelEl = stickyDayLabelEl;
+		this.scheduleFrameFn = scheduleFrame;
 
 		scrollButtonEl.toggleClass("is-visible", this.isScrollButtonVisible(bodyEl));
 		bodyEl.addEventListener("scroll", () => {
@@ -247,7 +257,8 @@ export class MemoStream {
 			});
 			setIcon(buttonEl, "arrow-down");
 			buttonEl.addEventListener("click", () => {
-				bodyEl.scrollTo({ top: bodyEl.scrollHeight, behavior: "smooth" });
+				const behavior: ScrollBehavior = isEinkActive(bodyEl.ownerDocument) ? "auto" : "smooth";
+				bodyEl.scrollTo({ top: bodyEl.scrollHeight, behavior });
 			});
 			return buttonEl;
 		}
@@ -257,9 +268,46 @@ export class MemoStream {
 		});
 		setIcon(buttonEl, "arrow-up");
 		buttonEl.addEventListener("click", () => {
-			bodyEl.scrollTo({ top: 0, behavior: "smooth" });
+			const behavior: ScrollBehavior = isEinkActive(bodyEl.ownerDocument) ? "auto" : "smooth";
+			bodyEl.scrollTo({ top: 0, behavior });
 		});
 		return buttonEl;
+	}
+
+	/** Flip one viewport page (~88% height overlap) instantly for hardware PageUp/PageDown keys. */
+	pageBy(direction: -1 | 1): boolean {
+		const bodyEl = this.containerEl;
+		if (!bodyEl || !bodyEl.isConnected) return false;
+		const clientHeight = bodyEl.clientHeight || 400;
+		const step = Math.max(120, Math.floor(clientHeight * 0.88));
+		const maxScroll = Math.max(0, bodyEl.scrollHeight - clientHeight);
+		const prevTop = bodyEl.scrollTop;
+
+		if (direction > 0) {
+			if (prevTop >= maxScroll - 4) {
+				const loadMoreBtn = bodyEl.querySelector<HTMLButtonElement>(".memos-load-more-button");
+				if (loadMoreBtn) {
+					loadMoreBtn.click();
+					const advance = (): void => {
+						if (!bodyEl.isConnected) return;
+						const nextMax = Math.max(0, bodyEl.scrollHeight - (bodyEl.clientHeight || clientHeight));
+						bodyEl.scrollTop = Math.min(nextMax, prevTop + step);
+						this.updateStickyDayHead();
+					};
+					if (this.scheduleFrameFn) this.scheduleFrameFn(advance);
+					else advance();
+					return true;
+				}
+				return false;
+			}
+			bodyEl.scrollTop = Math.min(maxScroll, prevTop + step);
+		} else {
+			if (prevTop <= 0) return false;
+			bodyEl.scrollTop = Math.max(0, prevTop - step);
+		}
+
+		this.updateStickyDayHead();
+		return bodyEl.scrollTop !== prevTop;
 	}
 
 	isScrollButtonVisible(bodyEl: HTMLElement): boolean {
@@ -291,6 +339,7 @@ export class MemoStream {
 		this.containerEl = null;
 		this.stickyDayHeadEl = null;
 		this.stickyDayLabelEl = null;
+		this.scheduleFrameFn = null;
 		this.lastCallbacks = null;
 	}
 

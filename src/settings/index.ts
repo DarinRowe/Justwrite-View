@@ -79,6 +79,13 @@ export class MemosSettingTab extends PluginSettingTab {
 		}
 
 		new Setting(containerEl)
+			.setName(t("settings.einkMode"))
+			.setDesc(t("settings.einkModeDesc"))
+			.addToggle(toggle => toggle.setValue(this.plugin.einkMode?.isEnabled() ?? false).onChange(value => {
+				this.plugin.einkMode?.setEnabled(value);
+			}));
+
+		new Setting(containerEl)
 			.setName(t("settings.dailyNotesPath"))
 			.setDesc(this.buildDailyNotesPathDesc());
 

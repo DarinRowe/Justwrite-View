@@ -4242,6 +4242,12 @@ body.is-mobile.is-tablet .memos-shell button.memos-composer-collapsed-clear {
 	padding: 0;
 }
 
+body.is-mobile.is-tablet .memos-shell button.memos-composer-collapsed-bar {
+	padding: 0 12px;
+	height: 40px;
+	min-height: 40px;
+}
+
 body.is-mobile.is-tablet .memos-shell button.memos-selection-toolbar-button {
 	width: 32px;
 	height: 32px;
@@ -4424,4 +4430,227 @@ body.is-mobile:has(input:focus, textarea:focus, [contenteditable="true"]:focus, 
 body.is-mobile button.justwrite-mobile-launcher:active {
 	background: var(--background-secondary);
 	transform: scale(0.95);
+}
+
+/* ===== E-ink Mode (per-device local toggle, calibrated for 7-inch monochrome Carta displays) ===== */
+body.justwrite-eink-mode {
+	--jw-eink-bg: #ffffff;
+	--jw-eink-fg: #000000;
+	--jw-eink-muted: #262626;
+	--jw-eink-border: #222222;
+	--jw-eink-subtle-border: #666666;
+	--jw-eink-tint: #ececec;
+	--jw-eink-heat-1: #d6d6d6;
+	--jw-eink-heat-2: #9e9e9e;
+	--jw-eink-heat-3: #595959;
+	--jw-eink-heat-4: #111111;
+}
+
+body.theme-dark.justwrite-eink-mode {
+	--jw-eink-bg: #000000;
+	--jw-eink-fg: #ffffff;
+	--jw-eink-muted: #d9d9d9;
+	--jw-eink-border: #dddddd;
+	--jw-eink-subtle-border: #999999;
+	--jw-eink-tint: #1f1f1f;
+	--jw-eink-heat-1: #3a3a3a;
+	--jw-eink-heat-2: #6e6e6e;
+	--jw-eink-heat-3: #a8a8a8;
+	--jw-eink-heat-4: #f2f2f2;
+}
+
+/* Disable transitions and animations to eliminate partial-refresh flicker and ghosting */
+body.justwrite-eink-mode .memos-shell,
+body.justwrite-eink-mode .memos-shell *,
+body.justwrite-eink-mode button.justwrite-mobile-launcher,
+body.justwrite-eink-mode .memos-heatmap-preview {
+	transition: none !important;
+	animation: none !important;
+}
+
+/* Pure solid paper surfaces with zero shadows or blur dithering */
+body.justwrite-eink-mode .memos-shell,
+body.justwrite-eink-mode .memos-sidebar,
+body.justwrite-eink-mode .memos-main,
+body.justwrite-eink-mode .memos-composer,
+body.justwrite-eink-mode .memos-card,
+body.justwrite-eink-mode .memos-search-wrap,
+body.justwrite-eink-mode .memos-sticky-day-head,
+body.justwrite-eink-mode .memos-selection-toolbar,
+body.justwrite-eink-mode .memos-heatmap-preview,
+body.justwrite-eink-mode .memos-source-switcher {
+	background: var(--jw-eink-bg) !important;
+	box-shadow: none !important;
+	backdrop-filter: none !important;
+	-webkit-backdrop-filter: none !important;
+}
+
+body.justwrite-eink-mode .memos-sidebar {
+	border-right: 1.5px solid var(--jw-eink-border);
+}
+
+body.justwrite-eink-mode .memos-composer,
+body.justwrite-eink-mode .memos-search-wrap,
+body.justwrite-eink-mode .memos-source-switcher,
+body.justwrite-eink-mode .memos-selection-toolbar,
+body.justwrite-eink-mode .memos-heatmap-preview {
+	border: 1.5px solid var(--jw-eink-border) !important;
+}
+
+body.justwrite-eink-mode .memos-card {
+	padding: 12px 14px;
+	border: 1.5px solid var(--jw-eink-border);
+	border-radius: 8px;
+}
+
+body.justwrite-eink-mode .memos-card.is-pinned {
+	border: 2.5px solid var(--jw-eink-fg);
+}
+
+body.justwrite-eink-mode .memos-card-content {
+	color: var(--jw-eink-fg);
+	line-height: 1.68;
+}
+
+body.justwrite-eink-mode .memos-day-head-label,
+body.justwrite-eink-mode .memos-title,
+body.justwrite-eink-mode .memos-stat strong,
+body.justwrite-eink-mode .memos-sticky-day-head-label {
+	color: var(--jw-eink-fg);
+	font-weight: 700;
+}
+
+body.justwrite-eink-mode .memos-sticky-day-head {
+	border: 1.5px solid var(--jw-eink-fg);
+}
+
+/* Lift faint metadata, icons, placeholders, and card actions to crisp monochrome legibility */
+body.justwrite-eink-mode .memos-stat span,
+body.justwrite-eink-mode .memos-heatmap-month,
+body.justwrite-eink-mode .memos-filter-count,
+body.justwrite-eink-mode .memos-active-filter-count,
+body.justwrite-eink-mode .memos-source-button,
+body.justwrite-eink-mode .memos-date-button,
+body.justwrite-eink-mode .memos-timestamp-button,
+body.justwrite-eink-mode .memos-tool-button,
+body.justwrite-eink-mode .memos-menu-button,
+body.justwrite-eink-mode .memos-topbar-icon-button,
+body.justwrite-eink-mode .memos-sidebar-toggle,
+body.justwrite-eink-mode .memos-title-menu-button,
+body.justwrite-eink-mode .memos-search-icon,
+body.justwrite-eink-mode .memos-status-filter-button,
+body.justwrite-eink-mode .memos-filter-item,
+body.justwrite-eink-mode .memos-view-filter-button,
+body.justwrite-eink-mode .memos-source-switcher-button {
+	color: var(--jw-eink-muted) !important;
+	opacity: 1 !important;
+}
+
+body.justwrite-eink-mode .memos-card-actions {
+	opacity: 1 !important;
+}
+
+body.justwrite-eink-mode .memos-composer-input::placeholder,
+body.justwrite-eink-mode .memos-inline-editor-input::placeholder,
+body.justwrite-eink-mode input.memos-search::placeholder {
+	color: var(--jw-eink-subtle-border) !important;
+	opacity: 1 !important;
+}
+
+body.justwrite-eink-mode .memos-tag,
+body.justwrite-eink-mode .memos-card-content a {
+	color: var(--jw-eink-fg) !important;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+body.justwrite-eink-mode .memos-status-badge,
+body.justwrite-eink-mode .memos-filter-chip,
+body.justwrite-eink-mode .memos-load-more-button,
+body.justwrite-eink-mode .memos-disclosure,
+body.justwrite-eink-mode .memos-inline-editor-cancel {
+	background: var(--jw-eink-bg) !important;
+	border: 1.5px solid var(--jw-eink-border) !important;
+	color: var(--jw-eink-fg) !important;
+}
+
+body.justwrite-eink-mode .memos-composer.is-collapsed {
+	background: var(--jw-eink-bg) !important;
+	border: 1.5px solid var(--jw-eink-fg) !important;
+}
+
+body.justwrite-eink-mode .memos-composer-collapsed-bar {
+	color: var(--jw-eink-fg) !important;
+}
+
+/* Inverted pure monochrome active states */
+body.justwrite-eink-mode .memos-status-all-row.is-active,
+body.justwrite-eink-mode .memos-status-all-row.is-active .memos-status-filter-button,
+body.justwrite-eink-mode .memos-status-all-row.is-active .memos-status-all-toggle,
+body.justwrite-eink-mode .memos-filter-item.is-active,
+body.justwrite-eink-mode .memos-filter-item.is-active .memos-filter-count,
+body.justwrite-eink-mode .memos-view-filter-button.is-active,
+body.justwrite-eink-mode .memos-source-switcher-button.is-active,
+body.justwrite-eink-mode .memos-submit,
+body.justwrite-eink-mode .memos-inline-editor-submit,
+body.justwrite-eink-mode .memos-selection-toolbar-button.is-active {
+	background: var(--jw-eink-fg) !important;
+	color: var(--jw-eink-bg) !important;
+	border-color: var(--jw-eink-fg) !important;
+}
+
+body.justwrite-eink-mode mark.memos-search-highlight {
+	background: var(--jw-eink-tint) !important;
+	color: var(--jw-eink-fg) !important;
+	font-weight: 700;
+	border-bottom: 2px solid var(--jw-eink-fg);
+}
+
+/* 5-step grayscale-calibrated heatmap with crisp cell borders */
+body.justwrite-eink-mode .memos-heatmap-cell {
+	border: 1px solid var(--jw-eink-subtle-border) !important;
+	background: var(--jw-eink-bg) !important;
+	box-shadow: none !important;
+}
+
+body.justwrite-eink-mode .memos-heatmap-level-1 {
+	background: var(--jw-eink-heat-1) !important;
+}
+
+body.justwrite-eink-mode .memos-heatmap-level-2 {
+	background: var(--jw-eink-heat-2) !important;
+}
+
+body.justwrite-eink-mode .memos-heatmap-level-3 {
+	background: var(--jw-eink-heat-3) !important;
+	border-color: var(--jw-eink-border) !important;
+}
+
+body.justwrite-eink-mode .memos-heatmap-level-4 {
+	background: var(--jw-eink-heat-4) !important;
+	border-color: var(--jw-eink-fg) !important;
+}
+
+body.justwrite-eink-mode .memos-heatmap-cell.is-today {
+	outline: 1.5px solid var(--jw-eink-fg);
+	outline-offset: 1px;
+}
+
+body.justwrite-eink-mode .memos-heatmap-cell.is-active {
+	outline: 2.5px solid var(--jw-eink-fg);
+	outline-offset: 1px;
+}
+
+body.justwrite-eink-mode button.justwrite-mobile-launcher {
+	border: 2px solid var(--jw-eink-fg);
+	background: var(--jw-eink-bg);
+	color: var(--jw-eink-fg);
+	box-shadow: none;
+}
+
+body.justwrite-eink-mode .memos-back-to-top {
+	background: var(--jw-eink-bg) !important;
+	border: 1.5px solid var(--jw-eink-fg);
+	color: var(--jw-eink-fg) !important;
+	box-shadow: none !important;
 }

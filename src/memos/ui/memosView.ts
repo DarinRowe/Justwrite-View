@@ -19,6 +19,7 @@ import { InlineEditSession } from "./inlineEditSession";
 import { MemosSidebarPanel, getViewFilterLabel } from "./memosSidebarPanel";
 import { bindRenderedInternalLinks } from "./renderedLinks";
 import { MemoStream, highlightSearchMatches, memoDisclosureKey } from "./memoStream";
+import { isEinkModeActive } from "../../ui/einkMode";
 
 const MEMOS_PAGE_SIZE = 50;
 
@@ -230,14 +231,17 @@ export class MemosView extends ItemView {
 				return;
 			}
 
+			const isEditableTarget =
+				target.tagName === "INPUT" ||
+				target.tagName === "TEXTAREA" ||
+				target.tagName === "SELECT" ||
+				target.isContentEditable;
+
 			// "/" focuses search when not typing in an editable control.
 			if (
 				event.key === "/" &&
 				!event.ctrlKey && !event.metaKey && !event.altKey &&
-				target.tagName !== "INPUT" &&
-				target.tagName !== "TEXTAREA" &&
-				target.tagName !== "SELECT" &&
-				!target.isContentEditable
+				!isEditableTarget
 			) {
 				const searchEl = this.contentEl.querySelector<HTMLInputElement>(".memos-search");
 				if (searchEl) {
@@ -245,6 +249,21 @@ export class MemosView extends ItemView {
 					searchEl.focus();
 					searchEl.select();
 				}
+				return;
+			}
+
+			// Hardware PageUp/PageDown keys flip pages instantly in E-ink mode.
+			if (
+				(event.key === "PageDown" || event.key === "PageUp") &&
+				!event.ctrlKey && !event.metaKey && !event.altKey &&
+				!isEditableTarget &&
+				!this._sidebarPanel?.isOpen &&
+				(typeof isEinkModeActive === "function"
+					? isEinkModeActive(this.containerEl.ownerDocument)
+					: Boolean(this.containerEl.ownerDocument?.body?.classList?.contains?.("justwrite-eink-mode")))
+			) {
+				event.preventDefault();
+				this._memoStream?.pageBy(event.key === "PageDown" ? 1 : -1);
 				return;
 			}
 
@@ -355,6 +374,16 @@ export class MemosView extends ItemView {
 
 	async refresh(): Promise<void> {
 		await this.render();
+	}
+
+	syncEinkMode(): void {
+		const doc = this.containerEl?.ownerDocument;
+		const einkOn = typeof isEinkModeActive === "function"
+			? isEinkModeActive(doc)
+			: Boolean(doc?.body?.classList?.contains?.("justwrite-eink-mode"));
+		if (this._composer && einkOn && !this._composer.value.trim() && !this._composer.isPreview) {
+			this._composer.setCollapsed(true);
+		}
 	}
 
 	getActiveSourceMode(): StreamSourceMode {

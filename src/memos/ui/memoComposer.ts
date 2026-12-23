@@ -13,6 +13,13 @@ import {
 	type MountedMemoEditor,
 	type RichEditorHost,
 } from "../../editor/memoEditor";
+import { isEinkModeActive } from "../../ui/einkMode";
+
+function isEinkActive(doc: Document | null | undefined): boolean {
+	return typeof isEinkModeActive === "function"
+		? isEinkModeActive(doc)
+		: Boolean(doc?.body?.classList?.contains?.("justwrite-eink-mode"));
+}
 
 export interface MemoComposerHost {
 	getSourceMode: () => StreamSourceMode;
@@ -27,6 +34,7 @@ export interface MemoComposerHost {
 	openJournal: (day?: string) => Promise<void>;
 	getJournalToday: () => Date;
 	isVoiceBusy?: () => boolean;
+	onCollapseChange?: (collapsed: boolean) => void;
 	afterSave: () => Promise<void>;
 	scheduleTimeout: (callback: () => void, delay: number) => void;
 }
@@ -39,7 +47,7 @@ export class MemoComposer {
 	value = "";
 	isPreview = false;
 	isSaving = false;
-	isExpanded = !Platform?.isPhone;
+	isExpanded = true;
 	journalDay?: string;
 	journalSections: JournalSectionOption[] = DEFAULT_JOURNAL_HEADINGS
 		? DEFAULT_JOURNAL_HEADINGS.map((item) => ({ ...item }))
@@ -48,7 +56,16 @@ export class MemoComposer {
 	private rootEl: HTMLElement | null = null;
 	private lastSyncedHasDraft: boolean | null = null;
 
-	constructor(private readonly host: MemoComposerHost) {}
+	constructor(private readonly host: MemoComposerHost) {
+		this.isExpanded = !this.shouldCollapseByDefault();
+	}
+
+	private shouldCollapseByDefault(): boolean {
+		const doc = this.rootEl?.ownerDocument
+			?? this.host.getRootContainer()?.ownerDocument
+			?? (typeof document !== "undefined" ? document : undefined);
+		return Boolean(Platform?.isMobile || Platform?.isPhone) || isEinkActive(doc);
+	}
 
 	updateJournalSections(sections: JournalSectionOption[]): void {
 		if (sections.length) {
@@ -106,7 +123,7 @@ export class MemoComposer {
 	}
 
 	onSourceModeChange(): void {
-		if (Platform?.isPhone && !this.value.trim()) {
+		if (this.shouldCollapseByDefault() && !this.value.trim()) {
 			this.isExpanded = false;
 		}
 	}
@@ -226,7 +243,7 @@ export class MemoComposer {
 			this.setCollapsed(false);
 		});
 		composerEl.addEventListener("focusout", (event) => {
-			if (!Platform?.isPhone) {
+			if (!this.shouldCollapseByDefault()) {
 				return;
 			}
 			const nextTarget = event.relatedTarget as Node | null;
@@ -318,7 +335,7 @@ export class MemoComposer {
 			if (!saved) return;
 			if (this.value === content) {
 				this.clearDraft(false);
-				if (Platform?.isPhone) {
+				if (this.shouldCollapseByDefault()) {
 					this.setCollapsed(true);
 				}
 			}
@@ -342,6 +359,7 @@ export class MemoComposer {
 			composerEl.querySelector(".memos-composer-collapsed-bar")?.setAttribute("aria-expanded", String(!collapsed));
 			this.syncDraftUI(composerEl);
 		}
+		this.host.onCollapseChange?.(collapsed);
 	}
 
 	exitPreview(): void {

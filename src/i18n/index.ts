@@ -4,6 +4,7 @@ interface TranslationStrings {
 		openJournalView: string;
 		openMemosSidebar: string;
 		refreshMemosView: string;
+		toggleEinkMode: string;
 		wechatStart: string;
 		wechatStop: string;
 		wechatLogin: string;
@@ -189,6 +190,8 @@ interface TranslationStrings {
 		wechatLoginSuccess: string;
 		wechatTokenStale: string;
 		wechatLoggedOut: string;
+		einkModeEnabled: string;
+		einkModeDisabled: string;
 	};
 	settings: {
 		displayName: string;
@@ -202,6 +205,8 @@ interface TranslationStrings {
 		mobileShowButtonDesc: string;
 		mobileOpenOnStartup: string;
 		mobileOpenOnStartupDesc: string;
+		einkMode: string;
+		einkModeDesc: string;
 		defaultSourceMode: string;
 		defaultSourceModeDesc: string;
 		captureTimezoneDesc: string;
@@ -273,6 +278,7 @@ const en: TranslationStrings = {
 		openJournalView: "Open Justwrite-View (Journal)",
 		openMemosSidebar: "Open Justwrite-View sidebar",
 		refreshMemosView: "Refresh Justwrite-View",
+		toggleEinkMode: "Toggle E-ink mode",
 		wechatStart: "Start receiving WeChat messages",
 		wechatStop: "Stop receiving WeChat messages",
 		wechatLogin: "WeChat: scan QR code to log in",
@@ -458,6 +464,8 @@ const en: TranslationStrings = {
 		wechatLoginSuccess: "WeChat login successful.",
 		wechatTokenStale: "WeChat session expired on the server. Pausing for 1 hour; scan to log in again if needed.",
 		wechatLoggedOut: "WeChat account logged out.",
+		einkModeEnabled: "E-ink mode enabled (this device only).",
+		einkModeDisabled: "E-ink mode disabled.",
 	},
 	settings: {
 		displayName: "Display name",
@@ -471,6 +479,8 @@ const en: TranslationStrings = {
 		mobileShowButtonDesc: "Tap the lightbulb in the lower right to open Justwrite-View. The button hides while typing.",
 		mobileOpenOnStartup: "Open on mobile startup",
 		mobileOpenOnStartupDesc: "Open Justwrite-View when Obsidian starts on a mobile device.",
+		einkMode: "E-ink mode (this device)",
+		einkModeDesc: "High-contrast monochrome styling, zero animations, and collapsed composer by default. Stored locally so it never syncs to other devices.",
 		defaultSourceMode: "Default view mode",
 		defaultSourceModeDesc: "Choose which stream opens by default: Memos only, Journal only, or All combined.",
 		captureTimezoneDesc: "IANA time zone, for example Asia/Singapore. Leave blank to use this device’s time zone.",
@@ -542,6 +552,7 @@ const zhCN: TranslationStrings = {
 		openJournalView: "打开 Justwrite-View（日记）",
 		openMemosSidebar: "打开 Justwrite-View 侧边栏",
 		refreshMemosView: "刷新 Justwrite-View",
+		toggleEinkMode: "切换墨水屏模式",
 		wechatStart: "开始接收微信消息",
 		wechatStop: "停止接收微信消息",
 		wechatLogin: "微信：扫码登录",
@@ -727,6 +738,8 @@ const zhCN: TranslationStrings = {
 		wechatLoginSuccess: "微信登录成功。",
 		wechatTokenStale: "微信会话已在服务端过期，暂停接收 1 小时；如需立即恢复请重新扫码登录。",
 		wechatLoggedOut: "已退出微信登录。",
+		einkModeEnabled: "已开启墨水屏模式（仅当前设备）。",
+		einkModeDisabled: "已关闭墨水屏模式。",
 	},
 	settings: {
 		displayName: "显示名称",
@@ -740,6 +753,8 @@ const zhCN: TranslationStrings = {
 		mobileShowButtonDesc: "轻点右下角的灯泡即可打开 Justwrite-View。输入文字时自动隐藏。",
 		mobileOpenOnStartup: "移动端启动时自动打开",
 		mobileOpenOnStartupDesc: "在手机或平板上启动 Obsidian 时自动进入 Justwrite-View。",
+		einkMode: "墨水屏模式（仅当前设备）",
+		einkModeDesc: "高对比纯黑白纸面样式、关闭动画并默认收起输入框。保存在设备本地，不会同步到其他设备。",
 		defaultSourceMode: "默认视图模式",
 		defaultSourceModeDesc: "选择打开主视图时默认显示的内容：仅 Memos、仅日记，或混合显示全部。",
 		captureTimezoneDesc: "填写 IANA 时区，例如 Asia/Singapore；留空使用本机时区。",
