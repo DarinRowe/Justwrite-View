@@ -3,7 +3,7 @@
 ## Project overview
 
 - Target: Obsidian Community Plugin (TypeScript → bundled JavaScript).
-- Entry point: `main.ts` compiled to `main.js` and loaded by Obsidian.
+- Entry point: `src/main.ts` compiled to `main.js` and loaded by Obsidian.
 - Required release artifacts: `main.js`, `manifest.json`, and optional `styles.css`.
 
 ## Environment & tooling
@@ -80,11 +80,9 @@ npm run build
 
 ## Testing
 
-- Manual install for testing: copy `main.js`, `manifest.json`, `styles.css` (if any) to:
-  ```
-  <Vault>/.obsidian/plugins/<plugin-id>/
-  ```
-- Reload Obsidian and enable the plugin in **Settings → Community plugins**.
+- For local updates, run `npm test` and `npm run build`. Copy only `main.js`, `styles.css`, and `manifest.json` to `~/Documents/Obsidian/.obsidian/plugins/justwrite-view/`. Preserve `data.json`.
+- Reload with `obsidian vault=Obsidian plugin:reload id=justwrite-view`. Verify the version and enabled state with `obsidian vault=Obsidian plugin id=justwrite-view`.
+- Fast Note Sync distributes these files to other clients. The local sync configuration excludes `.obsidian/community-plugins.json`, so each client controls plugin activation.
 
 ## Commands & settings
 

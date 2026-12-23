@@ -256,3 +256,45 @@ test('i18n unifies all save/submit button labels to Save / 保存 across memos, 
   assert.equal(i18n.t('view.saveMemo'), '保存');
   assert.equal(i18n.t('view.saveJournal'), '保存');
 });
+
+test('switching card or mode cannot replace a dirty or saving inline draft', () => {
+  const { inlineEditSession } = loadEditingModules({ obsidian: { Notice: class {} } });
+  const s = new inlineEditSession.InlineEditSession({ replaceVisibleCard: () => true });
+  const a = { id: 'a', kind: 'memo', content: 'original' };
+  s.begin(a);
+  s.value = 'new draft';
+  s.begin({ ...a });
+  s.begin({ ...a, id: 'b' });
+  assert.equal(s.handleSourceModeChange('journal'), false);
+  assert.equal(s.handleSourceModeChange('all'), true);
+  assert.equal(s.value, 'new draft');
+  assert.equal(s.target, a);
+  s.value = a.content;
+  s.isSaving = true;
+  assert.equal(s.handleSourceModeChange('journal'), false);
+  s.isSaving = false;
+  assert.equal(s.handleSourceModeChange('journal'), true);
+  assert.equal(s.target, null);
+});
+
+test('pasting an image cannot overwrite typing during an asynchronous attachment write', async () => {
+  const { handleImagePaste } = loadTs('src/editor/memoEditor.ts', {
+    obsidian: { Notice: class {} }, '../i18n': { t: key => key },
+    '../utils/embed': { buildAttachmentEmbedLink: () => '![[image.png]]' },
+  }, { Event });
+  const host = {
+    app: { fileManager: { getAvailablePathForAttachment: async () => 'image.png' }, vault: { createBinary: async () => ({}) } },
+    getImageEmbedStyle: () => 'wikilink',
+  };
+  const input = { value: 'A', selectionStart: 1, selectionEnd: 1, isConnected: true,
+    setRangeText(text, start, end) { this.value = this.value.slice(0, start) + text + this.value.slice(end); },
+    dispatchEvent() {},
+  };
+  const image = { type: 'image/png', arrayBuffer: async () => new ArrayBuffer(0) };
+  const paste = { preventDefault() {}, clipboardData: { items: [{ type: image.type, getAsFile: () => image }] } };
+  const pending = handleImagePaste(host, paste, input, 'note.md');
+  input.value = 'AB';
+  input.selectionStart = input.selectionEnd = 2;
+  await pending;
+  assert.equal(input.value, 'AB![[image.png]]');
+});

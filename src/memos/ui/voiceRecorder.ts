@@ -35,43 +35,57 @@ export class VoiceRecorder {
 
 	private startedAt = 0;
 
-	async start(): Promise<void> {
+	private session: symbol | null = null;
+
+	get busy(): boolean {
+		return this.session !== null;
+	}
+
+	async start(): Promise<boolean> {
+		if (this.busy) return false;
 		const format = pickRecordingFormat();
-		if (!format) {
-			throw new Error("unsupported");
-		}
-		this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-		this.chunks = [];
-		this.recorder = new MediaRecorder(this.stream, { mimeType: format.mimeType });
-		this.recorder.ondataavailable = (event) => {
-			if (event.data.size > 0) {
-				this.chunks.push(event.data);
+		if (!format) throw new Error("unsupported");
+		const session = this.session = Symbol();
+		try {
+			const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+			if (session !== this.session) {
+				for (const track of stream.getTracks()) track.stop();
+				return false;
 			}
-		};
-		this.startedAt = Date.now();
-		this.stoppedAt = 0;
-		this.recorder.start(500);
+			this.stream = stream;
+			const recorder = this.recorder = new MediaRecorder(stream, { mimeType: format.mimeType });
+			recorder.ondataavailable = (event) => {
+				if (this.session === session && event.data.size > 0) this.chunks.push(event.data);
+			};
+			this.startedAt = Date.now();
+			this.stoppedAt = 0;
+			recorder.start(500);
+			return true;
+		} catch (error) {
+			if (session !== this.session) return false;
+			this.cleanup();
+			throw error;
+		}
 	}
 
 	/** 停止录音并返回完整音频数据；未在录音或无数据返回 null。 */
 	async stop(): Promise<{ buffer: ArrayBuffer; ext: string } | null> {
 		const recorder = this.recorder;
-		if (!recorder || recorder.state === "inactive") {
-			this.cleanup();
-			return null;
-		}
+		if (!recorder || recorder.state === "inactive") return null;
+		const session = this.session;
 		this.stoppedAt = Date.now();
-		const blob = await new Promise<Blob>((resolve) => {
-			recorder.onstop = () => resolve(new Blob(this.chunks, { type: recorder.mimeType }));
-			recorder.stop();
-		});
-		this.cleanup();
-		if (!blob.size) {
-			return null;
+		try {
+			await new Promise<void>((resolve) => {
+				recorder.onstop = () => resolve();
+				recorder.stop();
+			});
+			if (session !== this.session) return null;
+			const blob = new Blob(this.chunks, { type: recorder.mimeType });
+			if (!blob.size) return null;
+			return { buffer: await blob.arrayBuffer(), ext: blob.type.includes("mp4") ? "m4a" : "webm" };
+		} finally {
+			if (session === this.session) this.cleanup();
 		}
-		const format = pickRecordingFormat();
-		const ext = blob.type.includes("mp4") ? "m4a" : (format?.ext ?? "webm");
-		return { buffer: await blob.arrayBuffer(), ext };
 	}
 
 	/** 放弃录音并释放麦克风。 */
@@ -87,6 +101,7 @@ export class VoiceRecorder {
 	}
 
 	private cleanup(): void {
+		this.session = null;
 		this.stream?.getTracks().forEach((track) => track.stop());
 		this.stream = null;
 		this.recorder = null;

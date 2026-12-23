@@ -242,3 +242,53 @@ test('wikilink suggestions retain ranking, Unicode paths and normalized paragrap
   assert.ok(raw.replaceAll('\r\n', '\n').slice(0, para.appendOffset).endsWith('second  '));
   assert.equal(parseWikilinkContext('[[old]] hello', 13), null);
 });
+
+test('clearing a cache stops queued reads and never repopulates it after view close', async () => {
+  const s = setup(1000);
+  const pending = s.read();
+  assert.equal(s.stats().reads, 4);
+  s.store.clearAllCaches();
+  assert.equal((await pending).length, 0);
+  assert.equal(s.stats().reads, 4);
+  assert.equal(s.store.memoCache.bytes, 0);
+  assert.equal((await s.read()).length, 1000);
+  assert.equal(s.stats().reads, 1004);
+});
+
+test('obsolete views stop scheduling reads without cancelling another view', async () => {
+  const s = setup(100);
+  let stale = false;
+  const first = s.store.readEntries('memos', () => stale);
+  stale = true;
+  const second = s.store.readEntries('memos');
+  assert.equal((await first).length, 0);
+  assert.equal((await second).length, 100);
+  assert.equal(s.stats().reads, 100);
+});
+
+test('implicit root reads only daily and yearly notes, never unrelated or nested notes', async () => {
+  const s = setup(0);
+  s.settings.memoFolder = '';
+  s.settings.memoReadMode = 'all';
+  s.store.dailyNotesConfig = { folder: '', format: 'YYYY-MM-DD' };
+  for (const path of ['2026-12-01.md', '2026.md', 'other.md', 'Private/2026-12-01.md']) {
+    s.files.push(Object.assign(new TFile(), { path, basename: path.slice(0, -3), stat: { mtime: 1, size: 40 } }));
+    s.content.set(path, '## Memos\n- 10:00\n  visible');
+  }
+  assert.equal((await s.read())[0].content, 'visible');
+  assert.equal(s.stats().reads, 2);
+  assert.equal(s.store.handleVaultChange(s.files[2], undefined, { hasOpenJournalView: false }), false);
+});
+
+test('mixed view shares concurrent reads of the same daily notes without retaining raw text', async () => {
+  const s = setup(24);
+  s.store.dailyNotesConfig = { folder: 'Memos', format: 'YYYY-MM-DD' };
+  for (const file of s.files) s.content.set(file.path, 'Journal text\n## Memos\n- 10:00\n  memo');
+  const entries = await s.store.readEntries('all');
+  assert.equal(entries.length, 48);
+  assert.equal(s.stats().reads, 24);
+  assert.equal(s.stats().peak, 4);
+  s.store.clearAllCaches();
+  await s.store.readEntries('all');
+  assert.equal(s.stats().reads, 48);
+});

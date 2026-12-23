@@ -4089,3 +4089,47 @@ body.is-mobile .memos-topbar-icon-button svg {
 		font-size: 11.5px;
 	}
 }
+
+/* Leave room for the mobile navigation bar and the home indicator. */
+body.is-mobile button.justwrite-mobile-launcher {
+	position: absolute;
+	inset-inline-end: max(16px, env(safe-area-inset-right));
+	bottom: calc(72px + env(safe-area-inset-bottom));
+	z-index: var(--layer-popover, 30);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	box-sizing: border-box;
+	width: 48px;
+	height: 48px;
+	padding: 0;
+	border-radius: 50%;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+	color: var(--text-normal);
+	box-shadow: 0 2px 8px rgb(0 0 0 / 5%);
+	touch-action: manipulation;
+	--icon-size: 24px;
+	--icon-stroke: 2.25px;
+}
+
+/* Match the inset of the iPhone's floating New note action. */
+body.is-mobile.is-ios.is-phone button.justwrite-mobile-launcher {
+	inset-inline-end: max(28px, env(safe-area-inset-right));
+	bottom: calc(60px + env(safe-area-inset-bottom));
+}
+
+body.is-mobile button.justwrite-mobile-launcher:focus-visible {
+	outline: 2px solid var(--interactive-accent);
+	outline-offset: 3px;
+}
+
+body.is-mobile button.justwrite-mobile-launcher[hidden],
+body.is-mobile:has(input:focus, textarea:focus, [contenteditable="true"]:focus, .modal-container) button.justwrite-mobile-launcher {
+	display: none;
+}
+
+body.is-mobile button.justwrite-mobile-launcher:active {
+	background: var(--background-secondary);
+	transform: scale(0.95);
+}

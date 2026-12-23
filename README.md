@@ -21,6 +21,17 @@ the plugin. Keep local `data.json` when updating this build. The plugin ID is
 Includes fixes for heading-filtered edit targets, exact heading matching, bulk deletion
 offsets and draft retention after failed saves. UI-only disclosure does not modify memo files.
 
+## Opening Justwrite on mobile
+
+On iOS and Android, tap the lightbulb near the lower-right corner. It hides while
+typing and when Justwrite is already visible. The button returns to an existing
+Justwrite tab or opens a new one, leaving your note open.
+
+Under **Settings → Justwrite-View**, select **Open now** to open the view even if
+**Show floating button** is off. Enable **Open on mobile startup** to open the
+view after Obsidian restores your workspace. This option is off by default and
+does not trigger when you switch back from another app.
+
 ## Features
 
 - **Memo stream view** — A dedicated view that displays all your memos in a chronological stream, grouped by day.
@@ -104,6 +115,12 @@ Status markers (archived, deleted, pinned) are stored inline using Obsidian's pr
 Build with `npm ci && npm run build`, then copy `main.js`, `styles.css`, and `manifest.json` to
 `<vault>/.obsidian/plugins/justwrite-view/`. Enable **Justwrite-View** in Community plugins.
 Keep an existing `data.json` when updating. The internal plugin ID is `justwrite-view`.
+
+### Updating with Fast Note Sync
+
+If configuration sync includes the plugin folder, update the three files on one device.
+After sync finishes, reload Justwrite-View on the other devices. If you exclude
+`.obsidian/community-plugins.json`, enable the plugin on each device once.
 
 ### Upgrade from the old `memos-view` ID
 

@@ -137,6 +137,8 @@ interface TranslationStrings {
 		attachmentFile: string;
 	};
 	notices: {
+		finishInlineEdit: string;
+		mobileOpenFailed: string;
 		writeSomethingFirst: string;
 		memoUpdated: string;
 		savedToToday: string;
@@ -195,6 +197,11 @@ interface TranslationStrings {
 		captureTimezone: string;
 		memoFolder: string;
 		memoFolderDesc: string;
+		openNow: string;
+		mobileShowButton: string;
+		mobileShowButtonDesc: string;
+		mobileOpenOnStartup: string;
+		mobileOpenOnStartupDesc: string;
 		defaultSourceMode: string;
 		defaultSourceModeDesc: string;
 		captureTimezoneDesc: string;
@@ -399,6 +406,8 @@ const en: TranslationStrings = {
 		attachmentFile: "File",
 	},
 	notices: {
+		finishInlineEdit: "Save or cancel the current edit first.",
+		mobileOpenFailed: "Could not open Justwrite-View.",
 		writeSomethingFirst: "Write something first.",
 		memoUpdated: "Memo updated.",
 		savedToToday: "Saved to today's daily note.",
@@ -457,6 +466,11 @@ const en: TranslationStrings = {
 		captureTimezone: "Capture time zone",
 		memoFolder: "Memo folder",
 		memoFolderDesc: "Separate memo folder using YYYY-MM-DD.md files. Leave blank to use Daily Notes.",
+		openNow: "Open now",
+		mobileShowButton: "Show floating button",
+		mobileShowButtonDesc: "Tap the lightbulb in the lower right to open Justwrite-View. The button hides while typing.",
+		mobileOpenOnStartup: "Open on mobile startup",
+		mobileOpenOnStartupDesc: "Open Justwrite-View when Obsidian starts on a mobile device.",
 		defaultSourceMode: "Default view mode",
 		defaultSourceModeDesc: "Choose which stream opens by default: Memos only, Journal only, or All combined.",
 		captureTimezoneDesc: "IANA time zone, for example Asia/Singapore. Leave blank to use this device’s time zone.",
@@ -661,6 +675,8 @@ const zhCN: TranslationStrings = {
 		attachmentFile: "文件",
 	},
 	notices: {
+		finishInlineEdit: "请先保存或取消当前编辑。",
+		mobileOpenFailed: "无法打开 Justwrite-View。",
 		writeSomethingFirst: "请先输入内容。",
 		memoUpdated: "备忘录已更新。",
 		savedToToday: "已保存到今日日记。",
@@ -719,6 +735,11 @@ const zhCN: TranslationStrings = {
 		captureTimezone: "记录时区",
 		memoFolder: "Memo 独立目录",
 		memoFolderDesc: "独立存放 YYYY-MM-DD.md 格式的 memo 文件；留空沿用日记目录。",
+		openNow: "立即打开",
+		mobileShowButton: "显示悬浮按钮",
+		mobileShowButtonDesc: "轻点右下角的灯泡即可打开 Justwrite-View。输入文字时自动隐藏。",
+		mobileOpenOnStartup: "移动端启动时自动打开",
+		mobileOpenOnStartupDesc: "在手机或平板上启动 Obsidian 时自动进入 Justwrite-View。",
 		defaultSourceMode: "默认视图模式",
 		defaultSourceModeDesc: "选择打开主视图时默认显示的内容：仅 Memos、仅日记，或混合显示全部。",
 		captureTimezoneDesc: "填写 IANA 时区，例如 Asia/Singapore；留空使用本机时区。",

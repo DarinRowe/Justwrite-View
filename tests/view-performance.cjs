@@ -415,7 +415,34 @@ async function returnToInterruptedMode(completeFirstPage = false) {
   assert.equal(v.memoStream.containerEl.querySelectorAll('.memos-card').length, 100);
 }
 
+async function searchComposition() {
+  const h = createHarness();
+  const v = new h.MemosView(null, {settings:{}}, {compact:true});
+  const queries = [];
+  v.updateSearch = term => queries.push(term);
+  v.renderTitleDateState = () => {};
+  const input = v.renderTopbar(makeRoot());
+  input.value = 'a';
+  input.emit('input');
+  input.emit('compositionstart');
+  input.value = 'azhong';
+  input.emit('input');
+  await h.drain();
+  assert.deepEqual(queries, []);
+  input.value = 'a中';
+  input.emit('compositionend');
+  assert.deepEqual(queries, ['a中']);
+  input.emit('compositionstart');
+  v.shellRenderOwner.unload();
+  const next = v.renderTopbar(makeRoot());
+  next.value = 'b';
+  next.emit('input');
+  await h.drain();
+  assert.deepEqual(queries, ['a中', 'b']);
+}
+
 async function main() {
+  if (!verifyBaseline) await searchComposition();
   if (!verifyBaseline) {
     const h = createHarness();
     const v = new h.MemosView(null, {settings:{}});
