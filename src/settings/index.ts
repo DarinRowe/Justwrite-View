@@ -25,6 +25,34 @@ export class MemosSettingTab extends PluginSettingTab {
 		const { containerEl } = this;
 		containerEl.empty();
 
+		const entry = this.plugin.mobileEntry;
+		if (entry) {
+			new Setting(containerEl)
+				.setName(t("commands.openMemosView"))
+				.addButton(button => button.setButtonText(t("settings.openNow")).setCta().onClick(() => {
+					// Obsidian does not expose a public settings dismissal method.
+					(this.app as App & { setting?: { close?: () => void } }).setting?.close?.();
+					void entry.open();
+				}));
+
+			new Setting(containerEl)
+				.setName(t("settings.mobileShowButton"))
+				.setDesc(t("settings.mobileShowButtonDesc"))
+				.addToggle(toggle => toggle.setValue(this.plugin.settings.mobileShowButton).onChange(async value => {
+					this.plugin.settings.mobileShowButton = value;
+					entry.refresh();
+					await this.plugin.saveSettings();
+				}));
+
+			new Setting(containerEl)
+				.setName(t("settings.mobileOpenOnStartup"))
+				.setDesc(t("settings.mobileOpenOnStartupDesc"))
+				.addToggle(toggle => toggle.setValue(this.plugin.settings.mobileOpenOnStartup).onChange(async value => {
+					this.plugin.settings.mobileOpenOnStartup = value;
+					await this.plugin.saveSettings();
+				}));
+		}
+
 		new Setting(containerEl)
 			.setName(t("settings.dailyNotesPath"))
 			.setDesc(this.buildDailyNotesPathDesc());

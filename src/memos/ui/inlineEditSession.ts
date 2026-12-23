@@ -68,14 +68,17 @@ export class InlineEditSession {
 		return false;
 	}
 
-	handleSourceModeChange(nextMode: StreamSourceMode): void {
-		if (nextMode === "journal") {
-			if (this.target && this.target.kind !== "journal") {
-				this.clear();
-			}
-		} else if (nextMode === "memos" && this.target?.kind === "journal") {
-			this.clear();
-		}
+	private canLeave(): boolean {
+		if (!this.isSaving && (!this.target || this.value === this.target.content)) return true;
+		new Notice(t("notices.finishInlineEdit"));
+		return false;
+	}
+
+	handleSourceModeChange(nextMode: StreamSourceMode): boolean {
+		if (!this.target || nextMode === "all" || (nextMode === "journal") === (this.target.kind === "journal")) return true;
+		if (!this.canLeave()) return false;
+		this.clear();
+		return true;
 	}
 
 	dismissCompletion(target: Element | null): boolean {
@@ -83,7 +86,7 @@ export class InlineEditSession {
 	}
 
 	begin(memo: MemoEntry): void {
-		if (this.target === memo) return;
+		if (this.target === memo || this.isEditingKey(memoDisclosureKey(memo)) || !this.canLeave()) return;
 		const previous = this.target;
 		this.editingId = memoDisclosureKey(memo);
 		this.target = memo;

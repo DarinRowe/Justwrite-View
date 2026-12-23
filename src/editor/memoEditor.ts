@@ -425,6 +425,13 @@ function mountVoiceToolButton(
 	});
 	setIcon(buttonEl, "mic");
 	let busy = false;
+	let ownsRecording = false;
+	let disposed = false;
+	host.owner.register(() => {
+		disposed = true;
+		if (ownsRecording) host.voiceRecorder.cancel();
+		ownsRecording = false;
+	});
 
 	const resetButton = (): void => {
 		setIcon(buttonEl, "mic");
@@ -433,7 +440,7 @@ function mountVoiceToolButton(
 	};
 
 	const tick = (): void => {
-		if (!host.voiceRecorder.isRecording) return;
+		if (!ownsRecording || !host.voiceRecorder.isRecording) return;
 		const seconds = Math.floor(host.voiceRecorder.elapsedMs / 1000);
 		buttonEl.setAttribute(
 			"aria-label",
@@ -444,17 +451,19 @@ function mountVoiceToolButton(
 
 	buttonEl.addEventListener("click", () => {
 		void (async () => {
-			if (busy) return;
+			if (busy || disposed || (host.voiceRecorder.busy && !ownsRecording)) return;
 			busy = true;
 			try {
-				if (host.voiceRecorder.isRecording) {
+				if (ownsRecording) {
 					const recording = await host.voiceRecorder.stop();
-					if (recording) {
+					ownsRecording = false;
+					if (recording && !disposed) {
 						try {
 							const filename = `Voice recording ${createLocalTimestampForFileName(new Date())}.${recording.ext}`;
 							const sourcePath = getSourcePath();
 							const attachmentPath = await host.app.fileManager.getAvailablePathForAttachment(filename, sourcePath);
 							const file = await host.app.vault.createBinary(attachmentPath, recording.buffer);
+							if (disposed) return;
 							onInsert(buildAttachmentEmbedLink(file, sourcePath, host.getImageEmbedStyle()));
 							new Notice(t("notices.voiceSaved"));
 						} catch (error) {
@@ -464,13 +473,19 @@ function mountVoiceToolButton(
 					}
 					resetButton();
 				} else {
-					await host.voiceRecorder.start();
+					ownsRecording = true;
+					if (!await host.voiceRecorder.start() || disposed) {
+						ownsRecording = false;
+						return;
+					}
 					setIcon(buttonEl, "square");
 					buttonEl.addClass("is-recording");
 					buttonEl.setAttribute("aria-label", t("view.stopRecording"));
 					tick();
 				}
 			} catch (error) {
+				ownsRecording = false;
+				if (disposed) return;
 				if (error instanceof DOMException && error.name === "NotAllowedError") {
 					new Notice(t("notices.voiceMicDenied"));
 				} else {
@@ -484,7 +499,7 @@ function mountVoiceToolButton(
 	});
 }
 
-async function handleImagePaste(
+export async function handleImagePaste(
 	host: RichEditorHost,
 	event: ClipboardEvent,
 	textareaEl: HTMLTextAreaElement,
@@ -515,11 +530,14 @@ async function handleImagePaste(
 		const attachmentPath = await host.app.fileManager.getAvailablePathForAttachment(filename, sourcePath);
 		const attachmentFile: TFile = await host.app.vault.createBinary(attachmentPath, await imageFile.arrayBuffer());
 		const markdownLink = buildAttachmentEmbedLink(attachmentFile, sourcePath, host.getImageEmbedStyle());
-		const nextValue = `${currentValue.slice(0, selectionStart)}${markdownLink}${currentValue.slice(selectionEnd)}`;
-		textareaEl.value = nextValue;
-		textareaEl.focus();
-		const nextCursor = selectionStart + markdownLink.length;
-		textareaEl.setSelectionRange(nextCursor, nextCursor);
+		if (host.isClosed?.() || !textareaEl.isConnected) return;
+		// Never replace text typed or newly selected while the attachment was written.
+		if (textareaEl.value === currentValue) {
+			textareaEl.setRangeText(markdownLink, selectionStart, selectionEnd, "end");
+		} else {
+			const pos = textareaEl.selectionStart;
+			textareaEl.setRangeText(markdownLink, pos, pos, "end");
+		}
 		textareaEl.dispatchEvent(new Event("input", { bubbles: true }));
 		new Notice(t("notices.imageSaved"));
 	} catch (error) {

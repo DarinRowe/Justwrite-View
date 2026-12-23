@@ -1,0 +1,66 @@
+import { Notice, setIcon } from "obsidian";
+import { t } from "../i18n";
+import type MemosViewPlugin from "../main";
+import { VIEW_TYPE_MEMOS, type StreamSourceMode } from "../types";
+
+export class MobileEntry {
+	private button?: HTMLButtonElement;
+	private disposed = false;
+	private opening = false;
+
+	constructor(private plugin: MemosViewPlugin, startingUp: boolean) {
+		const { workspace } = plugin.app;
+		plugin.register(() => {
+			this.disposed = true;
+			this.button?.remove();
+		});
+		workspace.onLayoutReady(() => {
+			if (this.disposed) return;
+			const button = workspace.containerEl.createEl("button", {
+				cls: "justwrite-mobile-launcher",
+				attr: { type: "button", "aria-label": t("commands.openMemosView") },
+			});
+			this.button = button;
+			setIcon(button, "lightbulb");
+			plugin.registerDomEvent(button, "click", () => { void this.open(); });
+			plugin.registerEvent(workspace.on("active-leaf-change", () => this.refresh()));
+			plugin.registerEvent(workspace.on("layout-change", () => this.refresh()));
+			this.refresh();
+			if (startingUp && plugin.settings.mobileOpenOnStartup) void this.open();
+		});
+	}
+
+	refresh(): void {
+		if (!this.button) return;
+		const current = this.plugin.app.workspace.getMostRecentLeaf();
+		this.button.hidden = !this.plugin.settings.mobileShowButton
+			|| current?.view.getViewType() === VIEW_TYPE_MEMOS;
+	}
+
+	async open(sourceMode?: StreamSourceMode): Promise<void> {
+		if (this.disposed || this.opening) return;
+		this.opening = true;
+		const { workspace } = this.plugin.app;
+		try {
+			const current = workspace.getMostRecentLeaf();
+			const active = current?.view.getViewType() === VIEW_TYPE_MEMOS;
+			if (active && !sourceMode) return;
+			const existing = active ? current : workspace.getLeavesOfType(VIEW_TYPE_MEMOS)[0];
+			if (existing) {
+				if (sourceMode) await this.plugin.activateMemosView(undefined, existing, sourceMode);
+				else await workspace.revealLeaf(existing);
+			} else {
+				const target = current?.view.getViewType() === "empty" && !current.getViewState().pinned
+					? current : workspace.getLeaf("tab");
+				await this.plugin.activateMemosView(undefined, target, sourceMode);
+			}
+		} catch (error) {
+			if (this.disposed) return;
+			console.error("Justwrite-View", error);
+			new Notice(t("notices.mobileOpenFailed"));
+		} finally {
+			this.opening = false;
+			if (!this.disposed) this.refresh();
+		}
+	}
+}

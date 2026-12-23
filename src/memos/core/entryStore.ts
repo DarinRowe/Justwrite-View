@@ -47,6 +47,8 @@ export interface DeletableAttachment {
 	referencedElsewhere: boolean;
 }
 
+type ReadText = (file: TFile) => Promise<string>;
+
 interface CachedEntry<T> {
 	file: TFile;
 	mtime: number;
@@ -59,13 +61,20 @@ interface CachedEntry<T> {
 class BoundedFileCache<T> {
 	private entries = new Map<string, CachedEntry<T>>();
 	private bytes = 0;
+	private generation = 0;
 
 	constructor(
 		private readonly maxBytes: number,
 		private readonly maxFiles = 2048,
 	) {}
 
+	cancellationCheck(stale?: () => boolean): () => boolean {
+		const generation = this.generation;
+		return () => generation !== this.generation || Boolean(stale?.());
+	}
+
 	clear(): void {
+		this.generation++;
 		this.entries.clear();
 		this.bytes = 0;
 	}
@@ -92,7 +101,7 @@ class BoundedFileCache<T> {
 	}
 
 	read(
-		app: App,
+		readText: ReadText,
 		file: TFile,
 		key: string,
 		parse: (content: string) => T,
@@ -110,7 +119,7 @@ class BoundedFileCache<T> {
 		}
 		this.invalidate(file.path);
 		const path = file.path;
-		const pending = app.vault.cachedRead(file).then((content) => {
+		const pending = readText(file).then((content) => {
 			const parsed = parse(content);
 			if (this.entries.get(path) === entry) {
 				const bytes = estimateBytes(parsed);
@@ -233,13 +242,14 @@ async function runBoundedWorkers<TItem, TResult>(
 	items: TItem[],
 	worker: (item: TItem) => Promise<TResult> | TResult,
 	fallback: TResult,
+	cancelled: () => boolean,
 	concurrency = 4,
 ): Promise<TResult[]> {
 	const results = new Array<TResult>(items.length);
 	let next = 0;
 	await Promise.all(
 		Array.from({ length: Math.min(concurrency, items.length) }, async () => {
-			while (next < items.length) {
+			while (next < items.length && !cancelled()) {
 				const index = next++;
 				try {
 					const value = worker(items[index]!);
@@ -250,7 +260,7 @@ async function runBoundedWorkers<TItem, TResult>(
 			}
 		}),
 	);
-	return results;
+	return cancelled() ? [] : results;
 }
 
 function formatDateByPattern(date: Date, pattern: string): string {
@@ -297,6 +307,7 @@ export class EntryStore {
 	dailyNotesConfig: DailyNotesConfig | null = null;
 	private readonly memoCache: BoundedFileCache<MemoEntry[]>;
 	private journalCache: BoundedFileCache<MemoEntry | null> | null = null;
+	private configGeneration = 0;
 	private justwriteConfigCache: { path: string; mtime: number; size: number; value: JustwriteJournalConfig } | null = null;
 	private readonly journalCacheBytes: number;
 	private readonly journalCacheFiles: number;
@@ -331,6 +342,7 @@ export class EntryStore {
 	clearJournalCache(): void {
 		this.journalCache?.clear();
 		this.journalCache = null;
+		this.configGeneration++;
 		this.justwriteConfigCache = null;
 	}
 
@@ -417,13 +429,16 @@ export class EntryStore {
 		return normalizePath(folder ? `${folder}/${fileName}.md` : `${fileName}.md`);
 	}
 
-	async loadJustwriteConfig(): Promise<JustwriteJournalConfig> {
+	private configPaths(): string[] {
 		const folder = normalizeFolder(this.getDailyNotesFolder());
-		const candidates = folder && folder !== "Journal"
+		return folder && folder !== "Journal"
 			? [normalizePath(`${folder}/_justwrite_config.md`), "Journal/_justwrite_config.md"]
 			: ["Journal/_justwrite_config.md"];
+	}
+
+	async loadJustwriteConfig(): Promise<JustwriteJournalConfig> {
 		let file: TFile | null = null;
-		for (const candidate of candidates) {
+		for (const candidate of this.configPaths()) {
 			const found = this.app.vault.getAbstractFileByPath(candidate);
 			if (found instanceof TFile) {
 				file = found;
@@ -438,19 +453,28 @@ export class EntryStore {
 		if (cached && cached.path === file.path && cached.mtime === file.stat.mtime && cached.size === file.stat.size) {
 			return cached.value;
 		}
+		const generation = ++this.configGeneration;
+		const { path, stat: { mtime, size } } = file;
 		try {
 			const raw = await this.app.vault.cachedRead(file);
 			const value = parseJustwriteConfig(raw);
-			this.justwriteConfigCache = { path: file.path, mtime: file.stat.mtime, size: file.stat.size, value };
+			if (this.configGeneration === generation && file.path === path && file.stat.mtime === mtime && file.stat.size === size) {
+				this.justwriteConfigCache = { path, mtime, size, value };
+			}
 			return value;
 		} catch {
 			return parseJustwriteConfig("");
 		}
 	}
 
-	async readMemos(): Promise<MemoEntry[]> {
+	private matchesImplicitRoot(path: string): boolean {
+		if (/^\d{4}\.md$/.test(path)) return true;
+		const format = this.getDailyNotesFormat();
+		return (!path.includes("/") || format.includes("/")) && isJournalStorePath(path, "", format);
+	}
+
+	async readMemos(stale?: () => boolean, readText: ReadText = file => this.app.vault.cachedRead(file)): Promise<MemoEntry[]> {
 		const rawFolder = this.getMemoFolder().trim();
-		if (!rawFolder) return [];
 		const settings = this.getSettings();
 		const folder = normalizeFolder(rawFolder);
 		const readMode = settings.memoReadMode ?? "all";
@@ -460,7 +484,7 @@ export class EntryStore {
 		const files: TFile[] = [];
 
 		collectMarkdownFiles(this.app, folder, (file) => {
-			if (file.path !== excludedFilePath && matchesReadMode(file.path, readMode)) {
+			if ((rawFolder || this.matchesImplicitRoot(file.path)) && file.path !== excludedFilePath && matchesReadMode(file.path, readMode)) {
 				files.push(file);
 			}
 		});
@@ -473,7 +497,7 @@ export class EntryStore {
 			files,
 			(file) => {
 				const value = this.memoCache.read(
-					this.app,
+					readText,
 					file,
 					cacheKey,
 					(content) => (isYearlyFile(file)
@@ -484,11 +508,12 @@ export class EntryStore {
 				return value;
 			},
 			[],
+			this.memoCache.cancellationCheck(stale),
 		);
 		return results.flat();
 	}
 
-	async readJournalEntries(): Promise<MemoEntry[]> {
+	async readJournalEntries(stale?: () => boolean, readText: ReadText = file => this.app.vault.cachedRead(file)): Promise<MemoEntry[]> {
 		const settings = this.getSettings();
 		const folder = normalizeFolder(this.getDailyNotesFolder());
 		const dateFormat = this.getDailyNotesFormat();
@@ -511,7 +536,7 @@ export class EntryStore {
 			(target) => {
 				const key = `${target.dayKey}\u0000${excludedHeading}`;
 				const value = cache.read(
-					this.app,
+					readText,
 					target.file,
 					key,
 					(content) => parseDailyNoteToJournal(target.file, content, target.dayKey, excludedHeading),
@@ -520,6 +545,7 @@ export class EntryStore {
 				return value;
 			},
 			null,
+			cache.cancellationCheck(stale),
 		);
 
 		const entries: MemoEntry[] = [];
@@ -529,10 +555,23 @@ export class EntryStore {
 		return entries;
 	}
 
-	async readEntries(mode: StreamSourceMode): Promise<MemoEntry[]> {
-		if (mode === "memos") return this.readMemos();
-		if (mode === "journal") return this.readJournalEntries();
-		const [memos, journals] = await Promise.all([this.readMemos(), this.readJournalEntries()]);
+	async readEntries(mode: StreamSourceMode, stale?: () => boolean): Promise<MemoEntry[]> {
+		if (mode === "memos") return this.readMemos(stale);
+		if (mode === "journal") return this.readJournalEntries(stale);
+		// A shared daily note can feed both parsers. Retain only in-flight text
+		// within this snapshot, never the entire vault or a prior refresh.
+		const pending = new Map<TFile, Promise<string>>();
+		const readText: ReadText = file => {
+			const existing = pending.get(file);
+			if (existing) return existing;
+			const read = this.app.vault.cachedRead(file);
+			const release = () => pending.delete(file);
+			void read.then(release, release);
+			pending.set(file, read);
+			return read;
+		};
+		const shared = normalizeFolder(this.getMemoFolder()) === normalizeFolder(this.getDailyNotesFolder()) ? readText : undefined;
+		const [memos, journals] = await Promise.all([this.readMemos(stale, shared), this.readJournalEntries(stale, shared)]);
 		return [...memos, ...journals];
 	}
 
@@ -543,20 +582,19 @@ export class EntryStore {
 	handleVaultChange(
 		file: unknown,
 		oldPath: string | undefined,
-		options: { hasOpenJournalView: boolean },
+		options: { hasOpenJournalView: boolean; hasOpenMemoView?: boolean },
 	): boolean {
 		if (!(file instanceof TFile || file instanceof TFolder)) {
 			return false;
 		}
 		const isFolder = file instanceof TFolder;
-		let justwriteConfigChanged = false;
-		if (this.justwriteConfigCache && (
-			file.path === this.justwriteConfigCache.path ||
-			oldPath === this.justwriteConfigCache.path ||
-			(isFolder && this.justwriteConfigCache.path.startsWith(`${file.path}/`))
-		)) {
+		const affectsConfig = (path: string) => isFolder
+			? this.configPaths().some(candidate => candidate.startsWith(path + "/"))
+			: path.endsWith("_justwrite_config.md") && this.configPaths().includes(path);
+		const justwriteConfigChanged = affectsConfig(file.path) || Boolean(oldPath && affectsConfig(oldPath));
+		if (justwriteConfigChanged) {
+			this.configGeneration++;
 			this.justwriteConfigCache = null;
-			justwriteConfigChanged = true;
 		}
 		this.invalidateFile(file.path, isFolder);
 		if (oldPath) {
@@ -564,11 +602,12 @@ export class EntryStore {
 		}
 
 		const settings = this.getSettings();
-		const memoFolder = normalizeFolder(this.getMemoFolder());
+		const rawFolder = this.getMemoFolder();
+		const memoFolder = normalizeFolder(rawFolder);
 		const memoRelevant = (path: string): boolean => isFolder
 			? !memoFolder || path === memoFolder || path.startsWith(`${memoFolder}/`) || memoFolder.startsWith(`${path}/`)
-			: isMemoStorePath(path, memoFolder, settings.memoReadMode) && path !== settings.boundFilePath;
-		const matchesMemo = memoRelevant(file.path) || (Boolean(oldPath) && memoRelevant(oldPath!));
+			: (Boolean(rawFolder) || this.matchesImplicitRoot(path)) && isMemoStorePath(path, memoFolder, settings.memoReadMode) && path !== settings.boundFilePath;
+		const matchesMemo = options.hasOpenMemoView !== false && (memoRelevant(file.path) || Boolean(oldPath && memoRelevant(oldPath)));
 
 		let matchesJournal = false;
 		if (!matchesMemo && options.hasOpenJournalView) {

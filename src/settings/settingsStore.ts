@@ -5,6 +5,8 @@ import { DEFAULT_WECHAT_SETTINGS } from "../wechat/types";
 import { loadCompatibleSettings } from "./legacyMigration";
 
 export const DEFAULT_SETTINGS: MemosPluginSettings = {
+	mobileShowButton: true,
+	mobileOpenOnStartup: false,
 	boundFilePath: "",
 	displayName: "",
 	timestampFormat: "HH:mm",
@@ -84,6 +86,8 @@ export function normalizeLoadedSettings(raw: Record<string, unknown> | null | un
 
 	return {
 		...merged,
+		mobileShowButton: merged.mobileShowButton !== false,
+		mobileOpenOnStartup: merged.mobileOpenOnStartup === true,
 		defaultSourceMode,
 		memoFolder: validatedFolder ?? "",
 		captureTimezone: validatedTimezone ?? "",

@@ -280,10 +280,11 @@ export class MemosView extends ItemView {
 			event.preventDefault();
 			event.stopPropagation();
 		}, { capture: true });
-		await this.render();
-		if (this.compactMode) {
-			this.memoStream.pinScrollToBottom();
-		}
+		// Obsidian normally calls setState immediately after onOpen. A fallback
+		// covers hosts opening an empty view without restoring any state.
+		this.scheduleFrame(() => {
+			if (this.renderGeneration === 0) void this.render();
+		});
 	}
 
 	async onClose(): Promise<void> {
@@ -369,8 +370,8 @@ export class MemosView extends ItemView {
 		return this.getActiveSourceMode() !== "journal";
 	}
 
-	private setSourceMode(nextMode: StreamSourceMode): void {
-		if (this.getActiveSourceMode() === nextMode) return;
+	setSourceMode(nextMode: StreamSourceMode): void {
+		if (this.getActiveSourceMode() === nextMode || !this.inlineEdit.handleSourceModeChange(nextMode)) return;
 		this._memoStream?.cancelPendingRender?.();
 		// Returning to an interrupted mode must not reuse its canceled page/pagination.
 		this.renderedSettingsKey = "";
@@ -380,7 +381,6 @@ export class MemosView extends ItemView {
 			this.searchTerm = searchInput.value;
 		}
 		this.state = { ...this.state, sourceMode: nextMode };
-		this.inlineEdit.handleSourceModeChange(nextMode);
 		this.streamState.applySourceMode(nextMode);
 		this.composer.onSourceModeChange();
 		this.resetScrollPosition();
@@ -401,6 +401,7 @@ export class MemosView extends ItemView {
 	private computeSettingsKey(): string {
 		return JSON.stringify([
 			this.plugin.settings,
+			this.getActiveSourceMode() === "journal" ? this.composer.journalSections : null,
 			this.state,
 			this.isCompactLayout(),
 			new Date().toDateString(),
@@ -408,19 +409,21 @@ export class MemosView extends ItemView {
 	}
 
 	private async readSnapshot(): Promise<MemoEntry[]> {
+		const generation = this.renderGeneration;
+		const stale = () => this.isClosed || generation !== this.renderGeneration;
 		const mode = this.getActiveSourceMode();
 		const store = this.plugin.entryStore;
 		if (mode === "journal") {
 			const [journals, config] = await Promise.all([
-				store.readEntries("journal"),
+				store.readEntries("journal", stale),
 				store.loadJustwriteConfig?.(),
 			]);
-			if (config?.sections?.length) {
+			if (!stale() && config?.sections?.length) {
 				this.composer.updateJournalSections(config.sections);
 			}
 			return journals;
 		}
-		return store.readEntries(mode);
+		return store.readEntries(mode, stale);
 	}
 
 	async render(): Promise<void> {
@@ -439,7 +442,6 @@ export class MemosView extends ItemView {
 		this.removeChild(this.shellRenderOwner);
 		this.shellRenderOwner = new Component();
 		this.addChild(this.shellRenderOwner);
-		this.memoStream.resetOwner();
 		const { contentEl } = this;
 		contentEl.empty();
 
@@ -463,6 +465,7 @@ export class MemosView extends ItemView {
 		const filtered = this.streamState.getFilteredEntries();
 		this.sidebarPanel.mount(sidebarEl, sidebarOverlayEl, isCompact);
 		this.renderMemoStream(bodyEl, filtered);
+		if (this.compactMode) this.memoStream.pinScrollToBottom();
 		// Newly mounted scrollers start at zero: the sticky header is already hidden.
 		// Measuring it here forces layout of the entire first Markdown batch.
 	}
@@ -622,7 +625,9 @@ export class MemosView extends ItemView {
 		setIcon(searchClearBtn, "x");
 		searchClearBtn.hidden = searchEl.value.length === 0;
 
+		let searchDebounceTimer: number | null = null;
 		searchEl.addEventListener("compositionstart", () => {
+			if (searchDebounceTimer !== null) window.clearTimeout(searchDebounceTimer);
 			this.isSearchComposing = true;
 		});
 		searchEl.addEventListener("compositionend", () => {
@@ -630,8 +635,8 @@ export class MemosView extends ItemView {
 			searchClearBtn.hidden = searchEl.value.length === 0;
 			this.updateSearch(searchEl.value);
 		});
-		let searchDebounceTimer: number | null = null;
 		this.shellRenderOwner.register(() => {
+			this.isSearchComposing = false;
 			if (searchDebounceTimer !== null) window.clearTimeout(searchDebounceTimer);
 		});
 		searchEl.addEventListener("input", () => {
@@ -948,7 +953,7 @@ export class MemosView extends ItemView {
 				this.plugin
 					.permanentlyDeleteMarkedMemos(targetMemos, selectedAttachments)
 					.then((saved) => {
-						if (saved) return this.finalizePermanentDeletion(targetMemos.length, single);
+						if (saved) return this.finalizePermanentDeletion(targetMemos, single);
 					}),
 			).open();
 			return;
@@ -956,13 +961,14 @@ export class MemosView extends ItemView {
 
 		new ConfirmModal(this.app, confirmText, async () => {
 			if (await this.plugin.permanentlyDeleteMarkedMemos(targetMemos)) {
-				await this.finalizePermanentDeletion(targetMemos.length, single);
+				await this.finalizePermanentDeletion(targetMemos, single);
 			}
 		}).open();
 	}
 
-	private async finalizePermanentDeletion(count: number, single: boolean): Promise<void> {
-		this.inlineEdit.clear();
+	private async finalizePermanentDeletion(deleted: MemoEntry[], single: boolean): Promise<void> {
+		const count = deleted.length;
+		if (this.inlineEdit.isActive()) deleted.some(memo => this.inlineEdit.clearIfMatching(memo));
 		if (!single && this.statusFilter === "deleted") {
 			this.statusFilter = "all";
 		}

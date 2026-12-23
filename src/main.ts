@@ -1,4 +1,5 @@
-import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
+import { MobileEntry } from "./ui/mobileEntry";
+import { MarkdownView, Notice, Platform, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { EntryStore, type MutationStatus } from "./memos/core/entryStore";
 import type { CapturedMemo } from "./memos/core/memoCapture";
 import type { JournalConcept } from "./memos/core/journalCapture";
@@ -17,6 +18,7 @@ import { isNodeTransportAvailable } from "./wechat/http";
 export default class MemosViewPlugin extends Plugin {
 	settings: MemosPluginSettings = DEFAULT_SETTINGS;
 	wechat = new WechatIntegration(this);
+	mobileEntry?: MobileEntry;
 	settingTab: MemosSettingTab | null = null;
 	private _entryStore: EntryStore | null = null;
 	private pendingBoundFileTimer: number | null = null;
@@ -42,6 +44,7 @@ export default class MemosViewPlugin extends Plugin {
 	}
 
 	async onload(): Promise<void> {
+		const startingUp = !this.app.workspace.layoutReady;
 		await this.loadSettings();
 		await this.entryStore.loadDailyNotesConfig();
 
@@ -103,6 +106,8 @@ export default class MemosViewPlugin extends Plugin {
 			void this.wechat.start();
 		}
 
+		if (Platform.isMobile) this.mobileEntry = new MobileEntry(this, startingUp);
+
 		this.settingTab = new MemosSettingTab(this.app, this);
 		this.addSettingTab(this.settingTab);
 
@@ -162,6 +167,8 @@ export default class MemosViewPlugin extends Plugin {
 		leaf?: WorkspaceLeaf,
 		sourceMode?: StreamSourceMode,
 	): Promise<void> {
+		if (this.unloading) return;
+		if (!leaf && this.mobileEntry) return this.mobileEntry.open(sourceMode);
 		let targetLeaf: WorkspaceLeaf | null = leaf ?? null;
 		if (!targetLeaf) {
 			const existing = this.app.workspace.getLeavesOfType(VIEW_TYPE_MEMOS);
@@ -172,17 +179,20 @@ export default class MemosViewPlugin extends Plugin {
 			return;
 		}
 
-		const existingState = targetLeaf.view instanceof MemosView ? targetLeaf.view.getState() : undefined;
-		const resolvedSourceMode = sourceMode ?? existingState?.sourceMode;
+		if (targetLeaf.view instanceof MemosView && boundFilePath === undefined) {
+			if (sourceMode) targetLeaf.view.setSourceMode(sourceMode);
+			await this.app.workspace.revealLeaf(targetLeaf);
+			return;
+		}
 		const nextState: Record<string, unknown> = {};
 		if (boundFilePath !== undefined) nextState.boundFilePath = boundFilePath;
-		if (resolvedSourceMode !== undefined) nextState.sourceMode = resolvedSourceMode;
+		if (sourceMode !== undefined) nextState.sourceMode = sourceMode;
 		await targetLeaf.setViewState({
 			type: VIEW_TYPE_MEMOS,
 			active: true,
 			state: nextState,
 		});
-		void this.app.workspace.revealLeaf(targetLeaf);
+		if (!this.unloading) await this.app.workspace.revealLeaf(targetLeaf);
 	}
 
 	async activateMemosSidebarView(): Promise<void> {
@@ -482,8 +492,10 @@ export default class MemosViewPlugin extends Plugin {
 
 	private handleVaultChange(file: unknown, oldPath?: string): void {
 		if (this.unloading) return;
+		const views = this.openMemosViews();
 		const shouldRefresh = this.entryStore.handleVaultChange(file, oldPath, {
-			hasOpenJournalView: this.hasOpenJournalView(),
+			hasOpenJournalView: views.some(view => view.includesJournalSource()),
+			hasOpenMemoView: views.some(view => view.includesMemoSource()),
 		});
 		if (!shouldRefresh) return;
 
@@ -499,22 +511,8 @@ export default class MemosViewPlugin extends Plugin {
 		const boundFilePath = normalizeBoundPath(this.settings.boundFilePath);
 		if (!boundFilePath || normalizeBoundPath(file.path) !== boundFilePath) return;
 
-		const targetLeaf = this.findLeafForFile(file.path);
-		if (!targetLeaf || targetLeaf.view.getViewType() === VIEW_TYPE_MEMOS) return;
-
+		const targetLeaf = this.app.workspace.getMostRecentLeaf();
+		if (!(targetLeaf?.view instanceof MarkdownView) || normalizeBoundPath(targetLeaf.view.file?.path) !== boundFilePath) return;
 		await this.activateMemosView(file.path, targetLeaf);
-	}
-
-	private findLeafForFile(path: string): WorkspaceLeaf | null {
-		const normalizedPath = normalizeBoundPath(path);
-		for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
-			if (
-				leaf.view instanceof MarkdownView &&
-				normalizeBoundPath(leaf.view.file?.path) === normalizedPath
-			) {
-				return leaf;
-			}
-		}
-		return null;
 	}
 }

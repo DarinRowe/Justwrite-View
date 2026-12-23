@@ -4,7 +4,7 @@ const { loadTs: load, loadEntryStoreModules } = require('./helpers/loadEntryStor
 
 class TFile { constructor(path) { this.path = path; this.extension = 'md'; } }
 class TFolder { constructor(path) { this.path = path; } }
-class View { async refresh() {} }
+class View { async refresh() {} includesJournalSource() { return false; } includesMemoSource() { return true; } }
 
 const obsidian = { Plugin: class {}, TFile, TFolder, Vault: { recurseChildren() {} }, normalizePath: (s) => s };
 const { entryStore } = loadEntryStoreModules(obsidian);
@@ -22,6 +22,7 @@ const wait = () => new Promise((r) => setTimeout(r, 160));
 function setup() {
   const p = new Plugin();
   p.settings = { memoFolder: 'Memos', memoReadMode: 'daily', boundFilePath: '' };
+  p.app = { workspace: { getLeavesOfType: type => type === 'main' ? [{view:new View()}] : [] } };
   let calls = 0;
   p.refreshAllMemosViews = async () => { calls++; };
   return { p, calls: () => calls };

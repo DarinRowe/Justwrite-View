@@ -267,6 +267,7 @@ test('main vault watcher stays silent on Journal edits in Memo-only mode and ref
   class StubView {
     constructor(mode) { this.mode = mode; }
     includesJournalSource() { return this.mode !== 'memos'; }
+    includesMemoSource() { return this.mode !== 'journal'; }
     async refresh() {}
   }
   const Plugin = load('src/main.ts', {
@@ -299,11 +300,15 @@ test('main vault watcher stays silent on Journal edits in Memo-only mode and ref
   await wait();
   assert.equal(refreshes, 0);
 
-  // Switch to Journal view: non-date config edit still ignored, date note triggers 1 refresh
+  // Switch to Journal view: ignore separate memo edits, but pick up a newly synced config
   activeView = new StubView('journal');
-  plugin.handleVaultChange(new TFile('Journal/_justwrite_config.md'));
+  plugin.handleVaultChange(new TFile('Memos/2026-12-09.md'));
   await wait();
   assert.equal(refreshes, 0);
+  plugin.handleVaultChange(new TFile('Journal/_justwrite_config.md'));
+  await wait();
+  assert.equal(refreshes, 1);
+  refreshes = 0;
 
   plugin.handleVaultChange(new TFile('Journal/2026-12-09.md'));
   await wait();
@@ -694,6 +699,7 @@ test('activateMemosView preserves existing sourceMode and idle release frees unu
   class StubView {
     constructor(mode) { this.state = { sourceMode: mode }; }
     getState() { return this.state; }
+    setSourceMode(mode) { this.state.sourceMode = mode; }
     includesJournalSource() { return this.state.sourceMode !== 'memos'; }
     includesMemoSource() { return this.state.sourceMode !== 'journal'; }
   }
@@ -725,11 +731,12 @@ test('activateMemosView preserves existing sourceMode and idle release frees unu
 
   // Re-activating without explicit sourceMode preserves "journal"
   await plugin.activateMemosView();
-  assert.equal(lastViewState.state.sourceMode, 'journal');
+  assert.equal(lastViewState, null);
+  assert.equal(view.state.sourceMode, 'journal');
 
   // Explicit sourceMode overrides cleanly
   await plugin.activateMemosView(undefined, undefined, 'all');
-  assert.equal(lastViewState.state.sourceMode, 'all');
+  assert.equal(view.state.sourceMode, 'all');
 
   // Idle release clears only caches whose source is no longer open
   let memoClears = 0;
@@ -806,4 +813,20 @@ test('setSourceMode flushes un-debounced search box input before re-rendering', 
   view.setSourceMode('all');
   assert.equal(view.searchTerm, 'typed-before-debounce');
   assert.equal(releaseScheduled, 1);
+});
+
+test('late config reads cannot replace a newer synced heading, even with identical file stats', async () => {
+  const file = new TFile('Journal/_justwrite_config.md');
+  let finish, reads = 0;
+  const store = new entryStore.EntryStore({ vault: {
+    getAbstractFileByPath: () => file,
+    cachedRead: () => ++reads === 1 ? new Promise(resolve => { finish = resolve; }) : Promise.resolve('## Heading Map\nDone: "## New"\n'),
+  } }, () => ({ memoFolder: 'Memos', memoReadMode: 'daily' }));
+  const pending = store.loadJustwriteConfig();
+  assert.equal(store.handleVaultChange(file, undefined, { hasOpenJournalView: true }), true);
+  await store.loadJustwriteConfig();
+  finish('## Heading Map\nDone: "## Old"\n');
+  await pending;
+  assert.equal((await store.loadJustwriteConfig()).sections[0].heading, '## New');
+  assert.equal(reads, 2);
 });

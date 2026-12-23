@@ -21,6 +21,16 @@ test('SettingsStore enforces memoFolder, timezone, timestampFormat, and legacy m
     './legacyMigration': { loadCompatibleSettings: async () => ({}) },
   });
 
+  const defaults = settingsStore.normalizeLoadedSettings({});
+  assert.equal(defaults.mobileShowButton, true);
+  assert.equal(defaults.mobileOpenOnStartup, false);
+  const invalid = settingsStore.normalizeLoadedSettings({ mobileOpenOnStartup: 'false', mobileShowButton: 0 });
+  assert.equal(invalid.mobileOpenOnStartup, false);
+  assert.equal(invalid.mobileShowButton, true);
+  const mobile = settingsStore.normalizeLoadedSettings({ mobileShowButton: false, mobileOpenOnStartup: true });
+  assert.equal(mobile.mobileShowButton, false);
+  assert.equal(mobile.mobileOpenOnStartup, true);
+
   // Invalid traversal folder & bad timezone rejected on load just like in Settings tab
   const loaded = settingsStore.normalizeLoadedSettings({
     boundFilePaths: ['Notes\\Inbox.md'],

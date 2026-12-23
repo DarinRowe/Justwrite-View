@@ -8,6 +8,8 @@ export type StreamSourceMode = "memos" | "journal" | "all";
 export type EntryKind = "memo" | "journal";
 
 export interface MemosPluginSettings {
+	mobileShowButton: boolean;
+	mobileOpenOnStartup: boolean;
 	boundFilePath: string;
 	displayName: string;
 	timestampFormat: string;
