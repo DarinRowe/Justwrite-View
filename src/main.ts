@@ -1,4 +1,5 @@
 import { MobileEntry } from "./ui/mobileEntry";
+import { EinkModeController } from "./ui/einkMode";
 import { MarkdownView, Notice, Platform, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { EntryStore, type MutationStatus } from "./memos/core/entryStore";
 import type { CapturedMemo } from "./memos/core/memoCapture";
@@ -19,6 +20,7 @@ export default class MemosViewPlugin extends Plugin {
 	settings: MemosPluginSettings = DEFAULT_SETTINGS;
 	wechat = new WechatIntegration(this);
 	mobileEntry?: MobileEntry;
+	einkMode?: EinkModeController;
 	settingTab: MemosSettingTab | null = null;
 	private _entryStore: EntryStore | null = null;
 	private pendingBoundFileTimer: number | null = null;
@@ -106,6 +108,21 @@ export default class MemosViewPlugin extends Plugin {
 		if (isNodeTransportAvailable() && this.settings.wechat.botToken.trim()) {
 			void this.wechat.start();
 		}
+
+		this.einkMode = new EinkModeController(this, undefined, () => {
+			for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_MEMOS)) {
+				if (leaf.view instanceof MemosView) leaf.view.syncEinkMode();
+			}
+		});
+
+		this.addCommand({
+			id: "toggle-eink-mode",
+			name: t("commands.toggleEinkMode"),
+			callback: () => {
+				const enabled = this.einkMode?.toggle() ?? false;
+				new Notice(t(enabled ? "notices.einkModeEnabled" : "notices.einkModeDisabled"));
+			},
+		});
 
 		if (Platform.isMobile) this.mobileEntry = new MobileEntry(this, startingUp);
 
