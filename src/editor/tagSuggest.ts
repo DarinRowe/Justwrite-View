@@ -13,9 +13,10 @@ export function tagSource(
 			if (hash < 0 || (hash > 0 && !/\s/.test(value[hash - 1]!))) return null;
 			const query = value.slice(hash + 1, cursor);
 			if (!/^[\p{L}\p{N}_/-]*$/u.test(query)) return null;
+			const normalizedQuery = query.toLowerCase();
 			const options: CompletionOption[] = [];
 			for (const tag of getTags()) {
-				if (query && !tag.toLowerCase().includes(query)) continue;
+				if (normalizedQuery && !tag.toLowerCase().includes(normalizedQuery)) continue;
 				options.push({
 					rowKey: tag,
 					render(parent) {

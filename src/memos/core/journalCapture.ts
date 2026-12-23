@@ -73,7 +73,12 @@ export function parseJustwriteConfig(raw: string): JustwriteJournalConfig {
 			const scalar = rawZone.match(/^(?:"([^"\\]*)"|'([^']*)'|([^\s"'#]+))?(?:[ \t]+#.*)?[ \t]*$/);
 			const candidate = (scalar?.[1] ?? scalar?.[2] ?? scalar?.[3])?.trim() ?? "";
 			if (candidate && !/^(?:null|~)$/i.test(candidate)) {
-				timezone = candidate;
+				try {
+					new Intl.DateTimeFormat("en", { timeZone: candidate }).format(new Date());
+					timezone = candidate;
+				} catch {
+					// Ignore invalid IANA timezone identifiers in user config.
+				}
 			}
 		}
 	}

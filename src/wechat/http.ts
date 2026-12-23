@@ -9,8 +9,10 @@
  */
 
 type NodeHttpsModule = typeof import("https");
+type NodeHttpModule = typeof import("http");
 
 let httpsModule: NodeHttpsModule | null = null;
+let httpModule: NodeHttpModule | null = null;
 
 function getHttps(): NodeHttpsModule {
 	if (!httpsModule) {
@@ -18,6 +20,14 @@ function getHttps(): NodeHttpsModule {
 		httpsModule = require("https") as NodeHttpsModule;
 	}
 	return httpsModule;
+}
+
+function getHttp(): NodeHttpModule {
+	if (!httpModule) {
+		// eslint-disable-next-line @typescript-eslint/no-require-imports -- 同步 require 才能在首次调用时懒加载 node:http，避免移动端 bundle 初始化崩溃
+		httpModule = require("http") as NodeHttpModule;
+	}
+	return httpModule;
 }
 
 /** 是否可用 Node 传输（仅桌面端 Electron）。 */
@@ -45,13 +55,34 @@ export interface HttpRequestOptions {
 	timeoutMs?: number;
 	signal?: AbortSignal;
 	followRedirects?: number;
+	maxBytes?: number;
 }
 
-/** 发送 https 请求（直连，不经过代理），支持 3xx 跳转跟随。 */
+function stripSensitiveRedirectHeaders(
+	headers: Record<string, string> | undefined,
+	sameOrigin: boolean,
+	dropBodyHeaders: boolean,
+): Record<string, string> | undefined {
+	if (!headers) return undefined;
+	const next: Record<string, string> = {};
+	for (const [key, value] of Object.entries(headers)) {
+		const lower = key.toLowerCase();
+		if (!sameOrigin && (lower === "authorization" || lower === "authorizationtype" || lower === "cookie")) {
+			continue;
+		}
+		if (dropBodyHeaders && (lower === "content-length" || lower === "content-type")) {
+			continue;
+		}
+		next[key] = value;
+	}
+	return next;
+}
+
+/** 发送 http/https 请求（直连，不经过代理），支持 3xx 跳转跟随与响应大小上限。 */
 export function httpRequest(options: HttpRequestOptions): Promise<HttpResponse> {
-	const https = getHttps();
 	const timeoutMs = options.timeoutMs ?? 15_000;
 	const redirectsLeft = options.followRedirects ?? 5;
+	const maxBytes = options.maxBytes;
 
 	return new Promise<HttpResponse>((resolve, reject) => {
 		if (options.signal?.aborted) {
@@ -59,8 +90,20 @@ export function httpRequest(options: HttpRequestOptions): Promise<HttpResponse> 
 			return;
 		}
 
+		let url: URL;
+		try {
+			url = new URL(options.url);
+		} catch (err) {
+			reject(err instanceof Error ? err : new Error(String(err)));
+			return;
+		}
+		if (url.protocol !== "https:" && url.protocol !== "http:") {
+			reject(new Error(`Unsupported protocol: ${url.protocol}`));
+			return;
+		}
+		const transport = url.protocol === "http:" ? getHttp() : getHttps();
+
 		let settled = false;
-		const url = new URL(options.url);
 		// 统一转 Buffer：便于计算字节长度
 		const bodyBytes =
 			options.body === undefined
@@ -68,31 +111,74 @@ export function httpRequest(options: HttpRequestOptions): Promise<HttpResponse> 
 				: Buffer.isBuffer(options.body)
 					? options.body
 					: Buffer.from(options.body, "utf-8");
-		const req = https.request(
+
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		let cleaned = false;
+		const cleanup = () => {
+			if (cleaned) return;
+			cleaned = true;
+			if (timer !== null) {
+				clearTimeout(timer);
+				timer = null;
+			}
+			options.signal?.removeEventListener("abort", onAbort);
+		};
+		const finishResolve = (value: HttpResponse) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			resolve(value);
+		};
+		const finishReject = (err: unknown) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			reject(err instanceof Error ? err : new Error(String(err)));
+		};
+
+		const req = transport.request(
 			{
 				protocol: url.protocol,
 				hostname: url.hostname,
 				port: url.port || (url.protocol === "http:" ? 80 : 443),
 				path: `${url.pathname}${url.search}`,
 				method: options.method ?? "GET",
-			headers: {
-				// Node https 不会自动解压；明确要求不压缩，避免收到 gzip 无法解析
-				"Accept-Encoding": "identity",
-				// 不显式设置时 Node 会用 Transfer-Encoding: chunked，
-				// 腾讯网关对 chunked POST 返回 412（实测确认）
-				...(bodyBytes ? { "Content-Length": String(bodyBytes.length) } : {}),
-				...(options.headers ?? {}),
+				headers: {
+					// Node http/https 不会自动解压；明确要求不压缩，避免收到 gzip 无法解析
+					"Accept-Encoding": "identity",
+					// 不显式设置时 Node 会用 Transfer-Encoding: chunked，
+					// 腾讯网关对 chunked POST 返回 412（实测确认）
+					...(bodyBytes ? { "Content-Length": String(bodyBytes.length) } : {}),
+					...(options.headers ?? {}),
+				},
 			},
-		},
 			(res) => {
 				const status = res.statusCode ?? 0;
+				const contentLengthHeader = res.headers["content-length"];
+				const declaredBytes = typeof contentLengthHeader === "string" ? Number.parseInt(contentLengthHeader, 10) : Number.NaN;
+				if (maxBytes !== undefined && Number.isFinite(declaredBytes) && declaredBytes > maxBytes) {
+					const err = new Error(`Response exceeded maxBytes limit (${declaredBytes} > ${maxBytes})`);
+					req.destroy(err);
+					finishReject(err);
+					return;
+				}
 				const chunks: Buffer[] = [];
-				res.on("data", (chunk: Buffer) => chunks.push(chunk));
+				let totalBytes = 0;
+				res.on("data", (chunk: Buffer) => {
+					if (settled) return;
+					totalBytes += chunk.length;
+					if (maxBytes !== undefined && totalBytes > maxBytes) {
+						const err = new Error(`Response exceeded maxBytes limit (> ${maxBytes} bytes)`);
+						req.destroy(err);
+						finishReject(err);
+						return;
+					}
+					chunks.push(chunk);
+				});
 				res.on("end", () => {
 					if (settled) {
 						return;
 					}
-					settled = true;
 					const body = Buffer.concat(chunks);
 					const location = res.headers.location;
 					if (
@@ -101,51 +187,55 @@ export function httpRequest(options: HttpRequestOptions): Promise<HttpResponse> 
 						location &&
 						redirectsLeft > 0
 					) {
-						const nextUrl = new URL(location, url).toString();
-						httpRequest({ ...options, url: nextUrl, followRedirects: redirectsLeft - 1 })
-							.then(resolve, reject);
+						settled = true;
+						cleanup();
+						let nextUrl: URL;
+						try {
+							nextUrl = new URL(location, url);
+						} catch (err) {
+							reject(err instanceof Error ? err : new Error(String(err)));
+							return;
+						}
+						const sameOrigin = nextUrl.origin === url.origin;
+						const convertToGet = status === 301 || status === 302 || status === 303;
+						const nextMethod = convertToGet && (options.method ?? "GET") === "POST" ? "GET" : options.method;
+						const nextBody = nextMethod === "GET" ? undefined : options.body;
+						httpRequest({
+							...options,
+							url: nextUrl.toString(),
+							method: nextMethod,
+							body: nextBody,
+							headers: stripSensitiveRedirectHeaders(options.headers, sameOrigin, nextMethod === "GET"),
+							followRedirects: redirectsLeft - 1,
+						}).then(resolve, reject);
 						return;
 					}
-					resolve({ status, body });
+					finishResolve({ status, body });
 				});
 				res.on("error", (err) => {
-					if (!settled) {
-						settled = true;
-						reject(err);
-					}
+					finishReject(err);
 				});
 			},
 		);
 
 		req.on("error", (err) => {
-			if (settled) {
-				return;
-			}
-			settled = true;
-			reject(err);
+			finishReject(err);
 		});
 
-		const timer = setTimeout(() => {
-			if (settled) {
-				return;
-			}
-			settled = true;
-			req.destroy(new HttpTimeoutError());
-			reject(new HttpTimeoutError(`request timeout after ${timeoutMs}ms`));
-		}, timeoutMs);
-
 		const onAbort = () => {
-			if (settled) {
-				return;
-			}
-			settled = true;
-			clearTimeout(timer);
-			req.destroy(new DOMException("aborted", "AbortError"));
-			reject(new DOMException("aborted", "AbortError"));
+			const abortErr = new DOMException("aborted", "AbortError");
+			req.destroy(abortErr);
+			finishReject(abortErr);
 		};
 		options.signal?.addEventListener("abort", onAbort, { once: true });
 
-		req.on("close", () => clearTimeout(timer));
+		timer = setTimeout(() => {
+			const timeoutErr = new HttpTimeoutError(`request timeout after ${timeoutMs}ms`);
+			req.destroy(timeoutErr);
+			finishReject(timeoutErr);
+		}, timeoutMs);
+
+		req.on("close", cleanup);
 
 		if (bodyBytes) {
 			req.write(bodyBytes);

@@ -9,6 +9,7 @@ import type { MemoEntry, MemosViewState, StreamSourceMode } from "../../types";
 import type { JournalConcept } from "../core/journalCapture";
 import { openMemoShareModal } from "../share";
 import { type RichEditorHost } from "../../editor/memoEditor";
+import { toggleTaskCheckboxAtIndex } from "../../editor/markdownFormat";
 import { MemosRandomWalkModal } from "./modals/randomWalkModal";
 import { PermanentDeleteModal } from "./modals/permanentDeleteModal";
 import { ConfirmModal } from "./modals/confirmModal";
@@ -52,6 +53,7 @@ export class MemosView extends ItemView {
 		return this._memoStream?.containerEl ?? null;
 	}
 	private isSearchComposing = false;
+	private searchDebounceTimer: number | null = null;
 
 	private get memos(): MemoEntry[] { return this.streamState.entries; }
 	private set memos(next: MemoEntry[]) { this.streamState.setEntries(next); }
@@ -84,6 +86,7 @@ export class MemosView extends ItemView {
 				saveJournal: async (concept, content, day) => Boolean(await this.plugin.appendJournalEntry(concept, content, { refresh: false, day })),
 				openJournal: (day) => this.plugin.openJournalNote(day),
 				getJournalToday: () => this.plugin.entryStore.getJournalDate(),
+				isVoiceBusy: () => this.voiceRecorder.busy,
 				afterSave: () => this.refreshAfterMutation(),
 				scheduleTimeout: (callback, delay) => this.scheduleTimeout(callback, delay),
 			});
@@ -173,11 +176,16 @@ export class MemosView extends ItemView {
 		this.scope = new Scope(this.app.scope);
 		this.scope.register([], "Escape", event => {
 			if (event.isComposing) return;
+			if (this.containerEl.ownerDocument.body?.querySelector?.(".menu")) return;
 			if (this.dismissActiveCompletion(this.containerEl.ownerDocument.activeElement)) return false;
+			if (this._sidebarPanel?.isOpen) {
+				this.closeSidebar();
+				return false;
+			}
 			if (this.inlineEdit.isActive()) {
 				this.inlineEdit.cancel();
+				return false;
 			}
-			return false;
 		});
 		this.registerDomEvent(window, "keydown", (event: KeyboardEvent) => {
 			if (event.isComposing) return;
@@ -243,16 +251,28 @@ export class MemosView extends ItemView {
 			if (!isEscapeKey(event)) {
 				return;
 			}
+			if (this.containerEl.ownerDocument.body?.querySelector?.(".menu")) {
+				return;
+			}
 
 			if (target instanceof HTMLInputElement && target.classList.contains("memos-search")) {
 				event.preventDefault();
 				event.stopPropagation();
+				this.clearSearchDebounce();
 				if (target.value || this.searchTerm) {
 					target.value = "";
+					this.syncSearchClearButton("");
 					this.updateSearch("");
 				} else {
 					target.blur();
 				}
+				return;
+			}
+
+			if (this._sidebarPanel?.isOpen) {
+				event.preventDefault();
+				event.stopPropagation();
+				this.closeSidebar();
 				return;
 			}
 
@@ -261,24 +281,7 @@ export class MemosView extends ItemView {
 				event.stopPropagation();
 				event.stopImmediatePropagation();
 				this.cancelInlineEditing();
-				return;
 			}
-
-			event.preventDefault();
-			event.stopPropagation();
-		}, { capture: true });
-		this.registerDomEvent(this.containerEl, "keyup", (event: KeyboardEvent) => {
-			if (event.isComposing || !isEscapeKey(event)) {
-				return;
-			}
-
-			const target = event.target as HTMLElement | null;
-			if (!target || !this.containerEl.contains(target)) {
-				return;
-			}
-
-			event.preventDefault();
-			event.stopPropagation();
 		}, { capture: true });
 		// Obsidian normally calls setState immediately after onOpen. A fallback
 		// covers hosts opening an empty view without restoring any state.
@@ -625,19 +628,19 @@ export class MemosView extends ItemView {
 		setIcon(searchClearBtn, "x");
 		searchClearBtn.hidden = searchEl.value.length === 0;
 
-		let searchDebounceTimer: number | null = null;
 		searchEl.addEventListener("compositionstart", () => {
-			if (searchDebounceTimer !== null) window.clearTimeout(searchDebounceTimer);
+			this.clearSearchDebounce();
 			this.isSearchComposing = true;
 		});
 		searchEl.addEventListener("compositionend", () => {
 			this.isSearchComposing = false;
+			this.clearSearchDebounce();
 			searchClearBtn.hidden = searchEl.value.length === 0;
 			this.updateSearch(searchEl.value);
 		});
 		this.shellRenderOwner.register(() => {
 			this.isSearchComposing = false;
-			if (searchDebounceTimer !== null) window.clearTimeout(searchDebounceTimer);
+			this.clearSearchDebounce();
 		});
 		searchEl.addEventListener("input", () => {
 			searchClearBtn.hidden = searchEl.value.length === 0;
@@ -645,10 +648,9 @@ export class MemosView extends ItemView {
 				return;
 			}
 
-			if (searchDebounceTimer !== null) {
-				window.clearTimeout(searchDebounceTimer);
-			}
-			searchDebounceTimer = window.setTimeout(() => {
+			this.clearSearchDebounce();
+			this.searchDebounceTimer = window.setTimeout(() => {
+				this.searchDebounceTimer = null;
 				this.updateSearch(searchEl.value);
 			}, 200);
 		});
@@ -658,16 +660,20 @@ export class MemosView extends ItemView {
 		searchClearBtn.addEventListener("click", (event) => {
 			event.preventDefault();
 			event.stopPropagation();
-			if (searchDebounceTimer !== null) {
-				window.clearTimeout(searchDebounceTimer);
-				searchDebounceTimer = null;
-			}
+			this.clearSearchDebounce();
 			searchEl.value = "";
 			searchClearBtn.hidden = true;
 			this.updateSearch("");
 			searchEl.focus();
 		});
 		return searchEl;
+	}
+
+	private clearSearchDebounce(): void {
+		if (this.searchDebounceTimer !== null) {
+			window.clearTimeout(this.searchDebounceTimer);
+			this.searchDebounceTimer = null;
+		}
 	}
 
 	private renderTitleDateState(titleEl: HTMLElement): void {
@@ -725,6 +731,7 @@ export class MemosView extends ItemView {
 	): void {
 		if (!result.changed) return;
 		if (options.syncSearchInput) {
+			this.clearSearchDebounce();
 			const searchInput = this.contentEl?.querySelector<HTMLInputElement>(".memos-search");
 			if (searchInput) searchInput.value = this.streamState.searchTerm;
 			this.syncSearchClearButton(this.streamState.searchTerm);
@@ -844,7 +851,7 @@ export class MemosView extends ItemView {
 		const container = this.memoStreamContainerEl;
 		this.memoStream.trackLayout(() => {
 			if (container.scrollTop !== savedScrollTop) container.scrollTop = savedScrollTop;
-		}, 250);
+		}, 1000);
 	}
 
 	private async refreshAfterMutation(): Promise<void> {
@@ -969,10 +976,11 @@ export class MemosView extends ItemView {
 	private async finalizePermanentDeletion(deleted: MemoEntry[], single: boolean): Promise<void> {
 		const count = deleted.length;
 		if (this.inlineEdit.isActive()) deleted.some(memo => this.inlineEdit.clearIfMatching(memo));
-		if (!single && this.statusFilter === "deleted") {
-			this.statusFilter = "all";
-		}
 		new Notice(single ? t("notices.memoPermanentlyDeleted") : t("notices.permanentlyDeleted", count));
+		if (!single && this.statusFilter === "deleted") {
+			this.applyStateTransition(this.streamState.selectStatus("all"));
+			return;
+		}
 		await this.render();
 	}
 
@@ -1133,7 +1141,46 @@ export class MemosView extends ItemView {
 		this.memoStream.attachDisclosure(renderOwner, cardEl, contentEl, body, disclosureKey);
 		this.bindRenderedInternalLinks(contentEl, memo.sourcePath);
 		this.bindCardTagClick(contentEl);
+		this.bindCardTaskCheckbox(contentEl, memo);
 		highlightSearchMatches(contentEl, this.searchTerm);
+	}
+
+	private bindCardTaskCheckbox(contentEl: HTMLElement, memo: MemoEntry): void {
+		contentEl.addEventListener("change", (event) => {
+			const target = event.target;
+			if (!(target instanceof HTMLInputElement) || !target.classList.contains("task-list-item-checkbox")) {
+				return;
+			}
+			const checkboxes = Array.from(contentEl.querySelectorAll<HTMLInputElement>("input.task-list-item-checkbox"));
+			const index = checkboxes.indexOf(target);
+			if (index < 0) return;
+
+			const nextChecked = target.checked;
+			const nextContent = toggleTaskCheckboxAtIndex(memo.content, index, nextChecked);
+			if (!nextContent) {
+				target.checked = !nextChecked;
+				return;
+			}
+
+			const listItem = target.closest("li.task-list-item");
+			listItem?.toggleClass("is-checked", nextChecked);
+			target.disabled = true;
+			void (async () => {
+				const saved = memo.kind === "journal"
+					? await this.plugin.updateJournalEntry(memo, nextContent, { refresh: false })
+					: await this.plugin.updateMemoEntry(memo, nextContent, { refresh: false });
+				if (this.isClosed) return;
+				if (saved) {
+					await this.refreshAfterMutation();
+					return;
+				}
+				if (target.isConnected) {
+					target.checked = !nextChecked;
+					target.disabled = false;
+					listItem?.toggleClass("is-checked", !nextChecked);
+				}
+			})();
+		});
 	}
 
 	private bindCardTagClick(contentEl: HTMLElement): void {

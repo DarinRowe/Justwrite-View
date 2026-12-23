@@ -225,7 +225,7 @@ export class MemoStream {
 		if (this.compact) {
 			const buttonEl = bodyEl.createEl("button", {
 				cls: "memos-back-to-top memos-scroll-to-bottom",
-				attr: { type: "button", "aria-label": t("view.backToTop") },
+				attr: { type: "button", "aria-label": "Scroll to bottom" },
 			});
 			setIcon(buttonEl, "arrow-down");
 			buttonEl.addEventListener("click", () => {
@@ -433,11 +433,15 @@ export class MemoStream {
 
 		callbacks.renderActiveFilterBar(listEl, memos.length);
 
-		const visibleEndInitial = Math.min(memos.length, callbacks.getVisibleCount());
+		let visibleStart = this.compact ? Math.max(0, memos.length - callbacks.getVisibleCount()) : 0;
+		let visibleEnd = this.compact ? memos.length : Math.min(memos.length, callbacks.getVisibleCount());
 		const pending = callbacks.getPendingInlineTarget();
-		if (pending && !memos.slice(0, visibleEndInitial).some((memo) => memoDisclosureKey(memo) === pending.id)) {
+		let pinnedPendingId: string | null = null;
+		if (pending && !memos.slice(visibleStart, visibleEnd).some((memo) => memoDisclosureKey(memo) === pending.id)) {
 			const owner = this.memoRenderOwner.addChild(new Component());
-			callbacks.renderCard(listEl, pending.memo, owner, { outsideFilter: true });
+			const card = callbacks.renderCard(listEl, pending.memo, owner, { outsideFilter: true });
+			this.renderedCards.set(pending.memo, { card, owner });
+			pinnedPendingId = pending.id;
 		}
 
 		if (!memos.length && !pending) {
@@ -445,11 +449,86 @@ export class MemoStream {
 			return;
 		}
 
-		let visibleEnd = Math.min(memos.length, callbacks.getVisibleCount());
+		let loadEarlierWrapEl: HTMLElement | null = null;
+		const renderCompactLoadEarlier = (): void => {
+			loadEarlierWrapEl?.remove();
+			loadEarlierWrapEl = null;
+			if (!this.compact || visibleStart <= 0) return;
+			const remainingCount = visibleStart;
+			const insertAnchor = listEl.querySelector(".memos-day-head, .memos-card");
+			const wrapEl = listEl.createDiv({ cls: "memos-load-more-wrap" });
+			if (insertAnchor && typeof listEl.insertBefore === "function") {
+				listEl.insertBefore(wrapEl, insertAnchor);
+			}
+			const buttonEl = wrapEl.createEl("button", {
+				cls: "memos-load-more-button",
+				text: t("view.loadMore", remainingCount),
+				attr: {
+					type: "button",
+					"aria-label": `Load ${Math.min(this.pageSize, remainingCount)} earlier memos`,
+				},
+			});
+			loadEarlierWrapEl = wrapEl;
+			buttonEl.addEventListener("click", () => {
+				if (generation !== this.renderGeneration || callbacks.isClosed() || !listEl.isConnected) return;
+				const prevStart = visibleStart;
+				callbacks.onLoadMore(this.pageSize);
+				const nextStart = Math.max(0, memos.length - callbacks.getVisibleCount());
+				if (nextStart >= prevStart) return;
+				const scroller = this.containerEl;
+				const prevScrollHeight = scroller?.scrollHeight ?? 0;
+				const firstExistingHead = this.dayHeads[0] ?? null;
+				const firstExistingDayKey = memos[prevStart]?.dayKey ?? "";
+				const anchorNode = wrapEl.nextSibling;
+				wrapEl.remove();
+				loadEarlierWrapEl = null;
+
+				const batchDayHeads: HTMLElement[] = [];
+				let prevDay = "";
+				const canInsertBefore = typeof listEl.insertBefore === "function";
+				const targetHost = canInsertBefore ? listEl.createDiv() : listEl;
+				for (let i = nextStart; i < prevStart; i++) {
+					const memo = memos[i]!;
+					if (pinnedPendingId && memoDisclosureKey(memo) === pinnedPendingId) continue;
+					if (memo.dayKey !== prevDay) {
+						prevDay = memo.dayKey;
+						const dayHeadEl = targetHost.createDiv({ cls: "memos-day-head" });
+						batchDayHeads.push(dayHeadEl);
+						dayHeadEl.createSpan({ cls: "memos-day-head-label", text: formatReadableDay(memo.dayKey) });
+					}
+					const owner = this.memoRenderOwner.addChild(new Component());
+					const card = callbacks.renderCard(targetHost, memo, owner, {});
+					this.renderedCards.set(memo, { card, owner });
+				}
+				// Merge duplicate day header across the boundary if earlier batch ends on the same day.
+				if (prevDay && prevDay === firstExistingDayKey && firstExistingHead) {
+					firstExistingHead.remove();
+					this.dayHeads.shift();
+				}
+				if (canInsertBefore) {
+					while (targetHost.firstChild) {
+						listEl.insertBefore(targetHost.firstChild, anchorNode);
+					}
+					targetHost.remove();
+				}
+				this.dayHeads = [...batchDayHeads, ...this.dayHeads];
+				visibleStart = nextStart;
+				renderCompactLoadEarlier();
+				if (scroller) {
+					const delta = scroller.scrollHeight - prevScrollHeight;
+					if (delta > 0) scroller.scrollTop += delta;
+				}
+			});
+		};
+
 		let lastDayKey = "";
-		let index = 0;
+		let index = visibleStart;
 
 		const renderLoadMore = (): void => {
+			if (this.compact) {
+				renderCompactLoadEarlier();
+				return;
+			}
 			if (visibleEnd < memos.length) {
 				const loadMoreWrapEl = listEl.createDiv({ cls: "memos-load-more-wrap" });
 				const remainingCount = memos.length - visibleEnd;
@@ -477,6 +556,7 @@ export class MemoStream {
 			const end = Math.min(index + this.batchSize, visibleEnd);
 			for (; index < end; index++) {
 				const memo = memos[index]!;
+				if (pinnedPendingId && memoDisclosureKey(memo) === pinnedPendingId) continue;
 				if (memo.dayKey !== lastDayKey) {
 					lastDayKey = memo.dayKey;
 					const dayHeadEl = listEl.createDiv({ cls: "memos-day-head" });

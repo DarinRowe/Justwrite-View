@@ -465,7 +465,7 @@ function renderTable(table: Element): string {
 	const rows: string[][] = [];
 	for (const tr of Array.from(table.querySelectorAll("tr"))) {
 		const cells = Array.from(tr.querySelectorAll("th,td")).map(
-			(cell) => inlineText(cell).trim().replace(/\|/g, "\\|"),
+			(cell) => inlineText(cell).trim().replace(/\r?\n/g, "<br>").replace(/\|/g, "\\|"),
 		);
 		if (cells.length) {
 			rows.push(cells);
@@ -534,10 +534,16 @@ export function formatArticleDateTime(date: Date): string {
 }
 
 function yamlValue(value: string): string {
-	if (/[:#]/.test(value) || value.startsWith("\"") || value.startsWith("'")) {
-		return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+	const singleLine = value.replace(/[\r\n]+/g, " ").trim();
+	const needsQuote =
+		!singleLine ||
+		/[:#]/.test(singleLine) ||
+		/^[[\]{}>|!*&?%`@"'~-]/.test(singleLine) ||
+		/^(?:true|false|null|yes|no|on|off|~)$/i.test(singleLine);
+	if (needsQuote) {
+		return `"${singleLine.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 	}
-	return value;
+	return singleLine;
 }
 
 /**
@@ -576,7 +582,9 @@ export function extractArticle(html: string): ExtractedArticle {
  * validates non-empty body, and strips duplicate leading title headings.
  */
 export function extractArticleDocument(html: string): ExtractedArticleDocument {
-	if (/环境异常|完成验证后即可继续访问/.test(html)) {
+	const hasVerifyWallSignal = /环境异常|完成验证后即可继续访问/.test(html);
+	const hasWechatBody = /id\s*=\s*["']js_content["']/i.test(html);
+	if (hasVerifyWallSignal && !hasWechatBody) {
 		throw new Error("微信拦截了本次访问（环境异常），请稍后重试，或先在手机微信中打开该文章");
 	}
 	const result = extractArticle(html);
@@ -585,6 +593,9 @@ export function extractArticleDocument(html: string): ExtractedArticleDocument {
 	const publishTime = extractPublishTime(html);
 	const rawMarkdown = result.content;
 	if (rawMarkdown.replace(/\s/g, "").length < 20) {
+		if (hasVerifyWallSignal) {
+			throw new Error("微信拦截了本次访问（环境异常），请稍后重试，或先在手机微信中打开该文章");
+		}
 		throw new Error("未找到文章正文（页面结构可能已变更或需要验证）");
 	}
 	const markdown = dropLeadingTitleHeadings(rawMarkdown, title);

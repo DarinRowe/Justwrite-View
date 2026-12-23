@@ -19,8 +19,12 @@ export function buildAttachmentEmbedLink(
 			? targetPath.slice(sourceDir.length + 1)
 			: targetPath;
 	if (embedStyle === "markdown") {
-		const fileName = file.basename || file.name;
-		return `\n![${fileName}](${relativePath})\n`;
+		const fileName = (file.basename || file.name).replace(/([[\]\\])/g, "\\$1");
+		const encodedPath = relativePath
+			.split("/")
+			.map((segment) => encodeURIComponent(segment).replace(/[()]/g, (ch) => (ch === "(" ? "%28" : "%29")))
+			.join("/");
+		return `\n![${fileName}](${encodedPath})\n`;
 	}
 	return `\n![[${relativePath}]]\n`;
 }

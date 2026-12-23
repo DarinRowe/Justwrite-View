@@ -116,6 +116,7 @@ class MemoShareModal extends Modal {
 	private previewWrapEl: HTMLElement | null = null;
 	private styleListEl: HTMLElement | null = null;
 	private previewRenderId = 0;
+	private isExporting = false;
 
 	constructor(app: App, memo: MemoEntry, shareTitle: string) {
 		super(app);
@@ -295,8 +296,18 @@ class MemoShareModal extends Modal {
 	}
 
 	private async copyImage(): Promise<void> {
+		if (this.isExporting) return;
+		this.isExporting = true;
+		let blob: Blob;
 		try {
-			const blob = await this.createImageBlob();
+			blob = await this.createImageBlob();
+		} catch (error) {
+			this.isExporting = false;
+			console.error("Failed to create share image", error);
+			new Notice(t("share.saveFailed"));
+			return;
+		}
+		try {
 			await navigator.clipboard.write([
 				new ClipboardItem({
 					"image/png": blob,
@@ -306,7 +317,9 @@ class MemoShareModal extends Modal {
 		} catch (error) {
 			console.error("Failed to copy share image", error);
 			new Notice(t("share.copyFailed"));
-			await this.saveImage();
+			this.downloadBlob(blob);
+		} finally {
+			this.isExporting = false;
 		}
 	}
 
@@ -336,24 +349,32 @@ class MemoShareModal extends Modal {
 	}
 
 	private async saveImage(): Promise<void> {
+		if (this.isExporting) return;
+		this.isExporting = true;
 		try {
 			const blob = await this.createImageBlob();
-			const url = URL.createObjectURL(blob);
-			const linkEl = document.createElement("a");
-			linkEl.href = url;
-			const suffix = this.memo.kind === "journal"
-				? "journal"
-				: this.memo.createdLabel.replace(/[:\s]/g, "") || "memo";
-			linkEl.download = `memo-share-${this.memo.dayKey}-${suffix}.png`;
-			linkEl.click();
-			window.setTimeout(() => {
-				URL.revokeObjectURL(url);
-			}, 1000);
-			new Notice(t("share.imageSaved"));
+			this.downloadBlob(blob);
 		} catch (error) {
 			console.error("Failed to save share image", error);
 			new Notice(t("share.saveFailed"));
+		} finally {
+			this.isExporting = false;
 		}
+	}
+
+	private downloadBlob(blob: Blob): void {
+		const url = URL.createObjectURL(blob);
+		const linkEl = document.createElement("a");
+		linkEl.href = url;
+		const suffix = this.memo.kind === "journal"
+			? "journal"
+			: this.memo.createdLabel.replace(/[:\s]/g, "") || "memo";
+		linkEl.download = `memo-share-${this.memo.dayKey}-${suffix}.png`;
+		linkEl.click();
+		window.setTimeout(() => {
+			URL.revokeObjectURL(url);
+		}, 1000);
+		new Notice(t("share.imageSaved"));
 	}
 
 	private async createImageBlob(): Promise<Blob> {
@@ -361,7 +382,6 @@ class MemoShareModal extends Modal {
 			this.app,
 			this.memo,
 			this.selectedStyle,
-			this.markdownRenderComponent,
 			resolveShareTitle(this.customTitle, this.memo),
 		);
 	}
@@ -371,7 +391,6 @@ async function exportShareCardDomToBlob(
 	app: App,
 	memo: MemoEntry,
 	style: MemoShareStyle,
-	component: Component,
 	resolvedTitle = "memos",
 ): Promise<Blob> {
 	const surfaceEl = document.createElement("div");
@@ -388,9 +407,11 @@ async function exportShareCardDomToBlob(
 		throw new Error("Share card content element was not created.");
 	}
 
+	const renderComponent = new Component();
+	renderComponent.load();
 	document.body.appendChild(surfaceEl);
 	try {
-		await MarkdownRenderer.render(app, memo.content, contentEl, memo.sourcePath, component);
+		await MarkdownRenderer.render(app, memo.content, contentEl, memo.sourcePath, renderComponent);
 		await waitForDomToSettle(surfaceEl);
 		const rect = surfaceEl.getBoundingClientRect();
 		return await domtoimage.toBlob(surfaceEl, {
@@ -400,25 +421,37 @@ async function exportShareCardDomToBlob(
 			imagePlaceholder: TRANSPARENT_IMAGE_PLACEHOLDER,
 		});
 	} finally {
+		renderComponent.unload();
 		surfaceEl.remove();
 	}
 }
 
-async function waitForDomToSettle(rootEl: HTMLElement): Promise<void> {
-	await Promise.resolve(document.fonts?.ready).catch(() => undefined);
-	const images = Array.from(rootEl.querySelectorAll("img"));
-	await Promise.all(
-		images.map((image) => {
-			if (image.complete) {
-				return Promise.resolve();
-			}
+async function waitForDomToSettle(rootEl: HTMLElement, timeoutMs = 5_000): Promise<void> {
+	const settleWork = (async () => {
+		await Promise.resolve(document.fonts?.ready).catch(() => undefined);
+		const images = Array.from(rootEl.querySelectorAll("img"));
+		await Promise.all(
+			images.map((image) => {
+				if (image.loading === "lazy") image.loading = "eager";
+				if (image.complete) {
+					return Promise.resolve();
+				}
 
-			return new Promise<void>((resolve) => {
-				image.addEventListener("load", () => resolve(), { once: true });
-				image.addEventListener("error", () => resolve(), { once: true });
-			});
+				return new Promise<void>((resolve) => {
+					image.addEventListener("load", () => resolve(), { once: true });
+					image.addEventListener("error", () => resolve(), { once: true });
+				});
+			}),
+		);
+	})();
+	let timer: number | undefined;
+	await Promise.race([
+		settleWork,
+		new Promise<void>((resolve) => {
+			timer = window.setTimeout(resolve, timeoutMs);
 		}),
-	);
+	]);
+	if (timer !== undefined) window.clearTimeout(timer);
 	await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
 }
 

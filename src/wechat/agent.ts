@@ -12,15 +12,30 @@ import type { WechatTransport } from "./transport";
 import { MessageItemType, MessageType, MessageState } from "./types";
 import type { MessageItem, WechatSettings, WeixinMessage } from "./types";
 
-const URL_RE = /https?:\/\/\S+/i;
+const URL_RE = /https?:\/\/[^\s"'<>()[\]{}，。！？、；：（）【】《》「」『』“”‘’]+/i;
 const PURE_LINK_RE = /^https?:\/\/\S+$/i;
 const HELP_RE = /^(?:帮助|help|\/help|指令|在吗\??|你好|hi|hello)[!！。.]*$/i;
 const UNDO_RE = /^(?:撤回|撤销|删除上一条|undo|\/undo)[!！。.]*$/i;
+const SUPPORTED_MEDIA_TYPES = new Set<number>([
+	MessageItemType.IMAGE,
+	MessageItemType.VOICE,
+	MessageItemType.FILE,
+	MessageItemType.VIDEO,
+]);
+
+function trimUrlTrailingPunctuation(url: string): string {
+	return url.replace(/[.,;:!?'"`]+$/, "");
+}
+
+function sanitizeWikilinkAlias(text: string): string {
+	return text.replace(/[\r\n]+/g, " ").replace(/[|\]]/g, " ").replace(/\s+/g, " ").trim();
+}
 
 /** Narrow storage seam decoupling WeChat Adapter from MemosViewPlugin internals. */
 export interface WechatMemoSink {
 	app: App;
 	getImageEmbedStyle: () => "wikilink" | "markdown";
+	getTargetNotePath?: (timestamp?: Date) => string;
 	captureMemo: (content: string, options: { refresh?: boolean; timestamp?: Date }) => Promise<CapturedMemo | null>;
 	undoCapturedMemo: (capture: CapturedMemo) => Promise<"ok" | "not_found" | "conflict">;
 }
@@ -73,7 +88,10 @@ export class WechatAgent {
 	}
 
 	/** 处理一条入站消息，返回回执文本（null 表示无需回复）。 */
-	async handle(msg: WeixinMessage): Promise<string | null> {
+	async handle(msg: WeixinMessage, signal?: AbortSignal): Promise<string | null> {
+		if (signal?.aborted) {
+			return null;
+		}
 		if (msg.message_type !== undefined && msg.message_type !== MessageType.USER) {
 			return null;
 		}
@@ -104,20 +122,21 @@ export class WechatAgent {
 
 		// 纯链接：直接剪藏（公众号或普通网页），可由设置关闭
 		if (text && this.ctx.wechat.autoClipPureLink && PURE_LINK_RE.test(text)) {
-			return this.handleArticle(text, "", timestamp);
+			return this.handleArticle(trimUrlTrailingPunctuation(text), "", timestamp, signal);
 		}
 
 		// 剪藏：消息中同时包含触发词和网页链接（如「剪藏 https://…」）直接剪藏
 		const keyword = this.clipKeyword();
 		if (text && text.toLowerCase().includes(keyword.toLowerCase())) {
-			const url = text.match(URL_RE)?.[0];
+			const rawUrl = text.match(URL_RE)?.[0];
+			const url = rawUrl ? trimUrlTrailingPunctuation(rawUrl) : undefined;
 			if (url) {
 				const remainder = text
-					.replace(url, "")
+					.replace(rawUrl!, "")
 					.replace(new RegExp(escapeRegExp(keyword), "gi"), "")
 					.replace(/\s+/g, " ")
 					.trim();
-				return this.handleArticle(url, remainder, timestamp);
+				return this.handleArticle(url, remainder, timestamp, signal);
 			}
 			// 只发了触发词没带链接：提示用法，不写入 memo
 			if (new RegExp(`^${escapeRegExp(keyword)}[!！。.\\s]*$`, "i").test(text)) {
@@ -128,7 +147,7 @@ export class WechatAgent {
 			}
 		}
 
-		return this.handleContent(items, text, messageTime, timestamp);
+		return this.handleContent(items, text, messageTime, timestamp, signal);
 	}
 
 	private clipKeyword(): string {
@@ -162,14 +181,16 @@ export class WechatAgent {
 		text: string,
 		messageTime: Date,
 		timestamp: Date | undefined,
+		signal?: AbortSignal,
 	): Promise<string | null> {
 		const { wechat, transport } = this.ctx;
 		const mediaCtx = {
 			app: this.sink.app,
 			attachmentFolder: wechat.attachmentFolder,
 			embedStyle: this.sink.getImageEmbedStyle(),
-			sourcePath: "",
+			sourcePath: this.sink.getTargetNotePath?.(timestamp) ?? "",
 			transport,
+			signal,
 		};
 
 		const parts: string[] = [];
@@ -179,7 +200,11 @@ export class WechatAgent {
 
 		let mediaFailures = 0;
 		for (const item of items) {
+			if (signal?.aborted) return null;
 			if (item.type === MessageItemType.TEXT || item.type === undefined) {
+				continue;
+			}
+			if (!SUPPORTED_MEDIA_TYPES.has(item.type)) {
 				continue;
 			}
 			let skipMedia = false;
@@ -195,6 +220,7 @@ export class WechatAgent {
 				continue;
 			}
 			const saved = await handleMediaItem(item, messageTime, mediaCtx);
+			if (signal?.aborted) return null;
 			if (saved) {
 				parts.push(saved.embedLink.trim());
 			} else {
@@ -202,6 +228,7 @@ export class WechatAgent {
 			}
 		}
 
+		if (signal?.aborted) return null;
 		const content = parts.join("\n\n").trim();
 		if (!content) {
 			return mediaFailures > 0
@@ -225,7 +252,8 @@ export class WechatAgent {
 		url: string,
 		remainder: string,
 		timestamp: Date | undefined,
-	): Promise<string> {
+		signal?: AbortSignal,
+	): Promise<string | null> {
 		const { wechat, transport } = this.ctx;
 		try {
 			const clip = await clipWechatArticle(url, {
@@ -234,8 +262,11 @@ export class WechatAgent {
 				attachmentFolder: wechat.attachmentFolder,
 				localiseImages: wechat.localiseArticleImages,
 				transport,
+				signal,
 			});
-			const link = `[[${clip.file.basename}|${clip.title}]]`;
+			if (signal?.aborted) return null;
+			const safeAlias = sanitizeWikilinkAlias(clip.title) || clip.file.basename;
+			const link = `[[${clip.file.basename}|${safeAlias}]]`;
 			const memoContent = remainder ? `${remainder}\n\n${link}` : link;
 			const result = await this.sink.captureMemo(memoContent, { refresh: true, timestamp });
 			if (result) {
@@ -247,6 +278,9 @@ export class WechatAgent {
 				`Article saved as "${clip.title}", but the memo entry failed`,
 			);
 		} catch (err) {
+			if (signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
+				return null;
+			}
 			console.error("[wechat] clip article failed:", err);
 			const reason = err instanceof Error ? err.message : String(err);
 			return tr(`剪藏失败：${reason}`, `Clip failed: ${reason}`);

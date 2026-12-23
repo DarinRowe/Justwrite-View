@@ -122,20 +122,21 @@ export class PermanentDeleteModal extends Modal {
 
 		for (const option of this.options) {
 			const itemEl = this.listEl.createDiv({ cls: "memos-permanent-delete-item" });
-			itemEl.addEventListener("click", () => {
-				if (this.selectedPaths.has(option.file.path)) {
-					this.selectedPaths.delete(option.file.path);
-				} else {
-					this.selectedPaths.add(option.file.path);
-				}
-				this.renderList();
-			});
-
 			const checkboxEl = itemEl.createEl("input", {
 				type: "checkbox",
 				cls: "memos-permanent-delete-checkbox",
 			});
 			checkboxEl.checked = this.selectedPaths.has(option.file.path);
+			itemEl.addEventListener("click", () => {
+				if (this.selectedPaths.has(option.file.path)) {
+					this.selectedPaths.delete(option.file.path);
+					checkboxEl.checked = false;
+				} else {
+					this.selectedPaths.add(option.file.path);
+					checkboxEl.checked = true;
+				}
+				this.updateDeleteButton();
+			});
 			checkboxEl.addEventListener("click", (event) => {
 				event.stopPropagation();
 			});

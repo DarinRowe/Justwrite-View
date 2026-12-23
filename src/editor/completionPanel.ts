@@ -36,16 +36,18 @@ function getCaretMirror(document: Document) {
 
 export function measureTextareaCaretOffset(
 	textareaEl: HTMLTextAreaElement,
+	textareaRect?: DOMRect | { width: number; top: number },
 ): { left: number; top: number; lineHeight: number } {
 	const document = textareaEl.ownerDocument;
 	const { mirrorEl, beforeEl, caretEl, afterEl } = getCaretMirror(document);
 	const style = (document.defaultView ?? window).getComputedStyle(textareaEl);
-	const textareaRect = textareaEl.getBoundingClientRect();
+	const rect = textareaRect ?? textareaEl.getBoundingClientRect();
 	const cursor = textareaEl.selectionStart ?? textareaEl.value.length;
 	beforeEl.textContent = textareaEl.value.slice(0, cursor);
 	afterEl.textContent = textareaEl.value.slice(cursor) || ".";
 
-	mirrorEl.style.width = `${textareaRect.width}px`;
+	const mirrorWidth = textareaEl.clientWidth > 0 ? textareaEl.clientWidth : rect.width;
+	mirrorEl.style.width = `${mirrorWidth}px`;
 	mirrorEl.style.font = style.font;
 	mirrorEl.style.fontFamily = style.fontFamily;
 	mirrorEl.style.fontFeatureSettings = style.fontFeatureSettings;
@@ -85,7 +87,8 @@ function positionSuggestPanel(
 	horizontalPadding: number,
 	placement?: CompletionPanelPlacement,
 ): void {
-	const caretOffset = measureTextareaCaretOffset(textareaEl);
+	const textareaRect = textareaEl.getBoundingClientRect?.();
+	const caretOffset = measureTextareaCaretOffset(textareaEl, textareaRect);
 	const verticalGap = 8;
 	const availableWidth = Math.max(0, textareaEl.clientWidth - horizontalPadding * 2);
 	const panelWidth = availableWidth > 0 ? Math.min(width, availableWidth) : Math.min(width, textareaEl.clientWidth);
@@ -93,10 +96,11 @@ function positionSuggestPanel(
 	const nextLeft = Math.min(Math.max(caretOffset.left, 0), maxLeft);
 	const preferAbove = Boolean(placement?.preferAbove?.());
 	const boundsRect = placement?.getBounds?.() ?? null;
-	const textareaRect = textareaEl.getBoundingClientRect?.();
 	const spaceBelow = boundsRect && textareaRect ? boundsRect.bottom - (textareaRect.top + caretOffset.top + caretOffset.lineHeight) : 300;
 	const spaceAbove = boundsRect && textareaRect ? (textareaRect.top + caretOffset.top) - boundsRect.top : 0;
-	const openAbove = preferAbove || (spaceBelow < 200 && spaceAbove > spaceBelow);
+	const openAbove = boundsRect && textareaRect
+		? (preferAbove ? (spaceAbove >= 160 || spaceAbove > spaceBelow) : (spaceBelow < 200 && spaceAbove > spaceBelow))
+		: preferAbove;
 
 	panelEl.style.width = `${panelWidth}px`;
 	panelEl.style.left = `${nextLeft}px`;
@@ -138,7 +142,9 @@ export class CompletionPanel {
 	private rowKeys: string[] = [];
 	private selected = 0;
 	private composing = false;
+	private compositionEndedAt = 0;
 	private compositionCommit: { value: string; cursor: number | null } | null = null;
+	private touchInPanel = false;
 	private disposed = false;
 	private generation = 0;
 	private readonly listeners: (() => void)[] = [];
@@ -148,13 +154,35 @@ export class CompletionPanel {
 		private readonly sources: CompletionSource[],
 		private readonly placement?: CompletionPanelPlacement,
 	) {
+		for (const source of this.sources) {
+			const preventBlur = (event: MouseEvent) => {
+				event.preventDefault();
+			};
+			const onTouchStart = () => {
+				this.touchInPanel = true;
+			};
+			const onTouchEnd = () => {
+				this.touchInPanel = false;
+			};
+			source.panel.addEventListener("mousedown", preventBlur);
+			source.panel.addEventListener("touchstart", onTouchStart, { passive: true });
+			source.panel.addEventListener("touchend", onTouchEnd, { passive: true });
+			source.panel.addEventListener("touchcancel", onTouchEnd, { passive: true });
+			this.listeners.push(() => {
+				source.panel.removeEventListener("mousedown", preventBlur);
+				source.panel.removeEventListener("touchstart", onTouchStart);
+				source.panel.removeEventListener("touchend", onTouchEnd);
+				source.panel.removeEventListener("touchcancel", onTouchEnd);
+			});
+		}
 		this.listen("compositionstart", () => {
 			this.compositionCommit = null;
 			this.composing = true;
-			this.close();
+			this.close(false);
 		});
 		this.listen("compositionend", () => {
 			this.composing = false;
+			this.compositionEndedAt = Date.now();
 			this.refresh(true);
 			// Some IMEs emit a matching input immediately after committing.
 			this.compositionCommit = { value: input.value, cursor: input.selectionStart };
@@ -170,7 +198,12 @@ export class CompletionPanel {
 		this.listen("keyup", event => {
 			if (["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(event.key)) this.refresh();
 		});
-		this.listen("blur", () => this.close());
+		this.listen("blur", event => {
+			const related = event.relatedTarget;
+			if (this.touchInPanel) return;
+			if (related && this.active?.panel.contains?.(related as Node)) return;
+			this.close();
+		});
 		this.listen("keydown", event => this.onKey(event));
 	}
 
@@ -192,13 +225,14 @@ export class CompletionPanel {
 		return true;
 	}
 
-	private close(): void {
+	private close(resetSource = true): void {
 		this.generation++;
 		this.compositionCommit = null;
+		this.touchInPanel = false;
 		if (this.active) {
 			this.active.panel.empty();
 			this.active.panel.setAttr("hidden", "hidden");
-			this.active.reset?.();
+			if (resetSource) this.active.reset?.();
 		}
 		this.active = null;
 		this.selected = 0;
@@ -271,7 +305,8 @@ export class CompletionPanel {
 	}
 
 	private onKey(event: KeyboardEvent): void {
-		if (!this.active || this.composing || event.isComposing || event.defaultPrevented) return;
+		const isImeKey = this.composing || event.isComposing || event.key === "Process";
+		if (!this.active || isImeKey || event.defaultPrevented) return;
 		if (event.key === "Escape") {
 			event.preventDefault();
 			event.stopPropagation();
@@ -288,10 +323,11 @@ export class CompletionPanel {
 			this.selected = (this.selected + delta + this.options.length) % this.options.length;
 			rows[this.selected]?.classList.add("is-selected");
 			rows[this.selected]?.scrollIntoView({ block: "nearest" });
-		} else if ((event.key === "#" || (event.shiftKey && event.code === "Digit3")) && option.anchor) {
+		} else if (event.key === "#" && !event.ctrlKey && !event.metaKey && !event.altKey && option.anchor) {
 			event.preventDefault();
 			option.anchor();
-		} else if (event.key === "Enter" || event.key === "Tab") {
+		} else if ((event.key === "Enter" || event.key === "Tab") && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+			if (event.key === "Enter" && Date.now() - this.compositionEndedAt < 50) return;
 			event.preventDefault();
 			this.accept(option);
 		}

@@ -51,11 +51,15 @@ export class WechatQrLoginModal extends Modal {
 	private statusEl!: HTMLElement;
 	private canvas!: HTMLCanvasElement;
 	private verifyContainer!: HTMLElement;
+	private retryContainer!: HTMLElement;
 	private verifyInput!: HTMLInputElement;
 	private verifyBuilt = false;
+	private retryBuilt = false;
 	private verifyCode = "";
+	private pendingVerifyResolve: ((code: string | null) => void) | null = null;
 	private pollBase: string | undefined;
 	private finished = false;
+	private running = false;
 
 	constructor(
 		app: App,
@@ -78,6 +82,9 @@ export class WechatQrLoginModal extends Modal {
 		this.verifyContainer = this.contentEl.createDiv();
 		this.verifyContainer.hide();
 
+		this.retryContainer = this.contentEl.createDiv();
+		this.retryContainer.hide();
+
 		const hint = this.contentEl.createEl("p", { cls: "memos-qr-login-hint" });
 		hint.addClass("mod-muted");
 		hint.setText(
@@ -92,41 +99,65 @@ export class WechatQrLoginModal extends Modal {
 
 	onClose(): void {
 		this.abort.abort();
+		this.resolvePendingVerify(null);
 	}
 
 	private setStatus(text: string): void {
 		this.statusEl.setText(text);
 	}
 
-	private async run(): Promise<void> {
-		try {
-			while (!this.abort.signal.aborted && !this.finished) {
-				await this.oneRound();
-				if (!this.finished && !this.abort.signal.aborted) {
-					// 二维码过期或获取失败后，稍候重新申请
-					await sleep(2_000, this.abort.signal);
-				}
-			}
-		} catch (err) {
-		if (!this.abort.signal.aborted) {
-			console.error("[wechat] qr login failed:", err);
-			const detail = err instanceof Error ? err.message : String(err);
-			this.setStatus(
-				tr(`登录过程出错：${detail}`, `Login error: ${detail}`),
-			);
+	private showRetryButton(): void {
+		if (!this.retryBuilt) {
+			this.retryBuilt = true;
+			new Setting(this.retryContainer).addButton((button) => {
+				button.setButtonText(tr("重试", "Retry"));
+				button.setCta();
+				button.onClick(() => {
+					this.retryContainer.hide();
+					void this.run();
+				});
+			});
 		}
-	}
+		this.retryContainer.show();
 	}
 
-	/** 一轮：申请二维码并轮询到过期/成功为止。 */
-	private async oneRound(): Promise<void> {
+	private async run(): Promise<void> {
+		if (this.running || this.finished || this.abort.signal.aborted) return;
+		this.running = true;
+		this.retryContainer.hide();
+		try {
+			while (!this.abort.signal.aborted && !this.finished) {
+				const outcome = await this.oneRound();
+				if (outcome === "stop" || this.finished || this.abort.signal.aborted) {
+					break;
+				}
+				// 二维码过期后，稍候重新申请
+				await sleep(2_000, this.abort.signal);
+			}
+		} catch (err) {
+			if (!this.abort.signal.aborted) {
+				console.error("[wechat] qr login failed:", err);
+				const detail = err instanceof Error ? err.message : String(err);
+				this.setStatus(
+					tr(`登录过程出错：${detail}`, `Login error: ${detail}`),
+				);
+				this.showRetryButton();
+			}
+		} finally {
+			this.running = false;
+		}
+	}
+
+	/** 一轮：申请二维码并轮询到过期/成功/阻断为止。 */
+	private async oneRound(): Promise<"refresh" | "stop"> {
 		this.setStatus(tr("正在获取二维码…", "Fetching QR code…"));
 		const qr = await fetchBotQrcode(
 			this.clientVersion,
 			this.existingToken ? [this.existingToken] : [],
+			this.abort.signal,
 		);
 		if (this.abort.signal.aborted) {
-			return;
+			return "stop";
 		}
 		drawQrToCanvas(this.canvas, qr.qrcode_img_content);
 		this.setStatus(tr("请使用微信扫一扫", "Scan with WeChat"));
@@ -134,52 +165,100 @@ export class WechatQrLoginModal extends Modal {
 		this.verifyCode = "";
 		this.verifyContainer.hide();
 
+		let fastRetries = 0;
 		while (!this.abort.signal.aborted && !this.finished) {
+			const startedAt = Date.now();
+			const codeToSend = this.verifyCode || undefined;
+			this.verifyCode = "";
 			const resp = await pollQrcodeStatus(this.clientVersion, qr.qrcode, {
 				baseUrl: this.pollBase,
-				verifyCode: this.verifyCode || undefined,
+				verifyCode: codeToSend,
 				signal: this.abort.signal,
 			});
+			const elapsed = Date.now() - startedAt;
 
 			switch (resp.status) {
 				case "wait":
-					break;
 				case "scaned":
-					this.setStatus(tr("已扫码，请在手机上确认", "Scanned, confirm on your phone"));
+					if (resp.status === "scaned") {
+						this.setStatus(tr("已扫码，请在手机上确认", "Scanned, confirm on your phone"));
+					}
+					if (elapsed < 1_000) {
+						fastRetries = Math.min(fastRetries + 1, 4);
+						const delay = Math.min(10_000, 1_000 * (2 ** (fastRetries - 1)));
+						await sleep(delay, this.abort.signal);
+					} else {
+						fastRetries = 0;
+					}
 					break;
 				case "scaned_but_redirect":
+					fastRetries = 0;
 					if (resp.redirect_host) {
 						this.pollBase = `https://${resp.redirect_host}`;
 					}
 					break;
-				case "need_verifycode":
-					this.showVerifyInput();
+				case "need_verifycode": {
+					fastRetries = 0;
+					const submitted = await this.waitForVerifyCode();
+					if (!submitted || this.abort.signal.aborted) {
+						return "stop";
+					}
+					this.verifyCode = submitted;
 					break;
+				}
 				case "verify_code_blocked":
 					this.verifyCode = "";
 					this.verifyContainer.hide();
 					this.setStatus(
 						tr("验证码尝试过于频繁，请稍后重新扫码", "Too many verify attempts, rescan later"),
 					);
-					break;
+					this.showRetryButton();
+					return "stop";
 				case "expired":
 					this.setStatus(tr("二维码已过期，正在刷新…", "QR code expired, refreshing…"));
-					return;
+					return "refresh";
 				case "confirmed":
 				case "binded_redirect": {
 					const token = (resp.bot_token ?? this.existingToken).trim();
 					if (!token) {
 						this.setStatus(tr("登录失败：未获取到凭证", "Login failed: no token returned"));
-						return;
+						this.showRetryButton();
+						return "stop";
 					}
 					this.finished = true;
 					this.setStatus(tr("登录成功", "Logged in"));
 					void this.onSuccess({ botToken: token, baseUrl: (resp.baseurl ?? "").trim() });
 					this.close();
-					return;
+					return "stop";
 				}
+				default:
+					await sleep(2_000, this.abort.signal);
+					break;
 			}
 		}
+		return "stop";
+	}
+
+	private waitForVerifyCode(): Promise<string | null> {
+		this.showVerifyInput();
+		return new Promise<string | null>((resolve) => {
+			if (this.abort.signal.aborted) {
+				resolve(null);
+				return;
+			}
+			const onAbort = () => this.resolvePendingVerify(null);
+			this.abort.signal.addEventListener("abort", onAbort, { once: true });
+			this.pendingVerifyResolve = (code) => {
+				this.abort.signal.removeEventListener("abort", onAbort);
+				this.pendingVerifyResolve = null;
+				resolve(code);
+			};
+		});
+	}
+
+	private resolvePendingVerify(code: string | null): void {
+		const resolve = this.pendingVerifyResolve;
+		if (resolve) resolve(code);
 	}
 
 	private showVerifyInput(): void {
@@ -189,12 +268,19 @@ export class WechatQrLoginModal extends Modal {
 				.setName(tr("验证码", "Verify code"))
 				.addText((text) => {
 					this.verifyInput = text.inputEl;
+					this.verifyInput.addEventListener("keydown", (event) => {
+						if (event.key === "Enter") {
+							event.preventDefault();
+							this.submitVerifyCode();
+						}
+					});
 				})
 				.addButton((button) => {
 					button.setButtonText(tr("提交", "Submit"));
 					button.onClick(() => this.submitVerifyCode());
 				});
 		}
+		this.verifyInput.value = "";
 		this.setStatus(tr("需要验证码，请输入后提交", "Verify code required"));
 		this.verifyContainer.show();
 		this.verifyInput?.focus();
@@ -205,8 +291,8 @@ export class WechatQrLoginModal extends Modal {
 		if (!code) {
 			return;
 		}
-		this.verifyCode = code;
 		this.verifyContainer.hide();
 		this.setStatus(tr("正在验证…", "Verifying…"));
+		this.resolvePendingVerify(code);
 	}
 }

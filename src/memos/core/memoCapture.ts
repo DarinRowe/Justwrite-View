@@ -56,7 +56,21 @@ export function insertCapturedMemo(raw: string, payload: string, section: Captur
 				found = true;
 				break;
 			}
-			if (!found) block = name + "\n\n" + payload;
+			if (!found) {
+				block = name + "\n\n" + payload;
+				if (body.trim()) {
+					const insertedLevel = /^(#{1,6})\s/.exec(name)?.[1]?.length ?? 2;
+					const firstHeading = documentHeadings(body).next().value;
+					const safeAtTop =
+						firstHeading !== undefined &&
+						body.slice(0, firstHeading.offset).trim() === "" &&
+						firstHeading.level > 0 &&
+						firstHeading.level <= insertedLevel;
+					if (!safeAtTop) {
+						at = body.length;
+					}
+				}
+			}
 		}
 	} else {
 		const key = yearlyHeadingDay(section.heading);
@@ -81,7 +95,12 @@ export function insertCapturedMemo(raw: string, payload: string, section: Captur
 	}
 	const before = raw.slice(0, prefix + at);
 	const after = raw.slice(prefix + at);
-	const leading = before && !before.endsWith("\n") ? eol : "";
+	const appendingNewSection = at > 0 && !after && block !== payload;
+	const leading = before
+		? appendingNewSection
+			? (before.endsWith("\n\n") || before.endsWith("\r\n\r\n") ? "" : before.endsWith("\n") ? eol : eol + eol)
+			: (!before.endsWith("\n") ? eol : "")
+		: "";
 	const trailing = after ? (after.startsWith(eol) ? eol : eol + eol) : (section.mode === "yearly" || raw.endsWith("\n") ? eol : "");
 	return before + leading + block.replace(/\n/g, eol) + trailing + after;
 }

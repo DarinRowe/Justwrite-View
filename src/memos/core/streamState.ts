@@ -110,6 +110,7 @@ function entriesEqual(left: MemoEntry, right: MemoEntry): boolean {
 		left.id === right.id &&
 		left.kind === right.kind &&
 		left.sourcePath === right.sourcePath &&
+		left.sourceSection === right.sourceSection &&
 		left.sourceBasename === right.sourceBasename &&
 		left.dayKey === right.dayKey &&
 		left.createdLabel === right.createdLabel &&
@@ -141,23 +142,33 @@ export class StreamState {
 	readonly collapsedTagPaths = new Set<string>();
 
 	private cachedFiltered: MemoEntry[] | null = null;
+	private cachedFilteredDayKey: string | null = null;
 	private cachedStatusCounts: Record<MemosStatusFilter, number> | null = null;
 	private cachedSummary: StreamSummaryStats | null = null;
-	private cachedViewFilterCounts: ViewFilterCounts | null = null;
+	private cachedViewFilterCounts: { dayKey: string; value: ViewFilterCounts } | null = null;
 	private cachedTagTree: { status: MemosStatusFilter; nodes: TagTreeNode[] } | null = null;
 	private cachedSuggestionTags: string[] | null = null;
-	private cachedHeatmap: StreamHeatmapProjection | null = null;
+	private cachedHeatmap: { dayKey: string; value: StreamHeatmapProjection } | null = null;
 
 	constructor(public readonly pageSize = 50) {
 		this.visibleCount = pageSize;
 	}
 
+	private currentLocalDayKey(now = new Date()): string {
+		const year = now.getFullYear();
+		const month = String(now.getMonth() + 1).padStart(2, "0");
+		const day = String(now.getDate()).padStart(2, "0");
+		return `${year}-${month}-${day}`;
+	}
+
 	private invalidateQueryCache(): void {
 		this.cachedFiltered = null;
+		this.cachedFilteredDayKey = null;
 	}
 
 	private invalidateSnapshotCaches(): void {
 		this.cachedFiltered = null;
+		this.cachedFilteredDayKey = null;
 		this.cachedStatusCounts = null;
 		this.cachedSummary = null;
 		this.cachedViewFilterCounts = null;
@@ -356,7 +367,9 @@ export class StreamState {
 	}
 
 	getFilteredEntries(): MemoEntry[] {
-		if (!this.cachedFiltered) {
+		const needsDayKey = this.viewFilter === "today" || this.viewFilter === "week";
+		const todayKey = needsDayKey ? this.currentLocalDayKey() : null;
+		if (!this.cachedFiltered || (needsDayKey && this.cachedFilteredDayKey !== todayKey)) {
 			this.cachedFiltered = filterMemos(
 				this.entries,
 				this.searchTerm,
@@ -366,6 +379,7 @@ export class StreamState {
 				this.statusFilter,
 				this.viewFilter,
 			);
+			this.cachedFilteredDayKey = todayKey;
 		}
 		return this.cachedFiltered;
 	}
@@ -408,10 +422,11 @@ export class StreamState {
 	}
 
 	getViewFilterCounts(now?: Date): ViewFilterCounts {
-		if (!this.cachedViewFilterCounts) {
-			this.cachedViewFilterCounts = computeViewFilterCounts(this.entries, now);
+		const dayKey = this.currentLocalDayKey(now);
+		if (!this.cachedViewFilterCounts || this.cachedViewFilterCounts.dayKey !== dayKey) {
+			this.cachedViewFilterCounts = { dayKey, value: computeViewFilterCounts(this.entries, now) };
 		}
-		return this.cachedViewFilterCounts;
+		return this.cachedViewFilterCounts.value;
 	}
 
 	getScopedEntries(): MemoEntry[] {
@@ -456,10 +471,11 @@ export class StreamState {
 	}
 
 	getHeatmap(): StreamHeatmapProjection {
-		if (!this.cachedHeatmap) {
-			this.cachedHeatmap = buildMemoHeatmap(this.entries);
+		const dayKey = this.currentLocalDayKey();
+		if (!this.cachedHeatmap || this.cachedHeatmap.dayKey !== dayKey) {
+			this.cachedHeatmap = { dayKey, value: buildMemoHeatmap(this.entries) };
 		}
-		return this.cachedHeatmap;
+		return this.cachedHeatmap.value;
 	}
 
 	getActiveFilterChips(): ActiveFilterChip[] {

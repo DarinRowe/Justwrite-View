@@ -39,7 +39,13 @@ export interface MemoBlockRange {
 	line: number;
 }
 
-export function parseDailyNoteToMemos(file: TFile, content: string, timestampFormat: string, readHeading?: string): MemoEntry[] {
+export function parseDailyNoteToMemos(
+	file: TFile,
+	content: string,
+	timestampFormat: string,
+	readHeading?: string,
+	explicitDayKey?: string | null,
+): MemoEntry[] {
 	const { body } = splitFrontmatter(content);
 	const normalizedBody = normalizeMemoBody(body);
 	if (!normalizedBody) return [];
@@ -47,7 +53,7 @@ export function parseDailyNoteToMemos(file: TFile, content: string, timestampFor
 	const sourceSection = heading ? (heading.startsWith("#") ? heading : "## " + heading) : undefined;
 	const section = sourceSection ? findHeadingSection(normalizedBody, sourceSection) : null;
 	if (sourceSection && !section) return [];
-	const fileDayTimestamp = getFileDayTimestamp(file);
+	const fileDayTimestamp = getFileDayTimestamp(file, explicitDayKey);
 	const dayKey = formatDayKey(fileDayTimestamp);
 	const bodyLineOffset = getBodyLineOffset(content);
 	const memos: MemoEntry[] = [];
@@ -119,15 +125,36 @@ export function* documentHeadings(body: string, configured?: ReadonlySet<string>
 export const BLOCK_ID_TRAILING_RE = /\s\^([A-Za-z0-9_-]+)\s*$/;
 export const BLOCK_ID_INLINE_RE = /\s\^([A-Za-z0-9_-]+)[ \t]*(?=\r?\n|$)/g;
 
+/** Find the end index of valid YAML frontmatter (strict `---` line delimiters, optional UTF-8 BOM). */
+function findFrontmatterEnd(content: string): number {
+	const start = content.charCodeAt(0) === 0xfeff ? 1 : 0;
+	if (!content.startsWith("---", start)) return -1;
+	let pos = start + 3;
+	while (pos < content.length && (content[pos] === " " || content[pos] === "\t")) pos++;
+	if (content[pos] === "\r") pos++;
+	if (content[pos] !== "\n") return -1;
+	pos++;
+	while (pos <= content.length) {
+		const nl = content.indexOf("\n", pos);
+		const lineEnd = nl < 0 ? content.length : nl;
+		const trimmedEnd = lineEnd > pos && content[lineEnd - 1] === "\r" ? lineEnd - 1 : lineEnd;
+		if (content.startsWith("---", pos)) {
+			let after = pos + 3;
+			while (after < trimmedEnd && (content[after] === " " || content[after] === "\t")) after++;
+			if (after === trimmedEnd) return trimmedEnd;
+		}
+		if (nl < 0) break;
+		pos = nl + 1;
+	}
+	return -1;
+}
+
 export function getFrontmatterBodyOffset(content: string): number {
-	if (!content.startsWith("---")) {
-		return 0;
+	const end = findFrontmatterEnd(content);
+	if (end < 0) {
+		return content.charCodeAt(0) === 0xfeff ? 1 : 0;
 	}
-	const frontmatterEnd = content.indexOf("\n---", 3);
-	if (frontmatterEnd === -1) {
-		return 0;
-	}
-	let bodyStart = frontmatterEnd + 4;
+	let bodyStart = end;
 	while (bodyStart < content.length && (content[bodyStart] === " " || content[bodyStart] === "\t" || content[bodyStart] === "\r" || content[bodyStart] === "\n")) {
 		bodyStart += 1;
 	}
@@ -135,19 +162,14 @@ export function getFrontmatterBodyOffset(content: string): number {
 }
 
 export function splitFrontmatter(content: string): { frontmatter: string; body: string } {
-	if (!content.startsWith("---")) {
+	const end = findFrontmatterEnd(content);
+	if (end < 0) {
 		return { frontmatter: "", body: content };
 	}
 
-	const frontmatterEnd = content.indexOf("\n---", 3);
-	if (frontmatterEnd === -1) {
-		return { frontmatter: "", body: content };
-	}
-
-	const bodyStart = frontmatterEnd + 4;
 	return {
-		frontmatter: content.slice(0, bodyStart).trimEnd(),
-		body: content.slice(bodyStart).replace(/^(?:[ \t]*\r?\n)+/, ""),
+		frontmatter: content.slice(0, end).trimEnd(),
+		body: content.slice(end).replace(/^(?:[ \t]*\r?\n)+/, ""),
 	};
 }
 
@@ -407,11 +429,27 @@ function buildStatusMarkers(status: Partial<MemoStatusState>): string[] {
 	return markers;
 }
 
-function getFileDayTimestamp(file: TFile): number {
+function parseIsoDayTimestamp(dayKey: string): number | null {
+	const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dayKey);
+	if (!match) return null;
+	const year = Number(match[1]);
+	const month = Number(match[2]);
+	const day = Number(match[3]);
+	if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+	const date = new Date(year, month - 1, day);
+	if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null;
+	return date.getTime();
+}
+
+function getFileDayTimestamp(file: TFile, explicitDayKey?: string | null): number {
+	if (explicitDayKey) {
+		const explicit = parseIsoDayTimestamp(explicitDayKey);
+		if (explicit !== null) return explicit;
+	}
 	const dateMatch = file.basename.match(DATE_IN_FILE_NAME);
 	if (dateMatch) {
-		const [, year, month, day] = dateMatch;
-		return new Date(`${year}-${month}-${day}T00:00:00`).getTime();
+		const parsed = parseIsoDayTimestamp(dateMatch[0]);
+		if (parsed !== null) return parsed;
 	}
 
 	return file.stat.mtime;
@@ -440,20 +478,21 @@ function formatDayKey(timestamp: number): string {
 }
 
 export function getBodyLineOffset(content: string): number {
-	const normalizedContent = content.replace(/\r\n/g, "\n");
-	let bodyStart = 0;
-
-	if (normalizedContent.startsWith("---")) {
-		const frontmatterEnd = normalizedContent.indexOf("\n---", 3);
-		if (frontmatterEnd !== -1) {
-			bodyStart = frontmatterEnd + 4;
+	const fmEnd = findFrontmatterEnd(content);
+	let pos = fmEnd >= 0 ? fmEnd : (content.charCodeAt(0) === 0xfeff ? 1 : 0);
+	while (pos < content.length) {
+		const code = content.charCodeAt(pos);
+		if (code === 32 || code === 9 || code === 13 || code === 10 || code === 0xfeff) {
+			pos++;
+		} else {
+			break;
 		}
 	}
-
-	const bodyWithLeadingWhitespace = normalizedContent.slice(bodyStart);
-	const trimmedBody = bodyWithLeadingWhitespace.trimStart();
-	const removedPrefixLength = bodyWithLeadingWhitespace.length - trimmedBody.length;
-	return countNewlines(normalizedContent.slice(0, bodyStart + removedPrefixLength));
+	let lines = 0;
+	for (let i = 0; i < pos; i++) {
+		if (content.charCodeAt(i) === 10) lines++;
+	}
+	return lines;
 }
 
 // A vault typically uses one format. Bound reuse to the most recently requested pattern.
@@ -464,11 +503,29 @@ function createTimestampPattern(timestampFormat: string): RegExp {
 	const normalizedFormat = timestampFormat || "HH:mm";
 	if (lastTimeFormat === normalizedFormat) return lastTimePattern;
 	const escaped = normalizedFormat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-	const pattern = escaped
-		.replace(/HH/g, "(?<HH>\\d{1,2})")
-		.replace(/mm/g, "(?<mm>\\d{2})")
-		.replace(/ss/g, "(?<ss>\\d{2})");
-	lastTimePattern = new RegExp(`^${pattern}(?:\\s+(?<content>.*))?$`);
+	let seenHH = false;
+	let seenMM = false;
+	let seenSS = false;
+	const pattern = escaped.replace(/HH|mm|ss/g, (token) => {
+		if (token === "HH") {
+			if (seenHH) return "\\d{1,2}";
+			seenHH = true;
+			return "(?<HH>\\d{1,2})";
+		}
+		if (token === "mm") {
+			if (seenMM) return "\\d{2}";
+			seenMM = true;
+			return "(?<mm>\\d{2})";
+		}
+		if (seenSS) return "\\d{2}";
+		seenSS = true;
+		return "(?<ss>\\d{2})";
+	});
+	try {
+		lastTimePattern = new RegExp(`^${pattern}(?:\\s+(?<content>.*))?$`);
+	} catch {
+		lastTimePattern = /^(?<HH>\d{1,2}):(?<mm>\d{2})(?:\s+(?<content>.*))?$/;
+	}
 	lastTimeFormat = normalizedFormat;
 	return lastTimePattern;
 }
@@ -517,14 +574,6 @@ function trimEmptyLines(lines: string[]): string[] {
 	}
 
 	return start === 0 && end === lines.length ? lines : lines.slice(start, end);
-}
-
-function countNewlines(value: string): number {
-	if (!value) {
-		return 0;
-	}
-
-	return value.split("\n").length - 1;
 }
 
 type Section = { headingEnd: number; end: number };

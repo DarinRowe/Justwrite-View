@@ -1,4 +1,4 @@
-import type { App, HoverParent } from "obsidian";
+import { Keymap, type App, type HoverParent } from "obsidian";
 import { VIEW_TYPE_MEMOS } from "../../types";
 
 /**
@@ -47,10 +47,11 @@ export function bindRenderedInternalLinks(
 
 		event.preventDefault();
 		event.stopPropagation();
+		const newLeaf = typeof Keymap?.isModEvent === "function" ? Keymap.isModEvent(event) : false;
 		void app.workspace.openLinkText(
 			linkEl.getAttribute("data-href") ?? linkEl.getAttribute("href") ?? "",
 			sourcePath,
-			false,
+			newLeaf,
 		);
 	});
 }

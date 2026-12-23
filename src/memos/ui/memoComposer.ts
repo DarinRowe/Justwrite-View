@@ -26,6 +26,7 @@ export interface MemoComposerHost {
 	saveJournal: (concept: JournalConcept, content: string, day?: string) => Promise<boolean>;
 	openJournal: (day?: string) => Promise<void>;
 	getJournalToday: () => Date;
+	isVoiceBusy?: () => boolean;
 	afterSave: () => Promise<void>;
 	scheduleTimeout: (callback: () => void, delay: number) => void;
 }
@@ -45,6 +46,7 @@ export class MemoComposer {
 		: [];
 	private mountedEditor: MountedMemoEditor | null = null;
 	private rootEl: HTMLElement | null = null;
+	private lastSyncedHasDraft: boolean | null = null;
 
 	constructor(private readonly host: MemoComposerHost) {}
 
@@ -120,6 +122,7 @@ export class MemoComposer {
 			cls: `memos-composer${isJournalMode ? " is-journal-composer" : ""}`,
 		});
 		this.rootEl = composerEl;
+		this.lastSyncedHasDraft = null;
 
 		const composerPlaceholder = isJournalMode
 			? this.getJournalPlaceholder(this.getActiveJournalConcept())
@@ -183,6 +186,9 @@ export class MemoComposer {
 			setPreview: (preview) => {
 				this.isPreview = preview;
 			},
+			onBeforeInsert: () => {
+				this.setCollapsed(false);
+			},
 			onAfterFullscreenSave: () => {
 				this.setCollapsed(false);
 			},
@@ -228,10 +234,14 @@ export class MemoComposer {
 				return;
 			}
 			this.host.scheduleTimeout(() => {
-				if (this.value.trim() || this.isPreview) {
+				if (this.value.trim() || this.isPreview || this.host.isVoiceBusy?.()) {
 					return;
 				}
-				if (composerEl.contains(document.activeElement)) {
+				const ownerDoc = composerEl.ownerDocument ?? document;
+				if (composerEl.contains(ownerDoc.activeElement)) {
+					return;
+				}
+				if (ownerDoc.body?.querySelector?.(".menu, .modal-container")) {
 					return;
 				}
 				this.setCollapsed(true);
@@ -363,34 +373,41 @@ export class MemoComposer {
 		if (!root) return;
 		const trimmed = this.value.trim();
 		const hasDraft = Boolean(trimmed);
-		root.toggleClass("has-draft", hasDraft);
+		const draftChanged = hasDraft !== this.lastSyncedHasDraft;
+		if (draftChanged) {
+			this.lastSyncedHasDraft = hasDraft;
+			root.toggleClass("has-draft", hasDraft);
 
-		const clearFooterBtn = root.querySelector<HTMLButtonElement>(".memos-composer-clear");
-		if (clearFooterBtn) {
-			clearFooterBtn.hidden = !hasDraft;
-		}
-		const clearCollapsedBtn = root.querySelector<HTMLButtonElement>(".memos-composer-collapsed-clear");
-		if (clearCollapsedBtn) {
-			clearCollapsedBtn.hidden = !hasDraft;
-		}
-
-		const collapsedBarEl = root.querySelector<HTMLElement>(".memos-composer-collapsed-bar");
-		const collapsedTextEl = root.querySelector<HTMLElement>(".memos-composer-collapsed-text");
-		const collapsedIconEl = root.querySelector<HTMLElement>(".memos-composer-collapsed-icon");
-		if (collapsedTextEl) {
-			if (hasDraft) {
-				const snippet = trimmed
-					.split("\n")
-					.map((line) => line.replace(/^>\s*(?:\[![^\]]+\]\s*)?/, "").trim())
-					.find((line) => Boolean(line) && !/^<!--.*-->$/.test(line)) ?? trimmed.slice(0, 40);
-				collapsedTextEl.textContent = t("view.draftPrefix", snippet);
-			} else {
-				const placeholder = collapsedBarEl?.dataset.placeholder ?? t("view.composerPlaceholder");
-				collapsedTextEl.textContent = placeholder;
+			const clearFooterBtn = root.querySelector<HTMLButtonElement>(".memos-composer-clear");
+			if (clearFooterBtn) {
+				clearFooterBtn.hidden = !hasDraft;
+			}
+			const clearCollapsedBtn = root.querySelector<HTMLButtonElement>(".memos-composer-collapsed-clear");
+			if (clearCollapsedBtn) {
+				clearCollapsedBtn.hidden = !hasDraft;
+			}
+			const collapsedIconEl = root.querySelector<HTMLElement>(".memos-composer-collapsed-icon");
+			if (collapsedIconEl) {
+				setIcon(collapsedIconEl, hasDraft ? "file-text" : "plus");
 			}
 		}
-		if (collapsedIconEl) {
-			setIcon(collapsedIconEl, hasDraft ? "file-text" : "plus");
+
+		// Update collapsed snippet when draft state flips or when the collapsed bar is visible.
+		if (draftChanged || !this.isExpanded) {
+			const collapsedBarEl = root.querySelector<HTMLElement>(".memos-composer-collapsed-bar");
+			const collapsedTextEl = root.querySelector<HTMLElement>(".memos-composer-collapsed-text");
+			if (collapsedTextEl) {
+				if (hasDraft) {
+					const snippet = trimmed
+						.split("\n")
+						.map((line) => line.replace(/^>\s*(?:\[![^\]]+\]\s*)?/, "").trim())
+						.find((line) => Boolean(line) && !/^<!--.*-->$/.test(line)) ?? trimmed.slice(0, 40);
+					collapsedTextEl.textContent = t("view.draftPrefix", snippet);
+				} else {
+					const placeholder = collapsedBarEl?.dataset.placeholder ?? t("view.composerPlaceholder");
+					collapsedTextEl.textContent = placeholder;
+				}
+			}
 		}
 	}
 

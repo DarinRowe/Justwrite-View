@@ -283,9 +283,10 @@ test('MemoStream handles batched Load More, in-place replaceVisibleCard, and lon
   content.emit('focusin');
   assert.equal(content.hasClass('is-preview'), false);
 
-  // In-place replacement swaps only memos[0] without touching memos[1]
+  // Compact IM timeline shows newest tail (memos[1], memos[2]); in-place replacement swaps memos[1] without touching memos[2]
   const secondCardBefore = bodyEl.querySelectorAll('.memos-card')[1];
-  assert.equal(stream.replaceVisibleCard(memos[0]), true);
+  assert.equal(stream.replaceVisibleCard(memos[0]), false);
+  assert.equal(stream.replaceVisibleCard(memos[1]), true);
   assert.equal(bodyEl.querySelectorAll('.memos-card')[1], secondCardBefore);
   assert.equal(secondCardBefore.isConnected, true);
 

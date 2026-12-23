@@ -47,6 +47,7 @@ export default class MemosViewPlugin extends Plugin {
 		const startingUp = !this.app.workspace.layoutReady;
 		await this.loadSettings();
 		await this.entryStore.loadDailyNotesConfig();
+		if (this.unloading) return;
 
 		this.registerView(VIEW_TYPE_MEMOS, (leaf) => new MemosView(leaf, this));
 		this.registerView(VIEW_TYPE_MEMOS_SIDEBAR, (leaf) => new MemosSidebarView(leaf, this));
@@ -124,7 +125,10 @@ export default class MemosViewPlugin extends Plugin {
 			}),
 		);
 
-		this.registerEvent(this.app.vault.on("create", (file) => this.handleVaultChange(file)));
+		this.app.workspace.onLayoutReady(() => {
+			if (this.unloading) return;
+			this.registerEvent(this.app.vault.on("create", (file) => this.handleVaultChange(file)));
+		});
 		this.registerEvent(this.app.vault.on("modify", (file) => this.handleVaultChange(file)));
 		this.registerEvent(this.app.vault.on("delete", (file) => this.handleVaultChange(file)));
 		this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.handleVaultChange(file, oldPath)));

@@ -59,10 +59,31 @@ export function toggleWrapText(
 	suffix: string,
 ): TextEditResult {
 	const selectedText = value.slice(start, end);
-	const before = value.slice(Math.max(0, start - prefix.length), start);
-	const after = value.slice(end, end + suffix.length);
+	const beforeSel = value.slice(0, start);
+	const afterSel = value.slice(end);
+	let wrappedBefore = Boolean(selectedText) && beforeSel.endsWith(prefix);
+	let wrappedAfter = Boolean(selectedText) && afterSel.startsWith(suffix);
+	let wrappedInside =
+		selectedText.length >= prefix.length + suffix.length &&
+		selectedText.startsWith(prefix) &&
+		selectedText.endsWith(suffix);
 
-	if (selectedText && before === prefix && after === suffix) {
+	if (prefix === "*") {
+		if (wrappedBefore && beforeSel.slice(0, -prefix.length).endsWith("*")) wrappedBefore = false;
+		if (wrappedInside && selectedText.slice(prefix.length).startsWith("*")) wrappedInside = false;
+	}
+	if (prefix === "$") {
+		if (wrappedBefore && beforeSel.slice(0, -prefix.length).endsWith("$")) wrappedBefore = false;
+		if (wrappedInside && selectedText.slice(prefix.length).startsWith("$")) wrappedInside = false;
+	}
+	if (suffix === "*" && wrappedAfter && afterSel.length > suffix.length && afterSel.charAt(suffix.length) === "*") {
+		wrappedAfter = false;
+	}
+	if (suffix === "$" && wrappedAfter && afterSel.length > suffix.length && afterSel.charAt(suffix.length) === "$") {
+		wrappedAfter = false;
+	}
+
+	if (wrappedBefore && wrappedAfter) {
 		const nextStart = start - prefix.length;
 		return {
 			insertStart: nextStart,
@@ -73,7 +94,7 @@ export function toggleWrapText(
 		};
 	}
 
-	if (selectedText.length >= prefix.length + suffix.length && selectedText.startsWith(prefix) && selectedText.endsWith(suffix)) {
+	if (wrappedInside) {
 		const unwrapped = selectedText.slice(prefix.length, selectedText.length - suffix.length);
 		return {
 			insertStart: start,
@@ -95,22 +116,40 @@ export function toggleWrapText(
 	};
 }
 
-/** Strip outer inline Markdown formatting markers from the selected span, or return null if unchanged. */
+/** Strip outer inline Markdown formatting markers from the selected span (inside or flanking), or return null if unchanged. */
 export function clearWrapFormatting(value: string, start: number, end: number): TextEditResult | null {
 	if (start === end) return null;
-	const selectedText = value.slice(start, end);
-	let cleaned = selectedText;
-	for (const mark of CLEARABLE_MARKERS) {
-		const escaped = mark.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-		cleaned = cleaned.replace(new RegExp(`^${escaped}([\\s\\S]*?)${escaped}$`), "$1");
+	let insertStart = start;
+	let insertEnd = end;
+	let cleaned = value.slice(start, end);
+	let changed = true;
+	while (changed) {
+		changed = false;
+		for (const mark of CLEARABLE_MARKERS) {
+			if (
+				insertStart >= mark.length &&
+				value.slice(insertStart - mark.length, insertStart) === mark &&
+				value.slice(insertEnd, insertEnd + mark.length) === mark
+			) {
+				insertStart -= mark.length;
+				insertEnd += mark.length;
+				changed = true;
+				break;
+			}
+			if (cleaned.length >= mark.length * 2 && cleaned.startsWith(mark) && cleaned.endsWith(mark)) {
+				cleaned = cleaned.slice(mark.length, cleaned.length - mark.length);
+				changed = true;
+				break;
+			}
+		}
 	}
-	if (cleaned === selectedText) return null;
+	if (insertStart === start && insertEnd === end && cleaned === value.slice(start, end)) return null;
 	return {
-		insertStart: start,
-		insertEnd: end,
+		insertStart,
+		insertEnd,
 		replacement: cleaned,
-		nextStart: start,
-		nextEnd: start + cleaned.length,
+		nextStart: insertStart,
+		nextEnd: insertStart + cleaned.length,
 	};
 }
 
@@ -121,7 +160,7 @@ export function toggleLinePrefixText(
 	end: number,
 	prefix: string,
 ): TextEditResult {
-	const lineStart = value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+	const lineStart = start === 0 ? 0 : value.lastIndexOf("\n", start - 1) + 1;
 	const lineEndIndex = value.indexOf("\n", end);
 	const lineEnd = lineEndIndex === -1 ? value.length : lineEndIndex;
 	const lines = value.slice(lineStart, lineEnd).split("\n");
@@ -148,7 +187,7 @@ export function toggleLinePrefixText(
 
 /** Toggle ordered list numbering (`1. `, `2. `, ...) across every line touched by `[start, end]`. */
 export function toggleOrderedListText(value: string, start: number, end: number): TextEditResult {
-	const lineStart = value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+	const lineStart = start === 0 ? 0 : value.lastIndexOf("\n", start - 1) + 1;
 	const lineEndIndex = value.indexOf("\n", end);
 	const lineEnd = lineEndIndex === -1 ? value.length : lineEndIndex;
 	const lines = value.slice(lineStart, lineEnd).split("\n");
@@ -172,4 +211,43 @@ export function applyTextEdit(value: string, edit: TextEditResult): { value: str
 		start: edit.nextStart,
 		end: edit.nextEnd,
 	};
+}
+
+const TASK_CHECKBOX_LINE_RE = /^(\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\](?:\s|$))/;
+
+/**
+ * Toggle the Nth rendered Markdown task checkbox (0-based, skipping fenced code blocks).
+ * Returns null if the target index does not exist or already matches `checked`.
+ */
+export function toggleTaskCheckboxAtIndex(content: string, targetIndex: number, checked: boolean): string | null {
+	if (targetIndex < 0) return null;
+	const lines = content.split("\n");
+	let fence: { char: string; length: number } | null = null;
+	let currentIndex = 0;
+	for (let i = 0; i < lines.length; i++) {
+		const rawLine = lines[i]!;
+		const cleanLine = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+		const fenceMatch = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/.exec(cleanLine);
+		if (fence) {
+			if (fenceMatch && fenceMatch[1]![0] === fence.char && fenceMatch[1]!.length >= fence.length && !fenceMatch[2]!.trim()) {
+				fence = null;
+			}
+			continue;
+		}
+		if (fenceMatch) {
+			fence = { char: fenceMatch[1]![0]!, length: fenceMatch[1]!.length };
+			continue;
+		}
+		const match = TASK_CHECKBOX_LINE_RE.exec(cleanLine);
+		if (!match) continue;
+		if (currentIndex === targetIndex) {
+			const nextMark = checked ? "x" : " ";
+			if ((match[2]!.toLowerCase() === "x") === checked) return null;
+			const updated = `${match[1]!}${nextMark}${match[3]!}${cleanLine.slice(match[0].length)}`;
+			lines[i] = rawLine.endsWith("\r") ? `${updated}\r` : updated;
+			return lines.join("\n");
+		}
+		currentIndex += 1;
+	}
+	return null;
 }

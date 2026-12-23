@@ -1,7 +1,7 @@
 import { Notice, setIcon } from "obsidian";
 import { t } from "../i18n";
 import type MemosViewPlugin from "../main";
-import { VIEW_TYPE_MEMOS, type StreamSourceMode } from "../types";
+import { VIEW_TYPE_MEMOS, VIEW_TYPE_MEMOS_SIDEBAR, type StreamSourceMode } from "../types";
 
 export class MobileEntry {
 	private button?: HTMLButtonElement;
@@ -32,9 +32,16 @@ export class MobileEntry {
 
 	refresh(): void {
 		if (!this.button) return;
-		const current = this.plugin.app.workspace.getMostRecentLeaf();
+		const workspace = this.plugin.app.workspace;
+		const current = workspace.getMostRecentLeaf();
+		const activeType = current?.view.getViewType();
+		const leftOpen = workspace.leftSplit?.collapsed === false;
+		const rightOpen = workspace.rightSplit?.collapsed === false;
 		this.button.hidden = !this.plugin.settings.mobileShowButton
-			|| current?.view.getViewType() === VIEW_TYPE_MEMOS;
+			|| activeType === VIEW_TYPE_MEMOS
+			|| activeType === VIEW_TYPE_MEMOS_SIDEBAR
+			|| leftOpen
+			|| rightOpen;
 	}
 
 	async open(sourceMode?: StreamSourceMode): Promise<void> {

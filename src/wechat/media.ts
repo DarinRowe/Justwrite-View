@@ -34,7 +34,7 @@ export function detectImageExt(buf: Buffer): string {
 }
 
 function sanitizeFileName(name: string): string {
-	return name.replace(/[\\/:*?"<>|#^[\]]/g, "_").trim() || "file";
+	return name.replace(/[\\/:*?"<>|#^[\]]/g, "_").trim().slice(0, 200);
 }
 
 function formatStamp(date: Date): string {
@@ -66,11 +66,13 @@ export async function saveBinaryAttachment(
 		targetPath = normalizePath(fileName);
 	}
 
-	// 同名去重
+	// 同名去重（仅在文件名部分拆分扩展名，避免目录名里的点号破坏路径）
 	if (app.vault.getAbstractFileByPath(targetPath)) {
+		const slash = targetPath.lastIndexOf("/");
 		const dot = targetPath.lastIndexOf(".");
-		const base = dot > 0 ? targetPath.slice(0, dot) : targetPath;
-		const ext = dot > 0 ? targetPath.slice(dot) : "";
+		const hasExt = dot > slash + 1;
+		const base = hasExt ? targetPath.slice(0, dot) : targetPath;
+		const ext = hasExt ? targetPath.slice(dot) : "";
 		let n = 1;
 		while (app.vault.getAbstractFileByPath(`${base}-${n}${ext}`)) {
 			n += 1;
@@ -91,9 +93,15 @@ async function downloadDecrypted(
 	fullUrl: string | undefined,
 	label: string,
 	transport: Pick<WechatTransport, "getBuffer">,
+	signal?: AbortSignal,
 ): Promise<Buffer> {
 	const url = fullUrl ?? buildCdnUrl(encryptQueryParam);
-	const encrypted = await transport.getBuffer(url, { timeoutMs: 60_000, followRedirects: 5 });
+	const encrypted = await transport.getBuffer(url, {
+		timeoutMs: 60_000,
+		followRedirects: 5,
+		maxBytes: MEDIA_MAX_BYTES,
+		signal,
+	});
 	if (!aesKeyBase64) {
 		return encrypted;
 	}
@@ -110,6 +118,8 @@ export interface MediaHandlerContext {
 	sourcePath: string;
 	/** 可注入传输适配器；省略时默认使用 Node HTTPS 适配器。 */
 	transport?: Pick<WechatTransport, "getBuffer">;
+	/** 中止信号（插件停止/卸载时中止下载与写盘）。 */
+	signal?: AbortSignal;
 }
 
 /**
@@ -122,7 +132,11 @@ export async function handleMediaItem(
 	ctx: MediaHandlerContext,
 ): Promise<SavedMedia | null> {
 	const transport = ctx.transport ?? createNodeWechatTransport();
+	const signal = ctx.signal;
 	try {
+		if (signal?.aborted) {
+			return null;
+		}
 		if (item.type === MessageItemType.IMAGE) {
 			const img = item.image_item;
 			if (!img?.media || (!img.media.encrypt_query_param && !img.media.full_url)) {
@@ -138,7 +152,9 @@ export async function handleMediaItem(
 				img.media.full_url,
 				"image",
 				transport,
+				signal,
 			);
+			if (signal?.aborted) return null;
 			const name = `WeChat-${formatStamp(messageTime)}.${detectImageExt(buf)}`;
 			const file = await saveBinaryAttachment(ctx.app, name, buf, ctx.attachmentFolder, ctx.sourcePath);
 			return { file, embedLink: buildAttachmentEmbedLink(file, ctx.sourcePath, ctx.embedStyle).trim() };
@@ -155,7 +171,9 @@ export async function handleMediaItem(
 				voice.media.full_url,
 				"voice",
 				transport,
+				signal,
 			);
+			if (signal?.aborted) return null;
 			// 按编码分派：mp3 可直接播放；silk（主流）转码 WAV；
 			// 转码失败或 amr 等罕见格式回退保留原始附件
 			const stamp = formatStamp(messageTime);
@@ -165,6 +183,7 @@ export async function handleMediaItem(
 				name = `WeChat-${stamp}.mp3`;
 			} else if (voice.encode_type !== VOICE_ENCODE_AMR) {
 				const wav = await silkToWav(buf);
+				if (signal?.aborted) return null;
 				if (wav) {
 					name = `WeChat-${stamp}.wav`;
 					data = wav;
@@ -189,7 +208,9 @@ export async function handleMediaItem(
 				fileItem.media.full_url,
 				"file",
 				transport,
+				signal,
 			);
+			if (signal?.aborted) return null;
 			const rawName = sanitizeFileName(fileItem.file_name ?? "");
 			const name = rawName ? `WeChat-${formatStamp(messageTime)}-${rawName}` : `WeChat-${formatStamp(messageTime)}.bin`;
 			const file = await saveBinaryAttachment(ctx.app, name, buf, ctx.attachmentFolder, ctx.sourcePath);
@@ -207,7 +228,9 @@ export async function handleMediaItem(
 				video.media.full_url,
 				"video",
 				transport,
+				signal,
 			);
+			if (signal?.aborted) return null;
 			const name = `WeChat-${formatStamp(messageTime)}.mp4`;
 			const file = await saveBinaryAttachment(ctx.app, name, buf, ctx.attachmentFolder, ctx.sourcePath);
 			return { file, embedLink: buildAttachmentEmbedLink(file, ctx.sourcePath, ctx.embedStyle).trim() };
@@ -215,6 +238,9 @@ export async function handleMediaItem(
 
 		return null;
 	} catch (err) {
+		if (signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
+			return null;
+		}
 		console.error("[wechat] media download failed:", err);
 		return null;
 	}

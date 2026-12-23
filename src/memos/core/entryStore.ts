@@ -1,4 +1,4 @@
-import { App, TFile, TFolder, Vault, normalizePath } from "obsidian";
+import { App, TFile, TFolder, Vault, moment, normalizePath } from "obsidian";
 import type { DailyNotesConfig, MemoEntry, MemosPluginSettings, StreamSourceMode } from "../../types";
 import { normalizeFolderPath } from "../../utils/path";
 import { readDailyNoteTemplate, renderDailyNoteTemplate } from "../../dailyNotes/template";
@@ -244,13 +244,14 @@ async function runBoundedWorkers<TItem, TResult>(
 	fallback: TResult,
 	cancelled: () => boolean,
 	concurrency = 4,
+	reverseOrder = false,
 ): Promise<TResult[]> {
 	const results = new Array<TResult>(items.length);
-	let next = 0;
+	let next = reverseOrder ? items.length - 1 : 0;
 	await Promise.all(
 		Array.from({ length: Math.min(concurrency, items.length) }, async () => {
-			while (next < items.length && !cancelled()) {
-				const index = next++;
+			while ((reverseOrder ? next >= 0 : next < items.length) && !cancelled()) {
+				const index = reverseOrder ? next-- : next++;
 				try {
 					const value = worker(items[index]!);
 					results[index] = value instanceof Promise ? await value : value;
@@ -263,14 +264,34 @@ async function runBoundedWorkers<TItem, TResult>(
 	return cancelled() ? [] : results;
 }
 
+const WEEKDAYS_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const WEEKDAYS_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const WEEKDAYS_MIN = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+
 function formatDateByPattern(date: Date, pattern: string): string {
+	const format = pattern || "YYYY-MM-DD";
+	if (typeof moment === "function" && typeof (moment as { utc?: unknown }).utc === "function") {
+		return moment.utc(date).format(format);
+	}
 	const year = String(date.getUTCFullYear());
-	const month = String(date.getUTCMonth() + 1).padStart(2, "0");
-	const day = String(date.getUTCDate()).padStart(2, "0");
-	return pattern
-		.replace(/YYYY/g, year)
-		.replace(/MM/g, month)
-		.replace(/DD/g, day);
+	const monthNum = date.getUTCMonth() + 1;
+	const dayNum = date.getUTCDate();
+	const weekday = date.getUTCDay();
+	return format.replace(/\[([^\]]*)\]|YYYY|YY|MM|M|DD|D|dddd|ddd|dd/g, (token, literal?: string) => {
+		if (literal !== undefined) return literal;
+		switch (token) {
+			case "YYYY": return year;
+			case "YY": return year.slice(-2);
+			case "MM": return String(monthNum).padStart(2, "0");
+			case "M": return String(monthNum);
+			case "DD": return String(dayNum).padStart(2, "0");
+			case "D": return String(dayNum);
+			case "dddd": return WEEKDAYS_LONG[weekday] ?? "";
+			case "ddd": return WEEKDAYS_SHORT[weekday] ?? "";
+			case "dd": return WEEKDAYS_MIN[weekday] ?? "";
+			default: return token;
+		}
+	});
 }
 
 function formatTimeByPattern(date: Date, pattern: string): string {
@@ -483,8 +504,10 @@ export class EntryStore {
 		const excludedFilePath = settings.boundFilePath || undefined;
 		const files: TFile[] = [];
 
+		const dateFormat = this.getMemoDateFormat();
+		const explicitMemoFolder = Boolean(settings.memoFolder?.trim()) || Boolean(folder);
 		collectMarkdownFiles(this.app, folder, (file) => {
-			if ((rawFolder || this.matchesImplicitRoot(file.path)) && file.path !== excludedFilePath && matchesReadMode(file.path, readMode)) {
+			if ((explicitMemoFolder || this.matchesImplicitRoot(file.path)) && file.path !== excludedFilePath && matchesReadMode(file.path, readMode)) {
 				files.push(file);
 			}
 		});
@@ -492,23 +515,28 @@ export class EntryStore {
 		this.memoCache.prune(new Set(files.map((file) => file.path)));
 		if (!files.length) return [];
 
-		const cacheKey = `${timestampFormat}\u0000${heading}`;
+		const cacheKey = `${timestampFormat}\u0000${heading}\u0000${dateFormat}`;
 		const results = await runBoundedWorkers<TFile, MemoEntry[]>(
 			files,
 			(file) => {
+				const explicitDayKey = isYearlyFile(file)
+					? null
+					: extractJournalDayKeyFromPath(file.path, folder, dateFormat);
 				const value = this.memoCache.read(
 					readText,
 					file,
 					cacheKey,
 					(content) => (isYearlyFile(file)
 						? parseYearlyNoteToMemos(file, content, timestampFormat)
-						: parseDailyNoteToMemos(file, content, timestampFormat, heading)),
+						: parseDailyNoteToMemos(file, content, timestampFormat, heading, explicitDayKey)),
 					(memos) => 128 + memos.reduce((sum, memo) => sum + memo.content.length * 2 + 256, 0),
 				);
 				return value;
 			},
 			[],
 			this.memoCache.cancellationCheck(stale),
+			4,
+			true,
 		);
 		return results.flat();
 	}
@@ -546,6 +574,8 @@ export class EntryStore {
 			},
 			null,
 			cache.cancellationCheck(stale),
+			4,
+			true,
 		);
 
 		const entries: MemoEntry[] = [];
@@ -602,11 +632,11 @@ export class EntryStore {
 		}
 
 		const settings = this.getSettings();
-		const rawFolder = this.getMemoFolder();
-		const memoFolder = normalizeFolder(rawFolder);
+		const memoFolder = normalizeFolder(this.getMemoFolder());
+		const explicitMemoFolder = Boolean(settings.memoFolder?.trim()) || Boolean(memoFolder);
 		const memoRelevant = (path: string): boolean => isFolder
 			? !memoFolder || path === memoFolder || path.startsWith(`${memoFolder}/`) || memoFolder.startsWith(`${path}/`)
-			: (Boolean(rawFolder) || this.matchesImplicitRoot(path)) && isMemoStorePath(path, memoFolder, settings.memoReadMode) && path !== settings.boundFilePath;
+			: (explicitMemoFolder || this.matchesImplicitRoot(path)) && isMemoStorePath(path, memoFolder, settings.memoReadMode) && path !== settings.boundFilePath;
 		const matchesMemo = options.hasOpenMemoView !== false && (memoRelevant(file.path) || Boolean(oldPath && memoRelevant(oldPath)));
 
 		let matchesJournal = false;
@@ -650,7 +680,8 @@ export class EntryStore {
 			section = { mode: "daily", heading: (settings.memoStoreHeading ?? "").trim() };
 			if (useTemplate) {
 				const templatePath = this.dailyNotesConfig?.template;
-				template = async () => renderDailyNoteTemplate(await readDailyNoteTemplate(this.app, templatePath), now, fileName, true);
+				const noteTitle = fileName.slice(fileName.lastIndexOf("/") + 1);
+				template = async () => renderDailyNoteTemplate(await readDailyNoteTemplate(this.app, templatePath), now, noteTitle, true);
 			}
 		}
 
@@ -709,10 +740,11 @@ export class EntryStore {
 		const filePath = this.getJournalNotePath(now);
 		if (transform) this.invalidateFile(filePath);
 		const fileName = formatDateByPattern(now, this.getDailyNotesFormat());
+		const noteTitle = fileName.slice(fileName.lastIndexOf("/") + 1);
 		const templatePath = this.dailyNotesConfig?.template;
 		const template = async (): Promise<string> => (
 			templatePath
-				? renderDailyNoteTemplate(await readDailyNoteTemplate(this.app, templatePath), now, fileName, true)
+				? renderDailyNoteTemplate(await readDailyNoteTemplate(this.app, templatePath), now, noteTitle, true)
 				: ""
 		);
 		return createOrProcessNote(this.app.vault, filePath, transform, template);
@@ -801,9 +833,21 @@ export class EntryStore {
 		}
 		const timestampFormat = this.getSettings().timestampFormat;
 
+		// Pre-validate every file before mutating so a multi-file batch does not leave partial deletions.
+		const targetFiles: Array<{ sourcePath: string; file: TFile; groupMemos: MemoEntry[] }> = [];
 		for (const [sourcePath, groupMemos] of memoGroups.entries()) {
 			const file = this.app.vault.getAbstractFileByPath(sourcePath);
 			if (!(file instanceof TFile)) continue;
+			if (typeof this.app.vault.cachedRead === "function") {
+				const preview = await this.app.vault.cachedRead(file);
+				if (removeMarkedMemoContent(preview, groupMemos, timestampFormat) === null) {
+					return "conflict";
+				}
+			}
+			targetFiles.push({ sourcePath, file, groupMemos });
+		}
+
+		for (const { sourcePath, file, groupMemos } of targetFiles) {
 			let ok = false;
 			await this.app.vault.process(file, (raw) => {
 				const next = removeMarkedMemoContent(raw, groupMemos, timestampFormat);
@@ -880,27 +924,39 @@ export class EntryStore {
 	/** Resolve attachment files referenced by `memos` and flag any still referenced by `remainingMemos`. */
 	collectDeletableAttachments(memos: MemoEntry[], remainingMemos: MemoEntry[]): DeletableAttachment[] {
 		const resolveFile = (target: string, sourcePath: string): TFile | null => {
-			const cleanTarget = target.split("#")[0]?.trim();
+			let cleanTarget = target.split("#")[0]?.trim();
 			if (!cleanTarget) return null;
+			try {
+				cleanTarget = decodeURIComponent(cleanTarget);
+			} catch {
+				// Keep raw target if percent-encoding is malformed.
+			}
 			const direct = this.app.vault.getAbstractFileByPath(cleanTarget);
 			if (direct instanceof TFile) return direct;
 			return this.app.metadataCache.getFirstLinkpathDest(cleanTarget, sourcePath);
 		};
-
-		const remainingPaths = new Set<string>();
-		for (const memo of remainingMemos) {
-			for (const target of collectAttachmentEmbedTargets(memo.content)) {
-				const file = resolveFile(target, memo.sourcePath);
-				if (file) remainingPaths.add(file.path);
-			}
-		}
 
 		const byPath = new Map<string, DeletableAttachment>();
 		for (const memo of memos) {
 			for (const target of collectAttachmentEmbedTargets(memo.content)) {
 				const file = resolveFile(target, memo.sourcePath);
 				if (!file || byPath.has(file.path)) continue;
-				byPath.set(file.path, { file, referencedElsewhere: remainingPaths.has(file.path) });
+				byPath.set(file.path, { file, referencedElsewhere: false });
+			}
+		}
+		if (!byPath.size) return [];
+
+		let unreferenced = byPath.size;
+		for (const memo of remainingMemos) {
+			if (unreferenced === 0) break;
+			for (const target of collectAttachmentEmbedTargets(memo.content)) {
+				const file = resolveFile(target, memo.sourcePath);
+				if (!file) continue;
+				const candidate = byPath.get(file.path);
+				if (candidate && !candidate.referencedElsewhere) {
+					candidate.referencedElsewhere = true;
+					unreferenced -= 1;
+				}
 			}
 		}
 		return [...byPath.values()];

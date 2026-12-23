@@ -142,6 +142,7 @@ export async function sendTextMessage(
 export async function fetchBotQrcode(
 	clientVersion: string,
 	localTokens: string[] = [],
+	signal?: AbortSignal,
 ): Promise<QrCodeResponse> {
 	return httpPostJson<QrCodeResponse>(
 		`${QR_BASE_URL}/ilink/bot/get_bot_qrcode?bot_type=${encodeURIComponent(DEFAULT_ILINK_BOT_TYPE)}`,
@@ -154,6 +155,7 @@ export async function fetchBotQrcode(
 				...commonHeaders(),
 			},
 			timeoutMs: DEFAULT_API_TIMEOUT_MS,
+			signal,
 		},
 	);
 }
