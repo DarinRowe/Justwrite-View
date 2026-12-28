@@ -64,10 +64,19 @@
         const firstContent = cards[0].querySelector('.memos-card-content');
         const disclosure = cards[0].querySelector('.memos-disclosure');
         if (!firstContent.classList.contains('is-preview') || disclosure.hidden) throw new Error('Long journal must collapse');
+        const checkAlignment = () => {
+          const rect = disclosure.getBoundingClientRect();
+          const gap = disclosure.parentElement.getBoundingClientRect().right - rect.right;
+          if (!rect.width || Math.abs(gap) > 1) throw new Error('Disclosure must align to the right of the card body');
+          return rect.width;
+        };
+        const collapsedWidth = checkAlignment();
         disclosure.click();
         if (firstContent.classList.contains('is-preview')) throw new Error('Expand failed');
+        if (Math.abs(checkAlignment() - collapsedWidth) > 1) throw new Error('Disclosure shifted horizontally on expand');
         disclosure.click();
         if (!firstContent.classList.contains('is-preview')) throw new Error('Collapse failed');
+        if (Math.abs(checkAlignment() - collapsedWidth) > 1) throw new Error('Disclosure shifted horizontally on collapse');
         rows.push({search:i>=2,firstViewportMs:+first.toFixed(1),firstPageMs:+(performance.now()-start).toFixed(1),cards:cards.length,marks:stream.querySelectorAll('mark').length});
         break;
       }

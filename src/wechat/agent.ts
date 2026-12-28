@@ -40,32 +40,14 @@ export interface WechatMemoSink {
 	undoCapturedMemo: (capture: CapturedMemo) => Promise<"ok" | "not_found" | "conflict">;
 }
 
-/** Legacy plugin-shaped object still accepted by existing callers/tests and adapted to WechatMemoSink. */
-interface LegacyPluginSink {
-	app: App;
-	settings: { imageEmbedStyle: "wikilink" | "markdown" };
-	appendMemoToToday: (content: string, options?: { refresh?: boolean; timestamp?: Date }) => Promise<CapturedMemo | null>;
-	undoCapturedMemo: (capture: CapturedMemo) => Promise<"ok" | "not_found" | "conflict">;
-}
-
 export interface WechatAgentContext {
-	sink?: WechatMemoSink;
-	plugin?: LegacyPluginSink;
+	sink: WechatMemoSink;
 	wechat: WechatSettings;
 	transport?: Pick<WechatTransport, "getText" | "getBuffer">;
 }
 
 function resolveSink(ctx: WechatAgentContext): WechatMemoSink {
 	if (ctx.sink) return ctx.sink;
-	if (ctx.plugin) {
-		const plugin = ctx.plugin;
-		return {
-			app: plugin.app,
-			getImageEmbedStyle: () => plugin.settings.imageEmbedStyle,
-			captureMemo: (content, options) => plugin.appendMemoToToday(content, options),
-			undoCapturedMemo: (capture) => plugin.undoCapturedMemo(capture),
-		};
-	}
 	throw new Error("WechatAgent requires a WechatMemoSink");
 }
 

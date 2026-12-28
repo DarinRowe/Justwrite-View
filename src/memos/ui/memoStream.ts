@@ -1,7 +1,15 @@
 import { Component, setIcon } from "obsidian";
 import type { MemoEntry } from "../../types";
+import type { StreamState } from "../core/streamState";
 import { t, isZhLocale } from "../../i18n";
 import { isEinkModeActive } from "../../ui/einkMode";
+import {
+	populateMemoCardBody,
+	renderActiveFilterBar,
+	renderEmptyStreamState,
+	renderMemoCard,
+	type MemoCardActions,
+} from "./memoCardRenderer";
 
 const PREVIEW_HEIGHT = 320;
 const WEEKDAY_NAMES_EN = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -155,6 +163,28 @@ export interface MemoStreamRenderCallbacks {
 	isClosed: () => boolean;
 }
 
+export interface MemoStreamHost {
+	streamState: StreamState;
+	cardActions: Omit<
+		MemoCardActions,
+		"attachDisclosure" | "migrateDisclosureKey" | "resolveDisclosureKey" | "highlightSearch"
+	>;
+	beforeRebuild?: (containerEl: HTMLElement) => void;
+	getPendingInlineTarget: () => { memo: MemoEntry; id: string } | null;
+	scheduleTimeout: (callback: () => void, delay: number) => void;
+	scheduleFrame: (callback: () => void) => void;
+	isClosed: () => boolean;
+	populateCardBody?: (
+		cardEl: HTMLElement,
+		contentEl: HTMLElement,
+		body: HTMLElement,
+		memo: MemoEntry,
+		renderOwner: Component,
+		disclosureKey: () => string,
+		actions: MemoCardActions,
+	) => Promise<void>;
+}
+
 export interface MemoStreamOptions {
 	compact: boolean;
 	pageSize?: number;
@@ -177,13 +207,14 @@ export class MemoStream {
 	containerEl: HTMLElement | null = null;
 	stickyDayHeadEl: HTMLElement | null = null;
 	private stickyDayLabelEl: HTMLElement | null = null;
+	private scrollButtonEl: HTMLButtonElement | null = null;
 	private scheduleFrameFn: ((callback: () => void) => void) | null = null;
 	dayHeads: HTMLElement[] = [];
 	activeDayHeadEl: HTMLElement | null = null;
 	memoRenderOwner = new Component();
 
 	private readonly parentComponent: Component;
-	private renderedCards = new WeakMap<MemoEntry, { card: HTMLElement; owner: Component }>();
+	private renderedCards = new WeakMap<MemoEntry, { card: HTMLElement; owner: Component; outsideFilter?: boolean }>();
 	private stopScrollTracking: (() => void) | null = null;
 	private scrollFramePending = false;
 	private renderGeneration = 0;
@@ -227,6 +258,7 @@ export class MemoStream {
 		this.containerEl = bodyEl;
 		this.stickyDayHeadEl = stickyDayHeadEl;
 		this.stickyDayLabelEl = stickyDayLabelEl;
+		this.scrollButtonEl = scrollButtonEl;
 		this.scheduleFrameFn = scheduleFrame;
 
 		scrollButtonEl.toggleClass("is-visible", this.isScrollButtonVisible(bodyEl));
@@ -292,7 +324,7 @@ export class MemoStream {
 						if (!bodyEl.isConnected) return;
 						const nextMax = Math.max(0, bodyEl.scrollHeight - (bodyEl.clientHeight || clientHeight));
 						bodyEl.scrollTop = Math.min(nextMax, prevTop + step);
-						this.updateStickyDayHead();
+						this.syncScrollIndicators();
 					};
 					if (this.scheduleFrameFn) this.scheduleFrameFn(advance);
 					else advance();
@@ -306,7 +338,7 @@ export class MemoStream {
 			bodyEl.scrollTop = Math.max(0, prevTop - step);
 		}
 
-		this.updateStickyDayHead();
+		this.syncScrollIndicators();
 		return bodyEl.scrollTop !== prevTop;
 	}
 
@@ -339,6 +371,7 @@ export class MemoStream {
 		this.containerEl = null;
 		this.stickyDayHeadEl = null;
 		this.stickyDayLabelEl = null;
+		this.scrollButtonEl = null;
 		this.scheduleFrameFn = null;
 		this.lastCallbacks = null;
 	}
@@ -426,15 +459,85 @@ export class MemoStream {
 		this.applyStickyDayHead(this.computeStickyDayHead());
 	}
 
-	registerRenderedCard(memo: MemoEntry, card: HTMLElement, owner: Component): void {
-		this.renderedCards.set(memo, { card, owner });
+	private syncScrollIndicators(): void {
+		const bodyEl = this.containerEl;
+		if (!bodyEl || !bodyEl.isConnected) return;
+		const nextScrollButtonVisible = this.isScrollButtonVisible(bodyEl);
+		const stickyUpdate = this.computeStickyDayHead();
+		if (this.scrollButtonEl && hasClassState(this.scrollButtonEl, "is-visible") !== nextScrollButtonVisible) {
+			this.scrollButtonEl.toggleClass("is-visible", nextScrollButtonVisible);
+		}
+		this.applyStickyDayHead(stickyUpdate);
+	}
+
+	registerRenderedCard(memo: MemoEntry, card: HTMLElement, owner: Component, outsideFilter = false): void {
+		this.renderedCards.set(memo, { card, owner, outsideFilter });
+	}
+
+	/** Resolve the stable Disclosure Key for a memo entry. */
+	resolveDisclosureKey(memo: MemoEntry): string {
+		return memoDisclosureKey(memo);
+	}
+
+	/** Keep an expanded long card open when an edit or task toggle changes its Disclosure Key. */
+	migrateDisclosureKey(oldKey: string, nextKey: string): boolean {
+		if (!this.expandedIds.delete(oldKey)) return false;
+		this.expandedIds.add(nextKey);
+		return true;
+	}
+
+	/** Render the stream, active filter chips, empty state, and cards directly from StreamState. */
+	renderStream(parentEl: HTMLElement, memos: MemoEntry[], host: MemoStreamHost): void {
+		const actions: MemoCardActions = {
+			...host.cardActions,
+			attachDisclosure: (owner, card, content, body, resolveKey) => {
+				this.attachDisclosure(owner, card, content, body, resolveKey);
+			},
+			migrateDisclosureKey: (oldKey, nextKey) => {
+				this.migrateDisclosureKey(oldKey, nextKey);
+			},
+			resolveDisclosureKey: (memo) => this.resolveDisclosureKey(memo),
+			highlightSearch: highlightSearchMatches,
+		};
+		const populate = (
+			cardEl: HTMLElement,
+			contentEl: HTMLElement,
+			body: HTMLElement,
+			memo: MemoEntry,
+			renderOwner: Component,
+			disclosureKey: () => string,
+		): Promise<void> => (
+			host.populateCardBody
+				? host.populateCardBody(cardEl, contentEl, body, memo, renderOwner, disclosureKey, actions)
+				: populateMemoCardBody(cardEl, contentEl, body, memo, renderOwner, disclosureKey, host.streamState, actions)
+		);
+		this.render(parentEl, memos, {
+			beforeRebuild: host.beforeRebuild,
+			renderActiveFilterBar: (listEl, matchedCount) => {
+				renderActiveFilterBar(listEl, host.streamState, matchedCount, actions.onTransition);
+			},
+			renderEmptyState: (listEl) => {
+				renderEmptyStreamState(listEl, host.streamState, actions.getSourceMode(), this.compact, actions.onSwitchToAll);
+			},
+			renderCard: (listEl, memo, owner, options) => (
+				renderMemoCard(listEl, memo, owner, host.streamState, actions, populate, options.previous)
+			),
+			getPendingInlineTarget: host.getPendingInlineTarget,
+			getVisibleCount: () => host.streamState.visibleCount,
+			onLoadMore: (step) => {
+				host.streamState.visibleCount += step;
+			},
+			scheduleTimeout: host.scheduleTimeout,
+			scheduleFrame: host.scheduleFrame,
+			isClosed: host.isClosed,
+		});
 	}
 
 	/** Replace one mounted card in place without tearing down the rest of the stream. */
 	replaceVisibleCard(memo: MemoEntry): boolean {
 		const entry = this.renderedCards.get(memo);
 		const parent = entry?.card.parentElement;
-		if (!entry || !parent || !entry.card.isConnected || !this.lastCallbacks) return false;
+		if (!entry || entry.outsideFilter || !parent || !entry.card.isConnected || !this.lastCallbacks) return false;
 		this.memoRenderOwner.removeChild(entry.owner);
 		const owner = this.memoRenderOwner.addChild(new Component());
 		const card = this.lastCallbacks.renderCard(parent, memo, owner, { previous: entry.card });
@@ -450,7 +553,8 @@ export class MemoStream {
 		body: HTMLElement,
 		resolveKey: () => string,
 	): void {
-		const button = card.createEl("button", { cls: "memos-disclosure", attr: { type: "button" } });
+		const hostEl = content.parentElement ?? card;
+		const button = hostEl.createEl("button", { cls: "memos-disclosure", attr: { type: "button" } });
 		content.id = `memos-disclosure-${++nextContentId}`;
 		button.setAttribute("aria-controls", content.id);
 		const isExpanded = () => this.expandedIds.size > 0 && this.expandedIds.has(resolveKey());
@@ -468,25 +572,48 @@ export class MemoStream {
 			previousLong = long;
 			previousExpanded = expanded;
 			content.toggleClass("is-preview", long && !expanded);
+			card.toggleClass("is-expanded", long && expanded);
 			button.hidden = !long;
 			button.textContent = t(expanded ? "view.collapseMemo" : "view.expandMemo");
 			button.setAttribute("aria-expanded", String(expanded));
 		};
+		const applyDisclosureChange = (nextExpanded: boolean, blurPointerButton = false): void => {
+			const collapsing = !nextExpanded;
+			const scroller = this.containerEl ?? card.closest<HTMLElement>(".memos-main-body");
+			const prevScrollTop = scroller?.scrollTop ?? 0;
+			const prevScrollerTop = scroller ? scroller.getBoundingClientRect().top : 0;
+			const prevRelativeTop = scroller ? card.getBoundingClientRect().top - prevScrollerTop : 0;
+			const aboveViewport = Boolean(scroller) && prevRelativeTop < 0;
+			setExpanded(nextExpanded);
+			update();
+			// Release focus after pointer/touch taps so mobile WebView never scroll-locks onto an off-screen button.
+			if (blurPointerButton && typeof button.blur === "function") {
+				button.blur();
+			}
+			if (scroller) {
+				if (collapsing && aboveViewport) {
+					const nextRelativeTop = card.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+					scroller.scrollTop = Math.max(0, scroller.scrollTop + nextRelativeTop - 40);
+				} else if (!collapsing) {
+					// Keep the card anchored where the user was reading if browser scroll-anchoring shifted it on expand.
+					const nextRelativeTop = card.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+					const delta = nextRelativeTop - prevRelativeTop;
+					if (Math.abs(delta) > 1) {
+						scroller.scrollTop = Math.max(0, scroller.scrollTop + delta);
+					} else if (Math.abs(scroller.scrollTop - prevScrollTop) > 1) {
+						scroller.scrollTop = prevScrollTop;
+					}
+				}
+				this.syncScrollIndicators();
+			}
+		};
 		owner.registerDomEvent(button, "click", (event: MouseEvent) => {
 			event.stopPropagation();
-			const collapsing = isExpanded();
-			const scroller = this.containerEl ?? card.closest<HTMLElement>(".memos-main-body");
-			const aboveViewport = scroller && card.getBoundingClientRect().top < scroller.getBoundingClientRect().top;
-			setExpanded(!collapsing);
-			update();
-			if (collapsing && aboveViewport && scroller) {
-				scroller.scrollTop += card.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 40;
-			}
+			applyDisclosureChange(!isExpanded(), (event.detail ?? 0) > 0);
 		});
 		owner.registerDomEvent(content, "focusin", () => {
 			if (!isExpanded() && content.hasClass("is-preview")) {
-				setExpanded(true);
-				update();
+				applyDisclosureChange(true, false);
 			}
 		});
 		button.hidden = true;
@@ -516,7 +643,7 @@ export class MemoStream {
 		if (pending && !memos.slice(visibleStart, visibleEnd).some((memo) => memoDisclosureKey(memo) === pending.id)) {
 			const owner = this.memoRenderOwner.addChild(new Component());
 			const card = callbacks.renderCard(listEl, pending.memo, owner, { outsideFilter: true });
-			this.renderedCards.set(pending.memo, { card, owner });
+			this.renderedCards.set(pending.memo, { card, owner, outsideFilter: true });
 			pinnedPendingId = pending.id;
 		}
 

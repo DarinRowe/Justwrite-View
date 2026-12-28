@@ -23,7 +23,6 @@ test('formatDateByPattern supports Moment tokens and passes basename as template
     normalizePath: (p) => p.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\//, ''),
   };
   const { entryStore, journalParser } = loadEntryStoreModules(obsidian, {
-    captureClock: { captureDate: (d) => d },
     template: {
       readDailyNoteTemplate: async () => '{{title}}',
       renderDailyNoteTemplate: (tpl, _d, title) => {
@@ -49,7 +48,7 @@ test('formatDateByPattern supports Moment tokens and passes basename as template
       adapter: { exists: async () => false },
     },
   };
-  const store = new entryStore.EntryStore(app, () => ({ memoFolder: '', timestampFormat: 'HH:mm', memoStoreMode: 'daily' }));
+  const store = new entryStore.EntryStore(app, () => ({ memoFolder: '', timestampFormat: 'HH:mm', memoStoreMode: 'daily', captureTimezone: 'UTC' }));
   store.dailyNotesConfig = { folder: 'Journal', format: 'YYYY/M/[Daily ]YYYY-MM-DD ddd', template: 'tpl.md' };
 
   const notePath = await store.captureJournal('Summary', 'Hello world', new Date('2026-01-05T10:00:00Z'));
@@ -86,10 +85,10 @@ test('parseDailyNoteToMemos respects non-ISO folder dayKey and ignores invalid c
 });
 
 test('invalid timezone in _justwrite_config.md or captureDate falls back safely without throwing', () => {
-  const { journalCapture, captureClock } = loadEntryStoreModules({ TFile: class {}, TFolder: class {}, normalizePath: (p) => p });
+  const { journalCapture, entryStore } = loadEntryStoreModules({ TFile: class {}, TFolder: class {}, normalizePath: (p) => p });
   const cfg = journalCapture.parseJustwriteConfig('---\ntimezone: UTC+8\n---\n');
   assert.equal(cfg.timezone, '');
-  const wall = captureClock.captureDate(new Date('2026-12-23T12:00:00Z'), 'Asia/Shanhai');
+  const wall = entryStore.captureDate(new Date('2026-12-23T12:00:00Z'), 'Asia/Shanhai');
   assert.ok(!Number.isNaN(wall.getTime()));
 });
 
@@ -111,9 +110,9 @@ test('duplicate timestamp tokens and horizontal-rule notes do not crash or swall
   }
   const { parser } = loadEntryStoreModules({ TFile, TFolder: class {}, normalizePath: (p) => p });
   const settingsStore = loadTs('src/settings/settingsStore.ts', {
+    obsidian: { normalizePath: (s) => s },
     '../utils/path': { normalizeBoundPath: (s) => s, normalizeFolderPath: (s) => s },
     '../wechat/types': { DEFAULT_WECHAT_SETTINGS: {} },
-    './legacyMigration': { loadCompatibleSettings: async () => ({}) },
   });
 
   assert.equal(settingsStore.normalizeTimestampFormat('HH:mmHH:mm:ss'), 'HH:mm');
@@ -536,8 +535,10 @@ test('WechatIntegration skips idle disk writes, resumes immediately on re-login 
     },
     saveSettings: async () => {},
     refreshSettingTab() {},
-    appendMemoToToday: async () => null,
-    undoCapturedMemo: async () => 'ok',
+    coordinator: {
+      captureMemo: async () => null,
+      undoCapturedMemo: async () => 'ok',
+    },
   };
   const sleepCalls = [];
   integration = new WechatIntegration(plugin, {

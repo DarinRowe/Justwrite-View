@@ -1,17 +1,24 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
 import type MemosViewPlugin from "../main";
-import type { StreamSourceMode } from "../types";
+import type { MemosPluginSettings } from "../types";
+import type { WechatSettings } from "../wechat/types";
 import { t } from "../i18n";
-import { normalizeBoundPath } from "../utils/path";
 import { isNodeTransportAvailable } from "../wechat/http";
-import {
-	DEFAULT_SETTINGS,
-	normalizeTimestampFormat,
-	validateCaptureTimezone,
-	validateMemoFolder,
-} from "./settingsStore";
+import { DEFAULT_SETTINGS, type SettingsChangeEffects } from "./settingsStore";
 
 export { DEFAULT_SETTINGS };
+
+type TopLevelSettingKey = keyof Omit<MemosPluginSettings, "wechat">;
+type BooleanSettingKey = "mobileShowButton" | "mobileOpenOnStartup";
+type StringSettingKey = Exclude<TopLevelSettingKey, BooleanSettingKey>;
+type WechatBooleanKey = "autoClipPureLink" | "localiseArticleImages" | "saveVoiceAudio" | "useMessageTime";
+type WechatStringKey = Exclude<keyof WechatSettings, WechatBooleanKey>;
+
+interface TextBindingOptions {
+	placeholder?: string;
+	debounce?: boolean;
+	invalidMessage?: string;
+}
 
 export class MemosSettingTab extends PluginSettingTab {
 	plugin: MemosViewPlugin;
@@ -45,6 +52,71 @@ export class MemosSettingTab extends PluginSettingTab {
 		this.pendingTimers.clear();
 	}
 
+	private bindToggle(setting: Setting, key: BooleanSettingKey): void {
+		setting.addToggle((toggle) =>
+			toggle.setValue(this.plugin.settings[key]).onChange(async (value) => {
+				await this.plugin.settingsStore.update(key, value);
+			}),
+		);
+	}
+
+	private bindDropdown(setting: Setting, key: StringSettingKey, options: Array<[string, string]>): void {
+		setting.addDropdown((dropdown) => {
+			for (const [value, label] of options) dropdown.addOption(value, label);
+			dropdown.setValue(this.plugin.settings[key]).onChange(async (value) => {
+				await this.plugin.settingsStore.update(key, value);
+			});
+		});
+	}
+
+	private bindText(setting: Setting, key: StringSettingKey, options: TextBindingOptions = {}): void {
+		setting.addText((text) => {
+			if (options.placeholder) text.setPlaceholder(options.placeholder);
+			text.setValue(this.plugin.settings[key]);
+			const commit = async (value: string) => {
+				const result = await this.plugin.settingsStore.update(key, value);
+				this.syncInputValidity(text.inputEl, result, options.invalidMessage);
+			};
+			if (options.debounce) {
+				text.onChange((value) => this.debounceCommit(key, () => commit(value)));
+			}
+			text.inputEl.addEventListener("change", () => this.flushOrCommit(key, () => commit(text.getValue())));
+		});
+	}
+
+	private bindWechatToggle(setting: Setting, key: WechatBooleanKey): void {
+		setting.addToggle((toggle) =>
+			toggle.setValue(this.plugin.settings.wechat[key]).onChange(async (value) => {
+				await this.plugin.settingsStore.updateWechat(key, value);
+			}),
+		);
+	}
+
+	private bindWechatText(setting: Setting, key: WechatStringKey, options: TextBindingOptions = {}): void {
+		setting.addText((text) => {
+			if (options.placeholder) text.setPlaceholder(options.placeholder);
+			text.setValue(this.plugin.settings.wechat[key]);
+			const commit = async (value: string) => {
+				const result = await this.plugin.settingsStore.updateWechat(key, value);
+				this.syncInputValidity(text.inputEl, result, options.invalidMessage);
+			};
+			if (options.debounce) {
+				text.onChange((value) => this.debounceCommit(`wechat.${key}`, () => commit(value)));
+			}
+			text.inputEl.addEventListener("change", () => this.flushOrCommit(`wechat.${key}`, () => commit(text.getValue())));
+		});
+	}
+
+	private syncInputValidity(inputEl: HTMLInputElement, result: SettingsChangeEffects, invalidMessage?: string): void {
+		if (!invalidMessage) return;
+		if (result.invalid) {
+			inputEl.setCustomValidity(invalidMessage);
+			inputEl.reportValidity();
+		} else {
+			inputEl.setCustomValidity("");
+		}
+	}
+
 	display(): void {
 		const { containerEl } = this;
 		this.hide();
@@ -54,235 +126,124 @@ export class MemosSettingTab extends PluginSettingTab {
 		if (entry) {
 			new Setting(containerEl)
 				.setName(t("commands.openMemosView"))
-				.addButton(button => button.setButtonText(t("settings.openNow")).setCta().onClick(() => {
-					// Obsidian does not expose a public settings dismissal method.
-					(this.app as App & { setting?: { close?: () => void } }).setting?.close?.();
-					void entry.open();
-				}));
+				.addButton((button) =>
+					button.setButtonText(t("settings.openNow")).setCta().onClick(() => {
+						// Obsidian does not expose a public settings dismissal method.
+						(this.app as App & { setting?: { close?: () => void } }).setting?.close?.();
+						void entry.open();
+					}),
+				);
 
-			new Setting(containerEl)
-				.setName(t("settings.mobileShowButton"))
-				.setDesc(t("settings.mobileShowButtonDesc"))
-				.addToggle(toggle => toggle.setValue(this.plugin.settings.mobileShowButton).onChange(async value => {
-					this.plugin.settings.mobileShowButton = value;
-					entry.refresh();
-					await this.plugin.saveSettings();
-				}));
-
-			new Setting(containerEl)
-				.setName(t("settings.mobileOpenOnStartup"))
-				.setDesc(t("settings.mobileOpenOnStartupDesc"))
-				.addToggle(toggle => toggle.setValue(this.plugin.settings.mobileOpenOnStartup).onChange(async value => {
-					this.plugin.settings.mobileOpenOnStartup = value;
-					await this.plugin.saveSettings();
-				}));
+			this.bindToggle(
+				new Setting(containerEl).setName(t("settings.mobileShowButton")).setDesc(t("settings.mobileShowButtonDesc")),
+				"mobileShowButton",
+			);
+			this.bindToggle(
+				new Setting(containerEl).setName(t("settings.mobileOpenOnStartup")).setDesc(t("settings.mobileOpenOnStartupDesc")),
+				"mobileOpenOnStartup",
+			);
 		}
 
 		new Setting(containerEl)
 			.setName(t("settings.einkMode"))
 			.setDesc(t("settings.einkModeDesc"))
-			.addToggle(toggle => toggle.setValue(this.plugin.einkMode?.isEnabled() ?? false).onChange(value => {
-				this.plugin.einkMode?.setEnabled(value);
-			}));
+			.addToggle((toggle) =>
+				toggle.setValue(this.plugin.einkMode?.isEnabled() ?? false).onChange((value) => {
+					this.plugin.einkMode?.setEnabled(value);
+				}),
+			);
 
 		new Setting(containerEl)
 			.setName(t("settings.dailyNotesPath"))
 			.setDesc(this.buildDailyNotesPathDesc());
 
-		new Setting(containerEl)
-			.setName(t("settings.displayName"))
-			.setDesc(t("settings.displayNameDesc"))
-			.addText((text) => {
-				const commit = async (value: string) => {
-					const next = value.trim();
-					if (next === this.plugin.settings.displayName) return;
-					this.plugin.settings.displayName = next;
-					await this.plugin.saveSettings();
-					this.plugin.updateMemosViewHeaders();
-					await this.plugin.refreshAllMemosViews();
-				};
-				text
-					.setPlaceholder("Your name")
-					.setValue(this.plugin.settings.displayName)
-					.onChange((value) => this.debounceCommit("displayName", () => commit(value)));
-				text.inputEl.addEventListener("change", () => this.flushOrCommit("displayName", () => commit(text.getValue())));
-			});
+		this.bindText(
+			new Setting(containerEl).setName(t("settings.displayName")).setDesc(t("settings.displayNameDesc")),
+			"displayName",
+			{ placeholder: "Your name", debounce: true },
+		);
 
-		new Setting(containerEl)
-			.setName(t("settings.shareTitle"))
-			.setDesc(t("settings.shareTitleDesc"))
-			.addText((text) =>
-				text
-					.setPlaceholder(t("settings.shareTitlePlaceholder"))
-					.setValue(this.plugin.settings.shareTitle)
-					.onChange(async (value) => {
-						this.plugin.settings.shareTitle = value.trim();
-						await this.plugin.saveSettings();
-					}),
-			);
+		this.bindText(
+			new Setting(containerEl).setName(t("settings.shareTitle")).setDesc(t("settings.shareTitleDesc")),
+			"shareTitle",
+			{ placeholder: t("settings.shareTitlePlaceholder"), debounce: true },
+		);
 
-		new Setting(containerEl)
-			.setName(t("settings.imageEmbedStyle"))
-			.setDesc(t("settings.imageEmbedStyleDesc"))
-			.addDropdown((dropdown) =>
-				dropdown
-					.addOption("wikilink", t("settings.imageEmbedStyleWikilink"))
-					.addOption("markdown", t("settings.imageEmbedStyleMarkdown"))
-					.setValue(this.plugin.settings.imageEmbedStyle)
-					.onChange(async (value) => {
-						this.plugin.settings.imageEmbedStyle = value as "wikilink" | "markdown";
-						await this.plugin.saveSettings();
-					}),
-			);
-			
-		new Setting(containerEl)
-			.setName(t("settings.defaultSourceMode"))
-			.setDesc(t("settings.defaultSourceModeDesc"))
-			.addDropdown((dropdown) =>
-				dropdown
-					.addOption("memos", t("view.sourceModeMemos"))
-					.addOption("journal", t("view.sourceModeJournal"))
-					.addOption("all", t("view.sourceModeAll"))
-					.setValue(this.plugin.settings.defaultSourceMode ?? "memos")
-					.onChange(async (value) => {
-						this.plugin.settings.defaultSourceMode = value as StreamSourceMode;
-						await this.plugin.saveSettings();
-						await this.plugin.refreshAllMemosViews();
-					}),
-			);
+		this.bindDropdown(
+			new Setting(containerEl).setName(t("settings.imageEmbedStyle")).setDesc(t("settings.imageEmbedStyleDesc")),
+			"imageEmbedStyle",
+			[
+				["wikilink", t("settings.imageEmbedStyleWikilink")],
+				["markdown", t("settings.imageEmbedStyleMarkdown")],
+			],
+		);
 
-		new Setting(containerEl)
-			.setName(t("settings.memoFolder"))
-			.setDesc(t("settings.memoFolderDesc"))
-			.addText((text) => {
-				const commit = async (value: string) => {
-					const folder = validateMemoFolder(value);
-					if (folder === null || folder === this.plugin.settings.memoFolder) return;
-					this.plugin.settings.memoFolder = folder;
-					await this.plugin.saveSettings();
-					await this.plugin.refreshAllMemosViews();
-				};
-				text.setValue(this.plugin.settings.memoFolder);
-				text.inputEl.addEventListener("change", () => this.flushOrCommit("memoFolder", () => commit(text.getValue())));
-			});
+		this.bindDropdown(
+			new Setting(containerEl).setName(t("settings.defaultSourceMode")).setDesc(t("settings.defaultSourceModeDesc")),
+			"defaultSourceMode",
+			[
+				["memos", t("view.sourceModeMemos")],
+				["journal", t("view.sourceModeJournal")],
+				["all", t("view.sourceModeAll")],
+			],
+		);
 
-		new Setting(containerEl)
-			.setName(t("settings.captureTimezone"))
-			.setDesc(t("settings.captureTimezoneDesc"))
-			.addText((text) => {
-				text.setValue(this.plugin.settings.captureTimezone);
-				text.inputEl.addEventListener("change", () => {
-					const zone = validateCaptureTimezone(text.getValue());
-					if (zone === null) {
-						text.inputEl.setCustomValidity(t("settings.captureTimezoneDesc"));
-						text.inputEl.reportValidity();
-						return;
-					}
-					text.inputEl.setCustomValidity("");
-					this.plugin.settings.captureTimezone = zone;
-					void this.plugin.saveSettings();
-				});
-			});
+		this.bindText(
+			new Setting(containerEl).setName(t("settings.memoFolder")).setDesc(t("settings.memoFolderDesc")),
+			"memoFolder",
+		);
 
-		new Setting(containerEl)
-			.setName(t("settings.timestampFormat"))
-			.setDesc(t("settings.timestampFormatDesc"))
-			.addText((text) => {
-				const commit = async (value: string) => {
-					const next = normalizeTimestampFormat(value);
-					if (next === this.plugin.settings.timestampFormat) return;
-					this.plugin.settings.timestampFormat = next;
-					await this.plugin.saveSettings();
-					await this.plugin.refreshAllMemosViews();
-				};
-				text
-					.setPlaceholder("Time format")
-					.setValue(this.plugin.settings.timestampFormat);
-				text.inputEl.addEventListener("change", () => this.flushOrCommit("timestampFormat", () => commit(text.getValue())));
-			});
+		this.bindText(
+			new Setting(containerEl).setName(t("settings.captureTimezone")).setDesc(t("settings.captureTimezoneDesc")),
+			"captureTimezone",
+			{ invalidMessage: t("settings.captureTimezoneDesc") },
+		);
 
-		new Setting(containerEl)
-			.setName(t("settings.boundFile"))
-			.setDesc(t("settings.boundFileDesc"))
-			.addText((text) =>
-				text
-					.setPlaceholder("Notes/inbox.md")
-					.setValue(this.plugin.settings.boundFilePath)
-					.onChange(async (value) => {
-						this.plugin.settings.boundFilePath = normalizeBoundPath(value);
-						await this.plugin.saveSettings();
-					}),
-			);
+		this.bindText(
+			new Setting(containerEl).setName(t("settings.timestampFormat")).setDesc(t("settings.timestampFormatDesc")),
+			"timestampFormat",
+			{ placeholder: "Time format" },
+		);
 
-		new Setting(containerEl)
-			.setName(t("settings.memoStoreMode"))
-			.setDesc(t("settings.memoStoreModeDesc"))
-			.addDropdown((dropdown) =>
-				dropdown
-					.addOption("daily", t("settings.memoStoreModeDaily"))
-					.addOption("yearly", t("settings.memoStoreModeYearly"))
-					.setValue(this.plugin.settings.memoStoreMode)
-					.onChange(async (value) => {
-						this.plugin.settings.memoStoreMode = value as "daily" | "yearly";
-						await this.plugin.saveSettings();
-						this.display();
-						await this.plugin.refreshAllMemosViews();
-					}),
-			);
+		this.bindText(
+			new Setting(containerEl).setName(t("settings.boundFile")).setDesc(t("settings.boundFileDesc")),
+			"boundFilePath",
+			{ placeholder: "Notes/inbox.md", debounce: true },
+		);
+
+		this.bindDropdown(
+			new Setting(containerEl).setName(t("settings.memoStoreMode")).setDesc(t("settings.memoStoreModeDesc")),
+			"memoStoreMode",
+			[
+				["daily", t("settings.memoStoreModeDaily")],
+				["yearly", t("settings.memoStoreModeYearly")],
+			],
+		);
 
 		if (this.plugin.settings.memoStoreMode === "daily") {
-			new Setting(containerEl)
-				.setName(t("settings.memoStoreHeading"))
-				.setDesc(t("settings.memoStoreHeadingDesc"))
-				.addText((text) => {
-					const commit = async (value: string) => {
-						const next = value.trim();
-						if (next === this.plugin.settings.memoStoreHeading) return;
-						this.plugin.settings.memoStoreHeading = next;
-						await this.plugin.saveSettings();
-					};
-					text
-						.setPlaceholder("## memos")
-						.setValue(this.plugin.settings.memoStoreHeading)
-						.onChange((value) => this.debounceCommit("memoStoreHeading", () => commit(value)));
-					text.inputEl.addEventListener("change", () => this.flushOrCommit("memoStoreHeading", () => commit(text.getValue())));
-				});
+			this.bindText(
+				new Setting(containerEl).setName(t("settings.memoStoreHeading")).setDesc(t("settings.memoStoreHeadingDesc")),
+				"memoStoreHeading",
+				{ placeholder: "## memos", debounce: true },
+			);
 		}
 
-		new Setting(containerEl)
-			.setName(t("settings.memoReadMode"))
-			.setDesc(t("settings.memoReadModeDesc"))
-			.addDropdown((dropdown) =>
-				dropdown
-					.addOption("all", t("settings.memoReadModeAll"))
-					.addOption("daily", t("settings.memoReadModeDaily"))
-					.addOption("yearly", t("settings.memoReadModeYearly"))
-					.setValue(this.plugin.settings.memoReadMode)
-					.onChange(async (value) => {
-						this.plugin.settings.memoReadMode = value as "all" | "daily" | "yearly";
-						await this.plugin.saveSettings();
-						this.display();
-						await this.plugin.refreshAllMemosViews();
-					}),
-			);
+		this.bindDropdown(
+			new Setting(containerEl).setName(t("settings.memoReadMode")).setDesc(t("settings.memoReadModeDesc")),
+			"memoReadMode",
+			[
+				["all", t("settings.memoReadModeAll")],
+				["daily", t("settings.memoReadModeDaily")],
+				["yearly", t("settings.memoReadModeYearly")],
+			],
+		);
 
 		if (this.plugin.settings.memoReadMode === "all" || this.plugin.settings.memoReadMode === "daily") {
-			new Setting(containerEl)
-				.setName(t("settings.memoReadHeading"))
-				.setDesc(t("settings.memoReadHeadingDesc"))
-				.addText((text) => {
-					const commit = async (value: string) => {
-						const next = value.trim();
-						if (next === this.plugin.settings.memoReadHeading) return;
-						this.plugin.settings.memoReadHeading = next;
-						await this.plugin.saveSettings();
-						await this.plugin.refreshAllMemosViews();
-					};
-					text
-						.setPlaceholder("## memos")
-						.setValue(this.plugin.settings.memoReadHeading);
-					text.inputEl.addEventListener("change", () => this.flushOrCommit("memoReadHeading", () => commit(text.getValue())));
-				});
+			this.bindText(
+				new Setting(containerEl).setName(t("settings.memoReadHeading")).setDesc(t("settings.memoReadHeadingDesc")),
+				"memoReadHeading",
+				{ placeholder: "## memos" },
+			);
 		}
 
 		this.displayWechatSettings(containerEl);
@@ -290,9 +251,7 @@ export class MemosSettingTab extends PluginSettingTab {
 
 	private displayWechatSettings(containerEl: HTMLElement): void {
 		// 微信收信依赖 Node 传输，移动端隐藏整块设置
-		if (!isNodeTransportAvailable()) {
-			return;
-		}
+		if (!isNodeTransportAvailable()) return;
 		const wechat = this.plugin.settings.wechat;
 
 		new Setting(containerEl).setName(t("settings.wechat.heading")).setHeading();
@@ -305,117 +264,57 @@ export class MemosSettingTab extends PluginSettingTab {
 		if (loggedIn) {
 			statusSetting
 				.addButton((btn) =>
-					btn
-						.setButtonText(t("settings.wechat.reloginButton"))
-						.onClick(() => {
-							this.plugin.wechat.openLogin();
-						}),
+					btn.setButtonText(t("settings.wechat.reloginButton")).onClick(() => {
+						this.plugin.wechat.openLogin();
+					}),
 				)
 				.addButton((btn) =>
-					btn
-						.setButtonText(t("settings.wechat.logoutButton"))
-						.setCta()
-						.onClick(async () => {
-							await this.plugin.wechat.logout();
-						}),
+					btn.setButtonText(t("settings.wechat.logoutButton")).setCta().onClick(async () => {
+						await this.plugin.wechat.logout();
+					}),
 				);
 		} else {
 			statusSetting.addButton((btn) =>
-				btn
-					.setButtonText(t("settings.wechat.loginButton"))
-					.setCta()
-					.onClick(() => {
-						this.plugin.wechat.openLogin();
-					}),
+				btn.setButtonText(t("settings.wechat.loginButton")).setCta().onClick(() => {
+					this.plugin.wechat.openLogin();
+				}),
 			);
 		}
 
-		new Setting(containerEl)
-			.setName(t("settings.wechat.attachmentFolder"))
-			.setDesc(t("settings.wechat.attachmentFolderDesc"))
-			.addText((text) =>
-				text
-					.setPlaceholder("Attachments/wechat")
-					.setValue(wechat.attachmentFolder)
-					.onChange(async (value) => {
-						wechat.attachmentFolder = value.trim();
-						await this.plugin.saveSettings();
-					}),
-			);
+		this.bindWechatText(
+			new Setting(containerEl).setName(t("settings.wechat.attachmentFolder")).setDesc(t("settings.wechat.attachmentFolderDesc")),
+			"attachmentFolder",
+			{ placeholder: "Attachments/wechat", debounce: true, invalidMessage: t("settings.wechat.attachmentFolderDesc") },
+		);
 
-		new Setting(containerEl)
-			.setName(t("settings.wechat.articleFolder"))
-			.setDesc(t("settings.wechat.articleFolderDesc"))
-			.addText((text) =>
-				text
-					.setPlaceholder("Wechat articles")
-					.setValue(wechat.articleFolder)
-					.onChange(async (value) => {
-						wechat.articleFolder = value.trim();
-						await this.plugin.saveSettings();
-					}),
-			);
+		this.bindWechatText(
+			new Setting(containerEl).setName(t("settings.wechat.articleFolder")).setDesc(t("settings.wechat.articleFolderDesc")),
+			"articleFolder",
+			{ placeholder: "Wechat articles", debounce: true, invalidMessage: t("settings.wechat.articleFolderDesc") },
+		);
 
-		new Setting(containerEl)
-			.setName(t("settings.wechat.clipConfirmKeyword"))
-			.setDesc(t("settings.wechat.clipConfirmKeywordDesc"))
-			.addText((text) =>
-				text
-					.setPlaceholder("剪藏")
-					.setValue(wechat.clipConfirmKeyword)
-					.onChange(async (value) => {
-						wechat.clipConfirmKeyword = value.trim();
-						await this.plugin.saveSettings();
-					}),
-			);
+		this.bindWechatText(
+			new Setting(containerEl).setName(t("settings.wechat.clipConfirmKeyword")).setDesc(t("settings.wechat.clipConfirmKeywordDesc")),
+			"clipConfirmKeyword",
+			{ placeholder: "剪藏", debounce: true },
+		);
 
-		new Setting(containerEl)
-			.setName(t("settings.wechat.autoClipPureLink"))
-			.setDesc(t("settings.wechat.autoClipPureLinkDesc"))
-			.addToggle((toggle) =>
-				toggle
-					.setValue(wechat.autoClipPureLink)
-					.onChange(async (value) => {
-						wechat.autoClipPureLink = value;
-						await this.plugin.saveSettings();
-					}),
-			);
-
-		new Setting(containerEl)
-			.setName(t("settings.wechat.localiseArticleImages"))
-			.setDesc(t("settings.wechat.localiseArticleImagesDesc"))
-			.addToggle((toggle) =>
-				toggle
-					.setValue(wechat.localiseArticleImages)
-					.onChange(async (value) => {
-						wechat.localiseArticleImages = value;
-						await this.plugin.saveSettings();
-					}),
-			);
-
-		new Setting(containerEl)
-			.setName(t("settings.wechat.saveVoiceAudio"))
-			.setDesc(t("settings.wechat.saveVoiceAudioDesc"))
-			.addToggle((toggle) =>
-				toggle
-					.setValue(wechat.saveVoiceAudio)
-					.onChange(async (value) => {
-						wechat.saveVoiceAudio = value;
-						await this.plugin.saveSettings();
-					}),
-			);
-
-		new Setting(containerEl)
-			.setName(t("settings.wechat.useMessageTime"))
-			.setDesc(t("settings.wechat.useMessageTimeDesc"))
-			.addToggle((toggle) =>
-				toggle
-					.setValue(wechat.useMessageTime)
-					.onChange(async (value) => {
-						wechat.useMessageTime = value;
-						await this.plugin.saveSettings();
-					}),
-			);
+		this.bindWechatToggle(
+			new Setting(containerEl).setName(t("settings.wechat.autoClipPureLink")).setDesc(t("settings.wechat.autoClipPureLinkDesc")),
+			"autoClipPureLink",
+		);
+		this.bindWechatToggle(
+			new Setting(containerEl).setName(t("settings.wechat.localiseArticleImages")).setDesc(t("settings.wechat.localiseArticleImagesDesc")),
+			"localiseArticleImages",
+		);
+		this.bindWechatToggle(
+			new Setting(containerEl).setName(t("settings.wechat.saveVoiceAudio")).setDesc(t("settings.wechat.saveVoiceAudioDesc")),
+			"saveVoiceAudio",
+		);
+		this.bindWechatToggle(
+			new Setting(containerEl).setName(t("settings.wechat.useMessageTime")).setDesc(t("settings.wechat.useMessageTimeDesc")),
+			"useMessageTime",
+		);
 	}
 
 	private buildDailyNotesPathDesc(): DocumentFragment {

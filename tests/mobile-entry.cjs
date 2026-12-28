@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { loadTs } = require('./helpers/loadEntryStore.cjs');
+const { loadTs, loadEntryCoordinator } = require('./helpers/loadEntryStore.cjs');
 
 const { MobileEntry } = loadTs('src/ui/mobileEntry.ts', {
   obsidian: { setIcon() {} },
@@ -101,14 +101,21 @@ test('mobile commands preserve notes and use the active view for explicit journa
     getViewType() { return 'memos-view'; }
     setSourceMode(mode) { this.mode = mode; }
   }
+  const entryCoordinator = loadEntryCoordinator({
+    obsidian: { Plugin: class {} },
+    MemosView: View,
+    types: { VIEW_TYPE_MEMOS: 'memos-view' },
+  });
   const Plugin = loadTs('src/main.ts', {
     obsidian: { Plugin: class {} },
     './settings': { DEFAULT_SETTINGS: {} },
     './wechat/wechatPlugin': { WechatIntegration: class {} },
+    './memos/entryCoordinator': entryCoordinator,
     './memos/ui/memosView': { MemosView: View },
     './types': { VIEW_TYPE_MEMOS: 'memos-view' },
   }).default;
   plugin.mobileEntry = entry;
+  Object.defineProperty(plugin, 'coordinator', Object.getOwnPropertyDescriptor(Plugin.prototype, 'coordinator'));
   plugin.activateMemosView = Plugin.prototype.activateMemosView;
   const tab = { view: {}, async setViewState(state) { this.state = state; this.view = new View(); } };
   plugin.app.workspace.getLeaf = mode => { assert.equal(mode, 'tab'); return tab; };
@@ -122,22 +129,27 @@ test('mobile commands preserve notes and use the active view for explicit journa
 
 test('a deferred open cannot reveal a tab after unload, and only the active bound note switches', async () => {
   class MarkdownView { constructor() { this.file = { path: 'Bound.md' }; } }
+  const entryCoordinator = loadEntryCoordinator({
+    obsidian: { Plugin: class {}, MarkdownView },
+    types: { VIEW_TYPE_MEMOS: 'memos-view' },
+    pathUtil: { normalizeBoundPath: path => path },
+  });
   const Plugin = loadTs('src/main.ts', {
     obsidian: { Plugin: class {}, MarkdownView },
     './settings': { DEFAULT_SETTINGS: { boundFilePath: 'Bound.md' } },
     './wechat/wechatPlugin': { WechatIntegration: class {} },
+    './memos/entryCoordinator': entryCoordinator,
     './memos/ui/memosView': { MemosView: class {} },
     './types': { VIEW_TYPE_MEMOS: 'memos-view' },
-    './utils/path': { normalizeBoundPath: path => path },
   }).default;
   const plugin = new Plugin();
   let active, switched, revealed = false;
   const target = { view: new MarkdownView(), async setViewState() { switched = this; } };
   plugin.app = { workspace: { getMostRecentLeaf: () => active, revealLeaf() { revealed = true; } } };
-  await plugin.handleFileOpen(target.view.file);
+  await plugin.coordinator.handleFileOpen(target.view.file);
   assert.equal(switched, undefined);
   active = target;
-  const pending = plugin.handleFileOpen(target.view.file);
+  const pending = plugin.coordinator.handleFileOpen(target.view.file);
   plugin.unloading = true;
   await pending;
   assert.equal(switched, target);
@@ -154,7 +166,14 @@ test('mobile launcher CSS adapts to Android native chrome, iOS phones, and table
   assert.match(css, /body\.is-mobile\.is-tablet\s+button\.justwrite-mobile-launcher\s*\{[^}]*bottom:\s*calc\(var\(--safe-area-inset-bottom,/);
 });
 
-test('iPad tablet CSS keeps topbar visible, beats Obsidian tablet button padding, and enables card containment', () => {
+test('mobile back-to-top reserves a toolbar slot outside the reading area', () => {
+  const css = require('node:fs').readFileSync('styles.css', 'utf8');
+  assert.match(css, /\.memos-topbar\s+\.memos-back-to-top:not\(\.is-visible\)\s*\{[^}]*visibility:\s*hidden/);
+  assert.match(css, /\.memos-back-to-top:not\(\.memos-topbar-icon-button\)\s*\{[^}]*position:\s*absolute/);
+  assert.doesNotMatch(css, /\.memos-back-to-top(?:\.is-visible)?\s*\{[^}]*(?:position:\s*absolute|transform:\s*translate)/);
+});
+
+test('iPad tablet and mobile touch-scroll CSS keep topbar visible, avoid content-visibility scroll traps, and style sticky disclosure', () => {
   const fs = require('node:fs');
   const css = fs.readFileSync('styles.css', 'utf8');
   assert.doesNotMatch(css, /body\.is-mobile\s+\.memos-shell:not\(\.is-compact\)\s+\.memos-main-header:has\(\.memos-composer:not\(\.is-collapsed\)\)/);
@@ -164,5 +183,19 @@ test('iPad tablet CSS keeps topbar visible, beats Obsidian tablet button padding
   assert.match(css, /body\.is-mobile\.is-tablet\s+\.memos-shell\s+button\.memos-tool-button\s*\{[^}]*padding:\s*0/);
   assert.match(css, /body\.is-mobile\.is-tablet\s+\.memos-shell\s+button\.memos-menu-button\s*\{[^}]*padding:\s*0/);
   assert.match(css, /body\.is-mobile\.is-tablet\s+\.memos-shell\s+button\.memos-status-all-toggle\s*\{[^}]*padding:\s*0/);
-  assert.match(css, /\.memos-card:not\(\.is-editing\)\s*\{[^}]*contain:\s*layout\s+style[^}]*content-visibility:\s*auto/);
+  // Long-card touch scrolling safety: no content-visibility display locking, no layout containment on scrollers,
+  // and no ancestor touch-action: pan-y that would block horizontal pre/table/toolbar scrolling or pinch-zoom
+  assert.doesNotMatch(css, /content-visibility:\s*auto/);
+  assert.match(css, /\.workspace-leaf-content\[data-type="memos-view"\]\s+\.view-content[^}]*flex:\s*1\s+1\s+0;\s*height:\s*auto;\s*min-height:\s*0/);
+  assert.match(css, /\.memos-layout\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)/);
+  assert.match(css, /\.memos-main-body\s*\{[^}]*overscroll-behavior-y:\s*contain[^}]*padding:\s*0/);
+  assert.doesNotMatch(css, /\.memos-main-body\s*\{[^}]*(?:contain:\s*layout|touch-action:\s*pan-y)/);
+  assert.doesNotMatch(css, /\.memos-sidebar\s*\{[^}]*(?:contain:\s*layout|touch-action:\s*pan-y)/);
+  assert.match(css, /\.memos-sticky-day-head\s*\{[^}]*z-index:\s*4/);
+  assert.match(css, /\.memos-card:not\(\.is-editing\)\s*\{[^}]*contain:\s*style/);
+  assert.match(css, /\.memos-disclosure\s*\{[^}]*height:\s*auto[^}]*margin:\s*10px\s+0\s+0\s+auto[^}]*color:\s*var\(--text-accent\)\s*!important/);
+  assert.match(css, /\.memos-card\.is-expanded\s+\.memos-disclosure\s*\{[^}]*position:\s*sticky[^}]*background:\s*var\(--background-primary\)\s*!important/);
+  assert.doesNotMatch(css, /\.memos-card\.is-expanded\s+\.memos-disclosure:hover\s*\{[^}]*background:\s*var\(--background-modifier-hover\)/);
+  assert.match(css, /@media\s*\(hover:\s*hover\)\s*\{[\s\S]*?\.memos-card\.is-expanded\s+\.memos-disclosure:hover/);
+  assert.match(css, /body\.is-mobile\.is-android\.is-phone\s+\.memos-shell:not\(\.is-compact\)\s+\.memos-card\.is-expanded\s+\.memos-disclosure/);
 });

@@ -1,10 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { loadTs: load, loadEntryStoreModules } = require('./helpers/loadEntryStore.cjs');
+const { loadEntryStoreModules } = require('./helpers/loadEntryStore.cjs');
 class TFile {}
 class TFolder {}
 const obsidian = { TFile, TFolder, Vault: { recurseChildren() {} }, normalizePath: (s) => s };
-const { parser: p, memoWriter: writer, entryStore: { EntryStore } } = loadEntryStoreModules(obsidian);
+const { parser: p, memoWriter: writer, entryStore: { EntryStore, captureDate } } = loadEntryStoreModules(obsidian);
 const file = Object.assign(new TFile(), {path:'Journal/2026-12-09.md',basename:'2026-12-09',stat:{mtime:0}});
 const note = '---\ntest: true\n---\n\n## Diary\n- 09:30 diary bullet\n\n\n\n```md\n## Memos\n```\n\n## Memos draft\n- 10:00 draft\n\n## Memos\n- 14:00\n  desired memo\n  \n  - nested item\n\n## Later\n- 15:00 later diary';
 test('strict heading uses global source indices and ignores prefix/fenced headings',()=>{
@@ -30,7 +30,6 @@ test('multi-paragraph Markdown roundtrip',()=>{
  assert.equal(p.parseMemoBlock(p.serializeMemoBlock(body,'12:00'),'HH:mm').content,body);
 });
 test('capture date aligns with JustWrite across midnight',()=>{
- const {captureDate}=load('src/memos/core/captureClock.ts');
  const wall=captureDate(new Date('2026-12-09T18:00:00Z'),'Asia/Singapore');
  assert.equal(wall.getUTCDate(),10);
  assert.equal(wall.getUTCHours(),2);
@@ -58,7 +57,6 @@ test('code indentation, hard breaks, blank code lines and literal status markers
  }
 });
 test('wall fields are independent of this computer daylight-saving gaps',()=>{
- const {captureDate}=load('src/memos/core/captureClock.ts');
  const wall=captureDate(new Date('2026-03-07T18:30:00Z'),'Asia/Singapore');
  assert.equal(wall.getUTCDate(),8);assert.equal(wall.getUTCHours(),2);assert.equal(wall.getUTCMinutes(),30);
 });

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { loadTs: load, loadEntryStoreModules } = require('./helpers/loadEntryStore.cjs');
+const { loadTs: load, loadEntryStoreModules, loadEntryCoordinator } = require('./helpers/loadEntryStore.cjs');
 
 class TFile {
   constructor(path) {
@@ -11,12 +11,12 @@ class TFile {
 }
 class TFolder {}
 const obsidian = { Plugin: class {}, Notice: class {}, TFile, TFolder, Vault: { recurseChildren() {} }, normalizePath: (s) => s };
-const { parser, memoWriter: writer, entryStore } = loadEntryStoreModules(obsidian, {
-  captureClock: { captureDate: (d) => d },
-});
+const { parser, memoWriter: writer, entryStore } = loadEntryStoreModules(obsidian);
+const entryCoordinator = loadEntryCoordinator({ obsidian, i18n: { t: (s) => s } });
 const Plugin = load('src/main.ts', {
   obsidian,
   './memos/core/entryStore': entryStore,
+  './memos/entryCoordinator': entryCoordinator,
   './i18n': { t: (s) => s },
   './settings': { DEFAULT_SETTINGS: {} },
   './wechat/wechatPlugin': { WechatIntegration: class { stop() {} } },
@@ -46,9 +46,9 @@ function fixture(mode, initial, competitor) {
     },
   };
   plugin.app = { vault };
-  plugin.settings = { memoStoreMode: mode, memoFolder: 'Memos', timestampFormat: 'HH:mm', memoStoreHeading: 'Memos' };
-  plugin.refreshAllMemosViews = async () => {};
-  const capture = (s) => plugin.appendMemoToToday(s, { refresh: false, timestamp: new Date('2026-12-09T11:30:00Z') });
+  plugin.settings = { memoStoreMode: mode, memoFolder: 'Memos', timestampFormat: 'HH:mm', memoStoreHeading: 'Memos', captureTimezone: 'UTC' };
+  plugin.coordinator.refreshAllViews = async () => {};
+  const capture = (s) => plugin.coordinator.captureMemo(s, { refresh: false, timestamp: new Date('2026-12-09T11:30:00Z') });
   const read = () => (mode === 'daily'
     ? parser.parseDailyNoteToMemos(file, raw, 'HH:mm', 'Memos')
     : parser.parseYearlyNoteToMemos(file, raw, 'HH:mm'));
@@ -122,7 +122,15 @@ for (const mode of ['yearly', 'daily']) {
     const before = '---\r\nkind: memo\r\n---\r\n\r\n' + heading + '\r\n';
     const after = '```md\r\n- 11:30\r\n  wx\r\n```\r\n\r\n\r\n## Journal\r\n- 11:30\r\n  wx\r\n';
     const f = fixture(mode, before + after);
-    const agent = new WechatAgent({ plugin: f.plugin, wechat: { clipConfirmKeyword: '' } });
+    const agent = new WechatAgent({
+      sink: {
+        app: f.plugin.app,
+        getImageEmbedStyle: () => 'wikilink',
+        captureMemo: (content, opts) => f.plugin.coordinator.captureMemo(content, opts),
+        undoCapturedMemo: (capture) => f.plugin.coordinator.undoCapturedMemo(capture),
+      },
+      wechat: { clipConfirmKeyword: '' },
+    });
     agent.lastMemo = await f.capture('wx');
     const [reply] = await Promise.all([
       agent.handle({ item_list: [{ type: 1, text_item: { text: 'undo' } }] }),
@@ -137,7 +145,15 @@ for (const mode of ['yearly', 'daily']) {
 
 test('WeChat undo refuses an exact duplicate, retains annotations and changed records', async () => {
   const f = fixture('daily', '## Memos\n- 11:30\n  wx\n');
-  const agent = new WechatAgent({ plugin: f.plugin, wechat: { clipConfirmKeyword: '' } });
+  const agent = new WechatAgent({
+    sink: {
+      app: f.plugin.app,
+      getImageEmbedStyle: () => 'wikilink',
+      captureMemo: (content, opts) => f.plugin.coordinator.captureMemo(content, opts),
+      undoCapturedMemo: (capture) => f.plugin.coordinator.undoCapturedMemo(capture),
+    },
+    wechat: { clipConfirmKeyword: '' },
+  });
   agent.lastMemo = await f.capture('wx');
   const before = f.raw();
   assert.match(await agent.undo(), /ambiguous/);

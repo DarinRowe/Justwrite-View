@@ -425,8 +425,10 @@ test('WechatIntegration persists cursor, dispatches replies, and pauses on -14 s
       imageEmbedStyle: 'wikilink',
       wechat: { ...types.DEFAULT_WECHAT_SETTINGS, botToken: 'tok-1', baseUrl: 'https://ilink.test' },
     },
-    appendMemoToToday: async (content) => { const c = { filePath: '2026-12-10.md', content }; captured.push(c); return c; },
-    undoCapturedMemo: async () => 'ok',
+    coordinator: {
+      captureMemo: async (content) => { const c = { filePath: '2026-12-10.md', content }; captured.push(c); return c; },
+      undoCapturedMemo: async () => 'ok',
+    },
   };
 
   let now = 1_000_000;

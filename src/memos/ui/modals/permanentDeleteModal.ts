@@ -1,7 +1,7 @@
 import { Modal, TFile, setIcon, type App } from "obsidian";
 import { t } from "../../../i18n";
 import type { DeletableAttachment } from "../../core/entryStore";
-import { classifyAttachmentExtension } from "../../core/viewModel";
+import { classifyAttachmentExtension } from "../../../utils/embed";
 
 function getAttachmentIcon(file: TFile): string {
 	switch (classifyAttachmentExtension(file.extension)) {

@@ -114,6 +114,10 @@ export interface MemoEditorOptions {
 	setPreview: (preview: boolean) => void;
 	onBeforeInsert?: () => void;
 	onAfterFullscreenSave?: (value: string) => void;
+	onFlushDraft?: () => void;
+	onFullscreenOpen?: () => void;
+	onFullscreenDraftChange?: (value: string) => void;
+	onFullscreenCancel?: () => void;
 	resolveLiveTextarea?: () => HTMLTextAreaElement | null;
 	resolveLivePreview?: () => HTMLElement | null;
 }
@@ -125,6 +129,7 @@ export interface MountedMemoEditor {
 	renderPreviewState: () => Promise<void>;
 	exitPreview: () => void;
 	autosize: () => void;
+	flushValue: (silent?: boolean) => void;
 	dismissCompletion: (target: Element | null) => boolean;
 }
 
@@ -259,8 +264,30 @@ export function mountMemoEditor(options: MemoEditorOptions): MountedMemoEditor {
 
 	textareaEl.value = options.getValue();
 
+	const flushValue = (silent = false): void => {
+		if (textareaEl.value === options.getValue()) return;
+		if (silent || host.isClosed?.()) {
+			options.setValue(textareaEl.value);
+			return;
+		}
+		notifyValueChange(textareaEl.value);
+	};
+
 	textareaEl.addEventListener("input", () => {
 		notifyValueChange(textareaEl.value);
+	});
+	// Flush Android/iOS IME commits and blur transitions immediately so switching apps never drops composing text.
+	textareaEl.addEventListener("compositionend", () => {
+		flushValue();
+		options.onFlushDraft?.();
+	});
+	textareaEl.addEventListener("change", () => {
+		flushValue();
+		options.onFlushDraft?.();
+	});
+	textareaEl.addEventListener("blur", () => {
+		flushValue();
+		options.onFlushDraft?.();
 	});
 	textareaEl.addEventListener("paste", (event) => {
 		void handleImagePaste(host, event, textareaEl, options.sourcePath);
@@ -353,19 +380,30 @@ export function mountMemoEditor(options: MemoEditorOptions): MountedMemoEditor {
 	if (Platform?.isPhone) {
 		addDivider();
 		addTool("maximize", t("view.expandEditor"), () => {
-			new MemosFullscreenEditorModal(host.app, options.getValue(), (value) => {
-				options.setValue(value);
-				const liveTextarea = options.resolveLiveTextarea?.() ?? (textareaEl.isConnected ? textareaEl : null);
-				if (liveTextarea) {
-					liveTextarea.value = value;
-					autosizeTextarea(liveTextarea, host.getScrollContainer());
-				}
-				options.onAfterFullscreenSave?.(value);
-				const livePreview = options.resolveLivePreview?.() ?? (previewEl.isConnected ? previewEl : null);
-				if (options.getPreview() && livePreview) {
-					void renderPreviewContent(livePreview);
-				}
-			}).open();
+			flushValue();
+			options.onFullscreenOpen?.();
+			new MemosFullscreenEditorModal(
+				host.app,
+				options.getValue(),
+				(value) => {
+					options.setValue(value);
+					const liveTextarea = options.resolveLiveTextarea?.() ?? (textareaEl.isConnected ? textareaEl : null);
+					if (liveTextarea) {
+						liveTextarea.value = value;
+						autosizeTextarea(liveTextarea, host.getScrollContainer());
+					}
+					options.onAfterFullscreenSave?.(value);
+					options.onFlushDraft?.();
+					const livePreview = options.resolveLivePreview?.() ?? (previewEl.isConnected ? previewEl : null);
+					if (options.getPreview() && livePreview) {
+						void renderPreviewContent(livePreview);
+					}
+				},
+				{
+					onDraftChange: options.onFullscreenDraftChange,
+					onCancel: options.onFullscreenCancel,
+				},
+			).open();
 		});
 	}
 
@@ -399,6 +437,7 @@ export function mountMemoEditor(options: MemoEditorOptions): MountedMemoEditor {
 		renderPreviewState,
 		exitPreview,
 		autosize: () => autosizeTextarea(textareaEl, host.getScrollContainer()),
+		flushValue,
 		dismissCompletion: (target: Element | null) => (!destroyed ? controller.dismiss(target) : false),
 	};
 }

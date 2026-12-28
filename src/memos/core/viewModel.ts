@@ -1,4 +1,9 @@
 import type { MemoEntry } from "../../types";
+import {
+	attachmentEmbedTargets,
+	classifyAttachmentExtension,
+	extractAttachmentTargetExtension,
+} from "../../utils/embed";
 
 const tagCollator = new Intl.Collator(undefined, { numeric: true });
 export function compareTagNames(left: string, right: string): number {
@@ -105,16 +110,6 @@ export function computeViewFilterCounts(memos: MemoEntry[], now = new Date()): V
 	return counts;
 }
 
-export interface MemosViewModel {
-	filteredMemos: MemoEntry[];
-	tagStats: TagStat[];
-	heatmap: HeatmapWeek[];
-	heatmapMonths: HeatmapMonthLabel[];
-	totalMemos: number;
-	totalTags: number;
-	totalDays: number;
-}
-
 /** Match common short ASCII queries without copying each mixed-language memo to lowercase. */
 function keywordMatcher(query: string): (value: string) => boolean {
 	if (query.length > 128 || /[\u0080-\uffff]/.test(query)) {
@@ -149,41 +144,6 @@ export function filterMemos(
 		return !matchesKeyword || matchesKeyword(memo.content) || matchesKeyword(memo.sourceBasename)
 			|| memo.tags.some(matchesKeyword);
 	}).sort((left, right) => compareMemos(left, right, sortOrder));
-}
-
-export function buildViewModel(
-	memos: MemoEntry[],
-	searchTerm: string,
-	activeTag: string | null,
-	activeDayKey: string | null,
-	sortOrder: MemosSortOrder,
-	statusFilter: MemosStatusFilter,
-	viewFilter: MemosViewFilter = "none",
-): MemosViewModel {
-	const filteredMemos = filterMemos(memos, searchTerm, activeTag, activeDayKey, sortOrder, statusFilter, viewFilter);
-
-	const { heatmap, heatmapMonths, totalDays } = buildMemoHeatmap(memos);
-	let totalMemos = 0;
-	const tagCounts = new Map<string, number>();
-	for (const memo of memos) {
-		if (memo.archivedAt || memo.deletedAt) continue;
-		totalMemos++;
-		for (const tag of memo.tags) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
-	}
-
-	const tagStats = [...tagCounts.entries()]
-		.map(([tag, count]) => ({ tag, count }))
-		.sort((left, right) => compareTagNames(left.tag, right.tag));
-
-	return {
-		filteredMemos,
-		tagStats,
-		heatmap,
-		heatmapMonths,
-		totalMemos,
-		totalTags: tagCounts.size,
-		totalDays,
-	};
 }
 
 function matchesStatusFilter(memo: MemoEntry, statusFilter: MemosStatusFilter): boolean {
@@ -248,46 +208,6 @@ function hasLink(content: string): boolean {
 		|| (content.includes("://") && /https?:\/\/\S+/i.test(content));
 }
 
-export const IMAGE_ATTACHMENT_EXTENSIONS: ReadonlySet<string> = new Set([
-	"png", "jpg", "jpeg", "gif", "svg", "webp", "bmp", "ico", "avif",
-]);
-export const AUDIO_ATTACHMENT_EXTENSIONS: ReadonlySet<string> = new Set([
-	"mp3", "wav", "ogg", "m4a", "flac", "aac", "opus",
-]);
-export const VIDEO_ATTACHMENT_EXTENSIONS: ReadonlySet<string> = new Set([
-	"mp4", "webm", "mov", "mkv", "avi", "m4v",
-]);
-
-export type AttachmentMediaKind = "image" | "audio" | "video" | "file";
-
-export function classifyAttachmentExtension(ext: string): AttachmentMediaKind {
-	const lower = ext.toLowerCase();
-	if (IMAGE_ATTACHMENT_EXTENSIONS.has(lower)) return "image";
-	if (AUDIO_ATTACHMENT_EXTENSIONS.has(lower)) return "audio";
-	if (VIDEO_ATTACHMENT_EXTENSIONS.has(lower)) return "video";
-	return "file";
-}
-
-function extractTargetExtension(target: string): string {
-	const clean = target.split(/[?#]/, 1)[0] ?? "";
-	const dot = clean.lastIndexOf(".");
-	return dot >= 0 ? clean.slice(dot + 1) : "";
-}
-
-function* attachmentTargets(content: string): Generator<string> {
-	if (!content.includes("![")) return;
-	const embeds = /!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]|!\[[^\]]*\]\((?:<([^>]+)>|([^)\s]+))(?:\s[^)]*)?\)/g;
-	let match: RegExpExecArray | null;
-	while ((match = embeds.exec(content)) !== null) {
-		const target = (match[1] ?? match[2] ?? match[3] ?? "").trim();
-		if (target) yield target;
-	}
-}
-
-export function collectAttachmentEmbedTargets(content: string): string[] {
-	return [...new Set(attachmentTargets(content))];
-}
-
 const enum Attachment { image = 1, audio = 2, video = 4, file = 8 }
 const attachmentMasks = new WeakMap<MemoEntry, number>();
 
@@ -295,8 +215,8 @@ function attachmentMask(memo: MemoEntry): number {
 	const cached = attachmentMasks.get(memo);
 	if (cached !== undefined) return cached;
 	let mask = 0;
-	for (const target of attachmentTargets(memo.content)) {
-		const kind = classifyAttachmentExtension(extractTargetExtension(target));
+	for (const target of attachmentEmbedTargets(memo.content)) {
+		const kind = classifyAttachmentExtension(extractAttachmentTargetExtension(target));
 		if (kind === "image") mask |= Attachment.image;
 		else if (kind === "audio") mask |= Attachment.audio;
 		else if (kind === "video") mask |= Attachment.video;
@@ -413,7 +333,7 @@ function addDays(date: Date, days: number): Date {
 	return startOfDay(nextDate);
 }
 
-function formatLocalDayKey(date: Date): string {
+export function formatLocalDayKey(date: Date): string {
 	const year = date.getFullYear();
 	const month = String(date.getMonth() + 1).padStart(2, "0");
 	const day = String(date.getDate()).padStart(2, "0");

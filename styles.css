@@ -1,7 +1,11 @@
 .workspace-leaf-content[data-type="memos-view"] .view-content,
 .workspace-leaf-content[data-type="memos-view-sidebar"] .view-content {
+	display: flex;
+	flex-direction: column;
+	flex: 1 1 0;
+	height: auto;
+	min-height: 0;
 	padding: 0;
-	height: 100%;
 	overflow: hidden;
 }
 
@@ -11,7 +15,10 @@
 }
 
 .memos-shell {
+	flex: 1 1 0;
+	width: 100%;
 	height: 100%;
+	min-height: 0;
 	box-sizing: border-box;
 	max-width: 1200px;
 	margin: 0 auto;
@@ -26,7 +33,9 @@
 .memos-layout {
 	display: grid;
 	grid-template-columns: 240px minmax(0, 1fr);
+	grid-template-rows: minmax(0, 1fr);
 	gap: 0;
+	flex: 1 1 0;
 	height: 100%;
 	min-height: 0;
 }
@@ -37,8 +46,8 @@
 	padding: 16px 12px 16px 0;
 	overflow-y: auto;
 	overflow-x: hidden;
-	overscroll-behavior: contain;
-	contain: layout style;
+	overscroll-behavior-y: contain;
+	-webkit-overflow-scrolling: touch;
 	border-right: 1px solid var(--background-modifier-border);
 }
 
@@ -1429,16 +1438,17 @@ body.is-mobile .modal.memos-fs-editor {
 	min-height: 0;
 	overflow-y: auto;
 	overflow-x: hidden;
-	overscroll-behavior: contain;
-	contain: layout style;
-	padding: 0 0 80px;
+	overscroll-behavior-y: contain;
+	-webkit-overflow-scrolling: touch;
+	/* Keep padding-bottom on .memos-stream (never the scrollport) so sticky bottom offsets stay exact in Chromium. */
+	padding: 0;
 	position: relative;
 }
 
 .memos-sticky-day-head {
 	position: sticky;
 	top: 4px;
-	z-index: 2;
+	z-index: 4;
 	display: flex;
 	align-items: center;
 	align-self: center;
@@ -1468,7 +1478,12 @@ body.is-mobile .modal.memos-fs-editor {
 	white-space: nowrap;
 }
 
-.memos-back-to-top {
+/* Reserve the mobile toolbar slot so scrolling never shifts the other controls. */
+.memos-topbar .memos-back-to-top:not(.is-visible) {
+	visibility: hidden;
+}
+
+.memos-back-to-top:not(.memos-topbar-icon-button) {
 	position: absolute;
 	left: 50%;
 	bottom: 20px;
@@ -1493,19 +1508,19 @@ body.is-mobile .modal.memos-fs-editor {
 	transition: opacity 150ms ease, transform 150ms ease, color 100ms ease, border-color 100ms ease;
 }
 
-.memos-back-to-top.is-visible {
+.memos-back-to-top:not(.memos-topbar-icon-button).is-visible {
 	opacity: 1;
 	pointer-events: auto;
 	transform: translate(-50%, 0);
 }
 
-.memos-back-to-top:hover {
+.memos-back-to-top:not(.memos-topbar-icon-button):hover {
 	background: var(--background-secondary) !important;
 	border-color: var(--interactive-accent);
 	color: var(--interactive-accent) !important;
 }
 
-.memos-back-to-top svg {
+.memos-back-to-top:not(.memos-topbar-icon-button) svg {
 	width: 16px;
 	height: 16px;
 }
@@ -1514,7 +1529,7 @@ body.is-mobile .modal.memos-fs-editor {
 	display: flex;
 	flex-direction: column;
 	gap: 8px;
-	padding-top: 8px;
+	padding: 8px 0 80px;
 }
 
 .memos-day-head {
@@ -1545,9 +1560,7 @@ body.is-mobile .modal.memos-fs-editor {
 }
 
 .memos-card:not(.is-editing) {
-	contain: layout style;
-	content-visibility: auto;
-	contain-intrinsic-size: auto 120px;
+	contain: style;
 }
 
 @media (hover: hover) {
@@ -3016,6 +3029,9 @@ body.is-mobile.is-phone .memos-shell:not(.is-compact) .memos-composer:not(.is-co
 }
 
 /* Long-memo reading: preserve the rendered Markdown and reveal it in place. */
+.memos-card-body {
+	position: relative;
+}
 .memos-card-content.is-preview {
 	max-height: 320px;
 	overflow: hidden;
@@ -3023,11 +3039,60 @@ body.is-mobile.is-phone .memos-shell:not(.is-compact) .memos-composer:not(.is-co
 	mask-image: linear-gradient(to bottom, #000 78%, transparent 100%);
 }
 .memos-disclosure {
-	align-self: flex-start;
-	margin-top: 12px;
-	color: var(--text-accent);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	/* Keep the tap target centered at the same x position for both labels. */
+	box-sizing: border-box;
+	width: min(7.5em, 100%);
+	height: auto;
+	margin: 10px 0 0 auto;
+	padding: 5px 12px;
+	border: 1px solid transparent;
+	border-radius: 999px;
+	background: transparent !important;
+	box-shadow: none !important;
+	color: var(--text-accent) !important;
+	font-size: 12.5px;
+	line-height: 1.4;
+	cursor: pointer;
+	touch-action: manipulation;
+	overflow-anchor: none;
+	transition: background-color 120ms ease, border-color 120ms ease, transform 100ms ease;
 }
-.memos-disclosure[hidden] { display: none; }
+.memos-card.is-expanded .memos-disclosure {
+	position: sticky;
+	bottom: 12px;
+	z-index: 2;
+	background: var(--background-primary) !important;
+	color: var(--text-accent) !important;
+	border: 1px solid var(--background-modifier-border);
+	box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14) !important;
+}
+.memos-card.is-expanded .memos-disclosure:active {
+	transform: scale(0.97);
+}
+@media (hover: hover) {
+	.memos-disclosure:hover {
+		background: var(--background-modifier-hover) !important;
+	}
+	.memos-card.is-expanded .memos-disclosure:hover {
+		background: color-mix(in srgb, var(--background-primary) 90%, var(--interactive-accent)) !important;
+		border-color: var(--interactive-accent);
+	}
+}
+body.theme-dark .memos-card.is-expanded .memos-disclosure {
+	background: var(--background-secondary-alt, var(--background-primary)) !important;
+	box-shadow: 0 3px 12px rgba(0, 0, 0, 0.45) !important;
+}
+.memos-shell.is-compact .memos-disclosure {
+	font-size: 12px;
+	padding: 3px 9px;
+}
+.memos-shell.is-compact .memos-card.is-expanded .memos-disclosure {
+	bottom: 8px;
+}
+.memos-disclosure[hidden] { display: none !important; }
 .memos-disclosure:focus-visible,
 .memos-composer-collapsed-bar:focus-visible,
 .memos-composer-collapse:focus-visible {
@@ -3357,12 +3422,14 @@ body.is-mobile.is-phone .memos-shell:not(.is-compact) .memos-composer:not(.is-co
 .memos-card-content pre {
 	overflow-x: auto;
 	max-width: 100%;
+	-webkit-overflow-scrolling: touch;
 }
 
 .memos-card-content table {
 	display: block;
 	overflow-x: auto;
 	max-width: 100%;
+	-webkit-overflow-scrolling: touch;
 }
 
 .memos-card-content img {
@@ -3655,13 +3722,21 @@ body.is-mobile .memos-composer-collapsed-clear {
 
 body.is-mobile .memos-stream {
 	padding-top: 4px;
-}
-
-body.is-mobile .memos-main-body {
 	padding-bottom: calc(96px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
-body.is-mobile .memos-back-to-top {
+body.is-mobile .memos-main > .memos-back-to-top {
+	bottom: calc(76px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+}
+
+body.is-mobile .memos-disclosure {
+	height: auto;
+	min-height: 34px;
+	padding: 5px 12px;
+	font-size: 13px;
+}
+
+body.is-mobile.is-phone .memos-shell:not(.is-compact) .memos-card.is-expanded .memos-disclosure {
 	bottom: calc(76px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
@@ -3669,7 +3744,7 @@ body.is-mobile .memos-sidebar {
 	padding-bottom: calc(88px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
-body.is-mobile.is-android.is-phone .memos-main-body {
+body.is-mobile.is-android.is-phone .memos-stream {
 	padding-bottom: calc(
 		var(--navbar-bottom-offset, calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 16px))
 		+ var(--navbar-height, 64px)
@@ -3677,7 +3752,19 @@ body.is-mobile.is-android.is-phone .memos-main-body {
 	);
 }
 
-body.is-mobile.is-android.is-phone .memos-back-to-top {
+body.is-mobile.is-android.is-phone .memos-shell.is-compact .memos-stream {
+	padding-bottom: 16px;
+}
+
+body.is-mobile.is-android.is-phone .memos-main > .memos-back-to-top {
+	bottom: calc(
+		var(--navbar-bottom-offset, calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 16px))
+		+ var(--navbar-height, 64px)
+		+ 12px
+	);
+}
+
+body.is-mobile.is-android.is-phone .memos-shell:not(.is-compact) .memos-card.is-expanded .memos-disclosure {
 	bottom: calc(
 		var(--navbar-bottom-offset, calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 16px))
 		+ var(--navbar-height, 64px)
@@ -3791,7 +3878,7 @@ body.is-mobile .memos-topbar-icon-button svg {
 		font-size: 13px;
 	}
 
-	.memos-main-body {
+	.memos-stream {
 		padding-bottom: calc(88px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
 	}
 }
@@ -4082,14 +4169,10 @@ body.is-mobile .memos-topbar-icon-button svg {
 	}
 }
 
-@container memos-shell (max-width: 330px) {
+/* Keep all four actions and the three source tabs on one row on narrow phones. */
+@container memos-shell (max-width: 370px) {
 	body.is-mobile .memos-shell:not(.is-compact) .memos-main-header {
 		column-gap: 4px;
-	}
-
-	body.is-mobile .memos-shell:not(.is-compact) .memos-composer.is-collapsed:not(.has-draft) .memos-composer-collapsed-bar {
-		padding: 0 11px 0 9px;
-		gap: 5px;
 	}
 
 	body.is-mobile .memos-shell:not(.is-compact) .memos-sidebar-toggle,
@@ -4114,6 +4197,21 @@ body.is-mobile .memos-topbar-icon-button svg {
 		min-height: 30px;
 		padding: 2px 6px;
 		font-size: 11.5px;
+	}
+}
+
+@container memos-shell (max-width: 330px) {
+	body.is-mobile .memos-shell:not(.is-compact) .memos-main-header {
+		column-gap: 2px;
+	}
+
+	body.is-mobile .memos-shell:not(.is-compact) .memos-source-switcher.is-mobile .memos-source-switcher-button {
+		padding-inline: 3px;
+	}
+
+	body.is-mobile .memos-shell:not(.is-compact) .memos-composer.is-collapsed:not(.has-draft) .memos-composer-collapsed-bar {
+		padding: 0 11px 0 9px;
+		gap: 5px;
 	}
 }
 
@@ -4166,7 +4264,7 @@ body.is-mobile.is-tablet .memos-main-header {
 	padding-bottom: 8px;
 }
 
-body.is-mobile.is-tablet .memos-main-body {
+body.is-mobile.is-tablet .memos-stream {
 	padding-bottom: calc(28px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
@@ -4174,7 +4272,7 @@ body.is-mobile.is-tablet .memos-sidebar {
 	padding-bottom: calc(28px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
-body.is-mobile.is-tablet .memos-back-to-top {
+body.is-mobile.is-tablet .memos-main > .memos-back-to-top {
 	bottom: calc(20px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
@@ -4330,7 +4428,12 @@ body.is-mobile.is-tablet .memos-shell button.memos-tag {
 
 body.is-mobile.is-tablet .memos-shell button.memos-disclosure {
 	height: auto;
-	padding: 4px 8px;
+	min-height: 34px;
+	padding: 5px 12px;
+}
+
+body.is-mobile.is-tablet .memos-shell:not(.is-compact) .memos-card.is-expanded .memos-disclosure {
+	bottom: calc(20px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
 body.is-mobile.is-tablet .memos-shell button.memos-journal-day,
@@ -4568,10 +4671,12 @@ body.justwrite-eink-mode .memos-status-badge,
 body.justwrite-eink-mode .memos-filter-chip,
 body.justwrite-eink-mode .memos-load-more-button,
 body.justwrite-eink-mode .memos-disclosure,
+body.justwrite-eink-mode .memos-card.is-expanded .memos-disclosure,
 body.justwrite-eink-mode .memos-inline-editor-cancel {
 	background: var(--jw-eink-bg) !important;
 	border: 1.5px solid var(--jw-eink-border) !important;
 	color: var(--jw-eink-fg) !important;
+	box-shadow: none !important;
 }
 
 body.justwrite-eink-mode .memos-composer.is-collapsed {

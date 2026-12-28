@@ -1,14 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
-const ts = require('typescript');
+const { loadStreamStateModules } = require('./helpers/loadEntryStore.cjs');
 
-const source = fs.readFileSync('src/memos/core/viewModel.ts', 'utf8');
-const exportsObject = {};
-vm.runInNewContext(ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-}).outputText, { exports: exportsObject });
+const { viewModel: exportsObject } = loadStreamStateModules();
 
 const memo = (content, index, fields = {}) => ({
   id: String(index),
