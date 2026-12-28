@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { loadTs: load, loadEntryStoreModules, loadStreamStateModules, loadEditingModules } = require('./helpers/loadEntryStore.cjs');
+const { loadTs: load, loadEntryStoreModules, loadStreamStateModules, loadEditingModules, loadEntryCoordinator } = require('./helpers/loadEntryStore.cjs');
 
 class TFile {
   constructor(path, mtime = 1000, size = 100) {
@@ -155,7 +155,7 @@ test('EntryStore journal cache skips non-date files before I/O, bounds concurren
 });
 
 test('mixed viewModel places same-day journal first, keeps pinned memos on top, and filters cleanly', () => {
-  const { filterMemos, buildViewModel } = viewModel;
+  const { filterMemos, buildMemoHeatmap } = viewModel;
   const makeDate = (dayKey, hour = 0) => {
     const d = new Date(`${dayKey}T00:00:00`);
     d.setHours(hour, 0, 0, 0);
@@ -256,8 +256,8 @@ test('mixed viewModel places same-day journal first, keeps pinned memos on top, 
 
   // Heatmap marks journal previews
   const todayKey = new Date().toISOString().slice(0, 10);
-  const vmResult = buildViewModel([{ ...journalDec7, dayKey: todayKey }], '', null, null, 'created-desc', 'all');
-  const todayCell = vmResult.heatmap.flatMap((w) => w.cells).find((c) => c.dayKey === todayKey);
+  const heatmapResult = buildMemoHeatmap([{ ...journalDec7, dayKey: todayKey }]);
+  const todayCell = heatmapResult.heatmap.flatMap((w) => w.cells).find((c) => c.dayKey === todayKey);
   if (todayCell) {
     assert.equal(todayCell.previews[0].isJournal, true);
   }
@@ -270,11 +270,14 @@ test('main vault watcher stays silent on Journal edits in Memo-only mode and ref
     includesMemoSource() { return this.mode !== 'journal'; }
     async refresh() {}
   }
+  const obsidian = { Plugin: class {}, TFile, TFolder, Vault, normalizePath: (p) => p };
+  const entryCoordinator = loadEntryCoordinator({ obsidian, MemosView: StubView });
   const Plugin = load('src/main.ts', {
-    obsidian: { Plugin: class {}, TFile, TFolder, Vault, normalizePath: (p) => p },
+    obsidian,
     './settings': { DEFAULT_SETTINGS: { defaultSourceMode: 'memos' } },
     './wechat/wechatPlugin': { WechatIntegration: class { stop() {} } },
     './memos/core/entryStore': entryStore,
+    './memos/entryCoordinator': entryCoordinator,
     './memos/ui/memosView': { MemosView: StubView },
     './types': { VIEW_TYPE_MEMOS: 'main', VIEW_TYPE_MEMOS_SIDEBAR: 'side' },
   }).default;
@@ -290,33 +293,33 @@ test('main vault watcher stays silent on Journal edits in Memo-only mode and ref
     },
   };
   plugin.dailyNotesConfig = { folder: 'Journal', format: 'YYYY-MM-DD' };
-  plugin.refreshAllMemosViews = async () => { refreshes++; };
+  plugin.coordinator.refreshAllViews = async () => { refreshes++; };
 
   // Separate folders -> no excluded heading stripped from Journal
   assert.equal(plugin.entryStore.getJournalExcludedHeading(), '');
 
   // Memo-only view open: Journal edit must NOT trigger refresh
-  plugin.handleVaultChange(new TFile('Journal/2026-12-09.md'));
+  plugin.coordinator.handleVaultChange(new TFile('Journal/2026-12-09.md'));
   await wait();
   assert.equal(refreshes, 0);
 
   // Switch to Journal view: ignore separate memo edits, but pick up a newly synced config
   activeView = new StubView('journal');
-  plugin.handleVaultChange(new TFile('Memos/2026-12-09.md'));
+  plugin.coordinator.handleVaultChange(new TFile('Memos/2026-12-09.md'));
   await wait();
   assert.equal(refreshes, 0);
-  plugin.handleVaultChange(new TFile('Journal/_justwrite_config.md'));
+  plugin.coordinator.handleVaultChange(new TFile('Journal/_justwrite_config.md'));
   await wait();
   assert.equal(refreshes, 1);
   refreshes = 0;
 
-  plugin.handleVaultChange(new TFile('Journal/2026-12-09.md'));
+  plugin.coordinator.handleVaultChange(new TFile('Journal/2026-12-09.md'));
   await wait();
   assert.equal(refreshes, 1);
 
   // Switch to All view: both Memo and Journal edits trigger refresh
   activeView = new StubView('all');
-  plugin.handleVaultChange(new TFile('Journal/2026-12-08.md'));
+  plugin.coordinator.handleVaultChange(new TFile('Journal/2026-12-08.md'));
   await wait();
   assert.equal(refreshes, 2);
 
@@ -374,6 +377,8 @@ test('MemosView lazy-loads sources by mode, preserves search on switch, and supp
       dispose() {}
       resetScrollTop() {}
       replaceVisibleCard() { return false; }
+      migrateDisclosureKey(oldKey, nextKey) { if (!this.expandedIds.delete(oldKey)) return false; this.expandedIds.add(nextKey); return true; }
+      renderStream() {}
     },
     highlightSearchMatches() {},
     memoDisclosureKey: (m) => m.id,
@@ -417,11 +422,11 @@ test('MemosView lazy-loads sources by mode, preserves search on switch, and supp
   assert.equal(journalLoads, 0);
 
   // Switch to Journal mode: preserves searchTerm, resets archived filter, zero Memo reads
-  view.searchTerm = 'OpenBot';
-  view.statusFilter = 'archived';
+  view.streamState.setSearch('OpenBot');
+  view.streamState.statusFilter = 'archived';
   view.setSourceMode('journal');
-  assert.equal(view.searchTerm, 'OpenBot');
-  assert.equal(view.statusFilter, 'all');
+  assert.equal(view.streamState.searchTerm, 'OpenBot');
+  assert.equal(view.streamState.statusFilter, 'all');
   const journalOnly = await view.readSnapshot();
   assert.equal(journalOnly.length, 1);
   assert.equal(journalOnly[0].kind, 'journal');
@@ -437,10 +442,10 @@ test('MemosView lazy-loads sources by mode, preserves search on switch, and supp
 
   // Inline editing works on journal cards, while top composer editing remains memo-only
   view.renderFilteredMemoStream = () => {};
-  view.replaceVisibleCard = () => true;
-  await view.beginInlineEditingMemo(journalEntry);
+  view.memoStream.replaceVisibleCard = () => true;
+  view.inlineEdit.begin(journalEntry);
   assert.equal(view.inlineEditingTarget, journalEntry);
-  assert.equal(view.inlineEditorValue, journalEntry.content);
+  assert.equal(view.inlineEdit.value, journalEntry.content);
 
   // Switching from All -> Journal preserves active journal inline edit; switching to Memos clears it
   view.setSourceMode('journal');
@@ -515,11 +520,14 @@ test('plugin.updateJournalEntry updates atomically, invalidates only the edited 
   class Notice {
     constructor(msg) { notices.push(msg); }
   }
+  const obsidian = { Plugin: class {}, Notice, TFile, TFolder, Vault, normalizePath: (p) => p };
+  const entryCoordinator = loadEntryCoordinator({ obsidian, i18n: { t: (k) => k } });
   const Plugin = load('src/main.ts', {
-    obsidian: { Plugin: class {}, Notice, TFile, TFolder, Vault, normalizePath: (p) => p },
+    obsidian,
     './settings': { DEFAULT_SETTINGS: { defaultSourceMode: 'journal', memoFolder: 'Memos', memoReadHeading: 'Memos' } },
     './wechat/wechatPlugin': { WechatIntegration: class { stop() {} } },
     './memos/core/entryStore': entryStore,
+    './memos/entryCoordinator': entryCoordinator,
     './memos/ui/memosView': { MemosView: class {} },
     './i18n': { t: (k) => k },
     './types': { VIEW_TYPE_MEMOS: 'main', VIEW_TYPE_MEMOS_SIDEBAR: 'side' },
@@ -560,7 +568,7 @@ test('plugin.updateJournalEntry updates atomically, invalidates only the edited 
   assert.equal(reads.get(fileB.path), 1);
 
   const day10 = initial.find((e) => e.sourcePath === fileB.path);
-  const ok = await plugin.updateJournalEntry(day10, '## 📝 Today\nDay 10 updated #focus', { refresh: false });
+  const ok = await plugin.coordinator.updateJournal(day10, '## 📝 Today\nDay 10 updated #focus', { refresh: false });
   assert.equal(ok, true);
   assert.equal(files.get(fileB.path).text, '---\ndate: 2026-12-10\n---\n\n## 📝 Today\nDay 10 updated #focus\n');
 
@@ -573,7 +581,7 @@ test('plugin.updateJournalEntry updates atomically, invalidates only the edited 
   assert.deepEqual([...day10After.tags], ['#focus']);
 
   // Stale entry fails with conflict notice and preserves newer file content
-  const staleOk = await plugin.updateJournalEntry(day10, '## 📝 Today\nStale overwrite', { refresh: false });
+  const staleOk = await plugin.coordinator.updateJournal(day10, '## 📝 Today\nStale overwrite', { refresh: false });
   assert.equal(staleOk, false);
   assert.equal(notices.at(-1), 'notices.journalChangedExternally');
   assert.equal(files.get(fileB.path).text, '---\ndate: 2026-12-10\n---\n\n## 📝 Today\nDay 10 updated #focus\n');
@@ -593,6 +601,8 @@ test('plugin.updateJournalEntry updates atomically, invalidates only the edited 
       dispose() {}
       resetScrollTop() {}
       replaceVisibleCard() { return false; }
+      migrateDisclosureKey(oldKey, nextKey) { if (!this.expandedIds.delete(oldKey)) return false; this.expandedIds.add(nextKey); return true; }
+      renderStream() {}
     },
     highlightSearchMatches() {},
     memoDisclosureKey: (m) => `${m.sourcePath}:${m.content}`,
@@ -620,32 +630,34 @@ test('plugin.updateJournalEntry updates atomically, invalidates only the edited 
   let nextResult = false;
   const view = new MemosView(null, {
     settings: { defaultSourceMode: 'journal' },
-    updateJournalEntry: async () => { journalCalls++; return nextResult; },
-    updateMemoEntry: async () => { memoCalls++; return true; },
+    coordinator: {
+      updateJournal: async () => { journalCalls++; return nextResult; },
+      updateMemo: async () => { memoCalls++; return true; },
+      refreshAfterMutation: async () => { refreshed++; },
+    },
   });
   view.contentEl = { querySelectorAll: () => [] };
-  view.refreshAfterMutation = async () => { refreshed++; };
-  view.replaceVisibleCard = () => true;
+  view.memoStream.replaceVisibleCard = () => true;
 
   // Conflict preserves draft
-  await view.beginInlineEditingMemo(day10After);
+  view.inlineEdit.begin(day10After);
   view.memoStream.expandedIds.add(`${day10After.sourcePath}:${day10After.content}`);
-  view.inlineEditorValue = '## 📝 Today\nMy unsaved draft';
-  await view.saveInlineEditedMemo(day10After);
+  view.inlineEdit.value = '## 📝 Today\nMy unsaved draft';
+  await view.inlineEdit.save(day10After);
   assert.equal(journalCalls, 1);
   assert.equal(memoCalls, 0);
   assert.equal(refreshed, 0);
   assert.equal(view.inlineEditingTarget, day10After);
-  assert.equal(view.inlineEditorValue, '## 📝 Today\nMy unsaved draft');
+  assert.equal(view.inlineEdit.value, '## 📝 Today\nMy unsaved draft');
 
   // Success clears editor, transfers expanded state, notifies journalUpdated, refreshes once
   nextResult = true;
-  await view.saveInlineEditedMemo(day10After);
+  await view.inlineEdit.save(day10After);
   assert.equal(journalCalls, 2);
   assert.equal(memoCalls, 0);
   assert.equal(refreshed, 1);
   assert.equal(view.inlineEditingTarget, null);
-  assert.equal(view.inlineEditorValue, '');
+  assert.equal(view.inlineEdit.value, '');
   assert.equal(viewNotices.at(-1), 'notices.journalUpdated');
   assert.equal(view.memoStream.expandedIds.has(`${day10After.sourcePath}:## 📝 Today\nMy unsaved draft`), true);
 });
@@ -703,11 +715,14 @@ test('activateMemosView preserves existing sourceMode and idle release frees unu
     includesJournalSource() { return this.state.sourceMode !== 'memos'; }
     includesMemoSource() { return this.state.sourceMode !== 'journal'; }
   }
+  const obsidian = { Plugin: class {}, TFile, TFolder, Vault, normalizePath: (p) => p };
+  const entryCoordinator = loadEntryCoordinator({ obsidian, MemosView: StubView });
   const Plugin = load('src/main.ts', {
-    obsidian: { Plugin: class {}, TFile, TFolder, Vault, normalizePath: (p) => p },
+    obsidian,
     './settings': { DEFAULT_SETTINGS: { defaultSourceMode: 'memos' } },
     './wechat/wechatPlugin': { WechatIntegration: class { stop() {} } },
     './memos/core/entryStore': entryStore,
+    './memos/entryCoordinator': entryCoordinator,
     './memos/ui/memosView': { MemosView: StubView },
     './types': { VIEW_TYPE_MEMOS: 'main', VIEW_TYPE_MEMOS_SIDEBAR: 'side' },
   }).default;
@@ -745,21 +760,21 @@ test('activateMemosView preserves existing sourceMode and idle release frees unu
   plugin.entryStore.clearJournalCache = () => { journalClears++; };
 
   // In "all" mode -> neither cache should be cleared
-  plugin.scheduleUnusedCacheRelease(20);
+  plugin.coordinator.scheduleUnusedCacheRelease(20);
   await new Promise((r) => setTimeout(r, 45));
   assert.equal(memoClears, 0);
   assert.equal(journalClears, 0);
 
   // Switch back to "memos" -> only journal cache should be released
   view.state = { sourceMode: 'memos' };
-  plugin.scheduleUnusedCacheRelease(20);
+  plugin.coordinator.scheduleUnusedCacheRelease(20);
   await new Promise((r) => setTimeout(r, 45));
   assert.equal(memoClears, 0);
   assert.equal(journalClears, 1);
 
   // Switch to "journal" -> only memo cache should be cleared
   view.state = { sourceMode: 'journal' };
-  plugin.scheduleUnusedCacheRelease(20);
+  plugin.coordinator.scheduleUnusedCacheRelease(20);
   await new Promise((r) => setTimeout(r, 45));
   assert.equal(memoClears, 1);
 });
@@ -778,6 +793,8 @@ test('setSourceMode flushes un-debounced search box input before re-rendering', 
       dispose() {}
       resetScrollTop() {}
       replaceVisibleCard() { return false; }
+      migrateDisclosureKey(oldKey, nextKey) { if (!this.expandedIds.delete(oldKey)) return false; this.expandedIds.add(nextKey); return true; }
+      renderStream() {}
     },
     highlightSearchMatches() {},
     memoDisclosureKey: (m) => m.id,
@@ -802,7 +819,9 @@ test('setSourceMode flushes un-debounced search box input before re-rendering', 
   let releaseScheduled = 0;
   const view = new MemosView(null, {
     settings: { defaultSourceMode: 'memos' },
-    scheduleUnusedCacheRelease() { releaseScheduled++; },
+    coordinator: {
+      scheduleUnusedCacheRelease() { releaseScheduled++; },
+    },
   });
   view.app = { workspace: { requestSaveLayout() {} } };
   view.contentEl = {
@@ -811,7 +830,7 @@ test('setSourceMode flushes un-debounced search box input before re-rendering', 
   view.render = async () => {};
 
   view.setSourceMode('all');
-  assert.equal(view.searchTerm, 'typed-before-debounce');
+  assert.equal(view.streamState.searchTerm, 'typed-before-debounce');
   assert.equal(releaseScheduled, 1);
 });
 

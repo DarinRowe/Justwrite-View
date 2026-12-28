@@ -1,7 +1,6 @@
 import { Modal, TFile, type App } from "obsidian";
 import { t } from "../../../i18n";
-import { buildAttachmentEmbedLink } from "../../../utils/embed";
-import { IMAGE_ATTACHMENT_EXTENSIONS } from "../../core/viewModel";
+import { buildAttachmentEmbedLink, IMAGE_ATTACHMENT_EXTENSIONS } from "../../../utils/embed";
 
 const ATTACHMENT_PAGE_SIZE = 60;
 

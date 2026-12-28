@@ -21,6 +21,11 @@ the plugin. Keep local `data.json` when updating this build. The plugin ID is
 Includes fixes for heading-filtered edit targets, exact heading matching, bulk deletion
 offsets and draft retention after failed saves. UI-only disclosure does not modify memo files.
 
+Unsaved text is stored locally on this device so you can resume writing after switching apps.
+The main view and sidebar keep separate drafts. Inline edits also store the original text
+and source path to match the correct entry. Drafts older than seven days are discarded
+when the plugin next tries to restore them.
+
 ## Opening Justwrite on mobile
 
 On iOS and Android, tap the lightbulb near the lower-right corner. It hides while
@@ -32,10 +37,14 @@ Under **Settings → Justwrite-View**, select **Open now** to open the view even
 view after Obsidian restores your workspace. This option is off by default and
 does not trigger when you switch back from another app.
 
+When you scroll down in the main view, select the up arrow beside **Random walk**
+in the toolbar to return to the top. Long entries expand in place, with the collapse
+button on the right.
+
 ## Features
 
 - **Memo stream view** — A dedicated view that displays all your memos in a chronological stream, grouped by day.
-- **Quick capture** — The composer opens expanded so you can write immediately. Use the collapse button to make more room for reading, then select the collapsed bar to write again. New memos are appended to today's daily note (or yearly file) as timestamped list items.
+- **Quick capture** — On phones, select the collapsed composer to start writing. Use the collapse button to make more room for reading, then select the collapsed bar to write again. New memos are appended to today's daily note (or yearly file) as timestamped list items.
 - **Daily notes & yearly files** — Choose between storing memos in daily note files (`YYYY-MM-DD.md`) or yearly files (`YYYY.md`) organized by date headings.
 - **Heatmap calendar** — A GitHub-style contribution heatmap in the sidebar shows your memo activity over the past 12 weeks. Hover to preview, click to filter.
 - **Tag tree** — A collapsible nested tag tree in the sidebar for quick tag-based filtering.

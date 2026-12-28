@@ -1,25 +1,31 @@
-import { ItemView, MarkdownRenderer, Menu, Notice, Platform, WorkspaceLeaf, setIcon, type ViewStateResult } from "obsidian";
-import { Component, Scope } from "obsidian";
+import { Component, ItemView, Menu, Notice, Platform, Scope, TFile, WorkspaceLeaf, setIcon, type ViewStateResult } from "obsidian";
 import type MemosViewPlugin from "../../main";
 import { VIEW_TYPE_MEMOS, VIEW_TYPE_MEMOS_SIDEBAR } from "../../types";
 import type { MemosSortOrder } from "../core/viewModel";
+import type { MemoStatusKey } from "../core/parser";
 import { StreamState, type StreamTransitionResult } from "../core/streamState";
 import { t } from "../../i18n";
 import type { MemoEntry, MemosViewState, StreamSourceMode } from "../../types";
 import type { JournalConcept } from "../core/journalCapture";
 import { openMemoShareModal } from "../share";
 import { type RichEditorHost } from "../../editor/memoEditor";
-import { toggleTaskCheckboxAtIndex } from "../../editor/markdownFormat";
 import { MemosRandomWalkModal } from "./modals/randomWalkModal";
 import { PermanentDeleteModal } from "./modals/permanentDeleteModal";
 import { ConfirmModal } from "./modals/confirmModal";
 import { VoiceRecorder } from "./voiceRecorder";
 import { MemoComposer } from "./memoComposer";
 import { InlineEditSession } from "./inlineEditSession";
-import { MemosSidebarPanel, getViewFilterLabel } from "./memosSidebarPanel";
-import { bindRenderedInternalLinks } from "./renderedLinks";
-import { MemoStream, highlightSearchMatches, memoDisclosureKey } from "./memoStream";
+import { MemosSidebarPanel } from "./memosSidebarPanel";
+import { MemoStream } from "./memoStream";
+import { populateMemoCardBody, type MemoCardActions } from "./memoCardRenderer";
 import { isEinkModeActive } from "../../ui/einkMode";
+import {
+	loadComposerDraft,
+	loadInlineEditDraft,
+	saveComposerDraft,
+	saveInlineEditDraft,
+	type DraftScope,
+} from "../core/draftStore";
 
 const MEMOS_PAGE_SIZE = 50;
 
@@ -55,21 +61,19 @@ export class MemosView extends ItemView {
 	}
 	private isSearchComposing = false;
 	private searchDebounceTimer: number | null = null;
+	private getDraftScope(): DraftScope {
+		return this.compactMode ? "sidebar" : "main";
+	}
 
-	private get memos(): MemoEntry[] { return this.streamState.entries; }
-	private set memos(next: MemoEntry[]) { this.streamState.setEntries(next); }
-	private get searchTerm(): string { return this.streamState.searchTerm; }
-	private set searchTerm(value: string) { this.streamState.setSearch(value); }
-	private get activeTag(): string | null { return this.streamState.activeTag; }
-	private get activeDayKey(): string | null { return this.streamState.activeDayKey; }
-	private get sortOrder(): MemosSortOrder { return this.streamState.sortOrder; }
-	private get statusFilter() { return this.streamState.statusFilter; }
-	private set statusFilter(value: StreamState["statusFilter"]) { this.streamState.statusFilter = value; }
-	private get visibleMemoCount(): number { return this.streamState.visibleCount; }
-	private set visibleMemoCount(value: number) { this.streamState.visibleCount = value; }
+	private flushAndPersistDrafts(): void {
+		this._composer?.flushAndPersist();
+		this._inlineEdit?.flushAndPersist();
+	}
+
 	private _composer: MemoComposer | null = null;
 	get composer(): MemoComposer {
 		if (!this._composer) {
+			const scope = this.getDraftScope();
 			this._composer = new MemoComposer({
 				getSourceMode: () => this.getActiveSourceMode(),
 				getSourcePath: () => this.getComposerSourcePath(),
@@ -83,12 +87,16 @@ export class MemosView extends ItemView {
 					this.app?.workspace?.requestSaveLayout?.();
 				},
 				createEditorHost: (owner) => this.createEditorHost(owner),
-				saveMemo: async (content) => Boolean(await this.plugin.appendMemoToToday(content, { refresh: false })),
-				saveJournal: async (concept, content, day) => Boolean(await this.plugin.appendJournalEntry(concept, content, { refresh: false, day })),
-				openJournal: (day) => this.plugin.openJournalNote(day),
+				saveMemo: async (content) => Boolean(await this.plugin.coordinator.captureMemo(content, { refresh: false })),
+				saveJournal: async (concept, content, day) => Boolean(await this.plugin.coordinator.captureJournal(concept, content, { refresh: false, day })),
+				openJournal: (day) => this.plugin.coordinator.openJournalNote(day),
 				getJournalToday: () => this.plugin.entryStore.getJournalDate(),
 				isVoiceBusy: () => this.voiceRecorder.busy,
-				afterSave: () => this.refreshAfterMutation(),
+				loadDraft: () => (typeof loadComposerDraft === "function" ? loadComposerDraft(this.app, scope) : null),
+				saveDraft: (draft) => {
+					if (typeof saveComposerDraft === "function") saveComposerDraft(this.app, scope, draft);
+				},
+				afterSave: () => this.plugin.coordinator.refreshAfterMutation(this),
 				scheduleTimeout: (callback, delay) => this.scheduleTimeout(callback, delay),
 			});
 		}
@@ -97,34 +105,28 @@ export class MemosView extends ItemView {
 	private _inlineEdit: InlineEditSession | null = null;
 	get inlineEdit(): InlineEditSession {
 		if (!this._inlineEdit) {
+			const scope = this.getDraftScope();
 			this._inlineEdit = new InlineEditSession({
 				getRootContainer: () => this.contentEl ?? null,
 				createEditorHost: (owner) => this.createEditorHost(owner),
-				saveMemo: (entry, content) => this.plugin.updateMemoEntry(entry, content, { refresh: false }),
-				saveJournal: (entry, content) => this.plugin.updateJournalEntry(entry, content, { refresh: false }),
+				saveMemo: (entry, content) => this.plugin.coordinator.updateMemo(entry, content, { refresh: false }),
+				saveJournal: (entry, content) => this.plugin.coordinator.updateJournal(entry, content, { refresh: false }),
 				migrateExpandedDisclosureKey: (oldKey, nextKey) => {
-					if (this.memoStream.expandedIds.delete(oldKey)) {
-						this.memoStream.expandedIds.add(nextKey);
-					}
+					this.memoStream.migrateDisclosureKey(oldKey, nextKey);
 				},
-				replaceVisibleCard: (entry) => this.replaceVisibleCard(entry),
+				replaceVisibleCard: (entry) => this.memoStream.replaceVisibleCard(entry),
 				rerenderStream: () => this.renderFilteredMemoStream(),
-				afterSave: () => this.refreshAfterMutation(),
+				loadDraft: () => (typeof loadInlineEditDraft === "function" ? loadInlineEditDraft(this.app, scope) : null),
+				saveDraft: (draft) => {
+					if (typeof saveInlineEditDraft === "function") saveInlineEditDraft(this.app, scope, draft);
+				},
+				afterSave: () => this.plugin.coordinator.refreshAfterMutation(this),
 				scheduleTimeout: (callback, delay) => this.scheduleTimeout(callback, delay),
 			});
 		}
 		return this._inlineEdit;
 	}
-	private get composerValue(): string { return this.composer.value; }
-	private set composerValue(value: string) { this.composer.value = value; }
-	private get isComposerExpanded(): boolean { return this.composer.isExpanded; }
-	private set isComposerExpanded(value: boolean) { this.composer.isExpanded = value; }
-	private get inlineEditingMemoId(): string | null { return this.inlineEdit.editingId; }
-	private set inlineEditingMemoId(value: string | null) { this.inlineEdit.editingId = value; }
 	get inlineEditingTarget(): MemoEntry | null { return this.inlineEdit.target; }
-	private set inlineEditingTarget(value: MemoEntry | null) { this.inlineEdit.target = value; }
-	private get inlineEditorValue(): string { return this.inlineEdit.value; }
-	private set inlineEditorValue(value: string) { this.inlineEdit.value = value; }
 	private _sidebarPanel: MemosSidebarPanel | null = null;
 	get sidebarPanel(): MemosSidebarPanel {
 		if (!this._sidebarPanel) {
@@ -177,7 +179,7 @@ export class MemosView extends ItemView {
 		this.scope = new Scope(this.app.scope);
 		this.scope.register([], "Escape", event => {
 			if (event.isComposing) return;
-			if (this.containerEl.ownerDocument.body?.querySelector?.(".menu")) return;
+			if (this.containerEl.ownerDocument.body?.querySelector?.(".menu, .modal-container")) return;
 			if (this.dismissActiveCompletion(this.containerEl.ownerDocument.activeElement)) return false;
 			if (this._sidebarPanel?.isOpen) {
 				this.closeSidebar();
@@ -270,7 +272,7 @@ export class MemosView extends ItemView {
 			if (!isEscapeKey(event)) {
 				return;
 			}
-			if (this.containerEl.ownerDocument.body?.querySelector?.(".menu")) {
+			if (this.containerEl.ownerDocument.body?.querySelector?.(".menu, .modal-container")) {
 				return;
 			}
 
@@ -278,7 +280,7 @@ export class MemosView extends ItemView {
 				event.preventDefault();
 				event.stopPropagation();
 				this.clearSearchDebounce();
-				if (target.value || this.searchTerm) {
+				if (target.value || this.streamState.searchTerm) {
 					target.value = "";
 					this.syncSearchClearButton("");
 					this.updateSearch("");
@@ -299,9 +301,27 @@ export class MemosView extends ItemView {
 				event.preventDefault();
 				event.stopPropagation();
 				event.stopImmediatePropagation();
-				this.cancelInlineEditing();
+				this.inlineEdit.cancel();
 			}
 		}, { capture: true });
+		// Persist unsaved composer/inline drafts immediately when the app goes to background or loses focus.
+		const ownerDoc = this.containerEl?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+		const ownerWin = ownerDoc?.defaultView ?? (typeof window !== "undefined" ? window : null);
+		if (ownerDoc) {
+			this.registerDomEvent(ownerDoc, "visibilitychange", () => {
+				if (ownerDoc.visibilityState === "hidden") {
+					this.flushAndPersistDrafts();
+				}
+			});
+		}
+		if (ownerWin) {
+			this.registerDomEvent(ownerWin, "pagehide", () => {
+				this.flushAndPersistDrafts();
+			});
+			this.registerDomEvent(ownerWin, "blur", () => {
+				this.flushAndPersistDrafts();
+			});
+		}
 		// Obsidian normally calls setState immediately after onOpen. A fallback
 		// covers hosts opening an empty view without restoring any state.
 		this.scheduleFrame(() => {
@@ -310,6 +330,8 @@ export class MemosView extends ItemView {
 	}
 
 	async onClose(): Promise<void> {
+		this._composer?.dispose(true);
+		this._inlineEdit?.dispose(true);
 		this.isClosed = true;
 		this.renderGeneration++;
 		this.voiceRecorder.cancel();
@@ -328,9 +350,9 @@ export class MemosView extends ItemView {
 		this.contentEl.empty();
 		const others = [...this.app.workspace.getLeavesOfType(VIEW_TYPE_MEMOS), ...this.app.workspace.getLeavesOfType(VIEW_TYPE_MEMOS_SIDEBAR)].some(leaf => leaf.view !== this);
 		if (!others) {
-			this.plugin.clearSourceCaches?.();
+			this.plugin.coordinator?.clearSourceCaches?.();
 		} else {
-			this.plugin.scheduleUnusedCacheRelease?.();
+			this.plugin.coordinator?.scheduleUnusedCacheRelease?.();
 		}
 	}
 
@@ -364,6 +386,7 @@ export class MemosView extends ItemView {
 
 	async setState(state: MemosViewState, result: ViewStateResult): Promise<void> {
 		this.state = state ?? {};
+		this._inlineEdit?.releaseAutoRestoredForMode(this.getActiveSourceMode());
 		await super.setState(state, result);
 		await this.render();
 	}
@@ -410,7 +433,7 @@ export class MemosView extends ItemView {
 		// Flush un-debounced search input so rapid type -> switch never drops the query.
 		const searchInput = this.contentEl?.querySelector<HTMLInputElement>(".memos-search");
 		if (searchInput && !this.isSearchComposing) {
-			this.searchTerm = searchInput.value;
+			this.streamState.setSearch(searchInput.value);
 		}
 		this.state = { ...this.state, sourceMode: nextMode };
 		this.streamState.applySourceMode(nextMode);
@@ -418,7 +441,7 @@ export class MemosView extends ItemView {
 		this.resetScrollPosition();
 		this.closeSidebar();
 		this.app?.workspace?.requestSaveLayout?.();
-		this.plugin.scheduleUnusedCacheRelease?.();
+		this.plugin.coordinator?.scheduleUnusedCacheRelease?.();
 		void this.render();
 	}
 
@@ -469,7 +492,9 @@ export class MemosView extends ItemView {
 			return;
 		}
 		this.streamState.setEntries(memos);
+		this.inlineEdit.restoreDraftIfMatching(memos, this.getActiveSourceMode());
 		this.renderedSettingsKey = settingsKey;
+		this._composer?.rememberFocus(this.contentEl);
 		this.inlineEdit.rememberFocus(this.contentEl);
 		this.removeChild(this.shellRenderOwner);
 		this.shellRenderOwner = new Component();
@@ -490,9 +515,9 @@ export class MemosView extends ItemView {
 
 		const mainEl = layoutEl.createDiv({ cls: "memos-main" });
 		const mainHeaderEl = mainEl.createDiv({ cls: "memos-main-header" });
-		this.renderTopbar(mainHeaderEl);
+		const { bodyEl, scrollButtonEl } = this.memoStream.mount(mainEl, (callback) => this.scheduleFrame(callback));
+		this.renderTopbar(mainHeaderEl, Platform.isMobile && !isCompact ? scrollButtonEl : undefined);
 		this.composer.render(mainHeaderEl, this.shellRenderOwner);
-		const { bodyEl } = this.memoStream.mount(mainEl, (callback) => this.scheduleFrame(callback));
 
 		const filtered = this.streamState.getFilteredEntries();
 		this.sidebarPanel.mount(sidebarEl, sidebarOverlayEl, isCompact);
@@ -519,7 +544,7 @@ export class MemosView extends ItemView {
 	private updateTitleDateState(): void {
 		const sortButton = this.contentEl.querySelector<HTMLElement>(".memos-title-menu-button");
 		if (sortButton) {
-			sortButton.setAttribute("aria-label", `${t("view.sortOrderLabel")}, ${getSortLabel(this.sortOrder)}`);
+			sortButton.setAttribute("aria-label", `${t("view.sortOrderLabel")}, ${getSortLabel(this.streamState.sortOrder)}`);
 			return;
 		}
 		const titleEl = this.contentEl.querySelector<HTMLElement>(".memos-title");
@@ -596,7 +621,7 @@ export class MemosView extends ItemView {
 		clearBtn.hidden = current.length === 0;
 	}
 
-	private renderTopbar(parentEl: HTMLElement): HTMLInputElement {
+	private renderTopbar(parentEl: HTMLElement, backToTop?: HTMLButtonElement): HTMLInputElement {
 		const topbarEl = parentEl.createDiv({ cls: "memos-topbar" });
 
 		const sidebarToggleEl = topbarEl.createEl("button", {
@@ -626,6 +651,11 @@ export class MemosView extends ItemView {
 			void this.startRandomWalk();
 		});
 
+		if (backToTop) {
+			backToTop.addClass("memos-topbar-icon-button");
+			topbarEl.appendChild(backToTop);
+		}
+
 		if (!this.compactMode) {
 			this.renderSourceModeSwitcher(topbarEl, true);
 		}
@@ -644,7 +674,7 @@ export class MemosView extends ItemView {
 			cls: "memos-search",
 			placeholder: this.getSearchPlaceholder(),
 		});
-		searchEl.value = this.searchTerm;
+		searchEl.value = this.streamState.searchTerm;
 
 		const searchClearBtn = searchWrapEl.createEl("button", {
 			cls: "memos-search-clear",
@@ -711,7 +741,7 @@ export class MemosView extends ItemView {
 			cls: "memos-title-menu-button",
 			attr: {
 				type: "button",
-				"aria-label": `${t("view.sortOrderLabel")}, ${getSortLabel(this.sortOrder)}`,
+				"aria-label": `${t("view.sortOrderLabel")}, ${getSortLabel(this.streamState.sortOrder)}`,
 			},
 		});
 		const chevronEl = sortButton.createSpan({ cls: "memos-title-date-chevron" });
@@ -775,94 +805,55 @@ export class MemosView extends ItemView {
 		this.applyStateTransition(this.streamState.clearAllFilters(), { syncSearchInput: true });
 	}
 
-	private renderActiveFilterBar(parentEl: HTMLElement, matchedCount: number): void {
-		const chips = this.streamState.getActiveFilterChips();
-		if (!chips.length) {
-			return;
-		}
-
-		const barEl = parentEl.createDiv({ cls: "memos-active-filter-bar" });
-		barEl.createSpan({
-			cls: "memos-active-filter-count",
-			text: t("view.activeFilterCount", matchedCount),
-		});
-
-		for (const chip of chips) {
-			const label = chip.kind === "status"
-				? (chip.value === "archived" ? t("view.archived") : t("view.deleted"))
-				: chip.kind === "view"
-					? getViewFilterLabel(chip.value)
-					: chip.kind === "search"
-						? `"${chip.value}"`
-						: chip.value;
-			const chipEl = barEl.createEl("button", {
-				cls: "memos-filter-chip",
-				attr: { type: "button", "aria-label": `${t("view.clearFilters")}: ${label}` },
-			});
-			chipEl.createSpan({ cls: "memos-filter-chip-label", text: label });
-			const closeEl = chipEl.createSpan({ cls: "memos-filter-chip-close" });
-			setIcon(closeEl, "x");
-			chipEl.addEventListener("click", () => {
-				this.applyStateTransition(this.streamState.clearFilter(chip.kind), {
-					syncSearchInput: chip.kind === "search",
-				});
-			});
-		}
-
-		const clearBtn = barEl.createEl("button", {
-			cls: "memos-active-filter-clear",
-			text: t("view.clearFilters"),
-			attr: { type: "button" },
-		});
-		clearBtn.addEventListener("click", () => {
-			this.clearAllFilters();
-		});
-	}
-
 	private renderMemoStream(parentEl: HTMLElement, memos: MemoEntry[]): void {
-		this.memoStream.render(parentEl, memos, {
+		this.memoStream.renderStream(parentEl, memos, {
+			streamState: this.streamState,
 			beforeRebuild: (container) => this.inlineEdit.rememberFocus(container),
-			renderActiveFilterBar: (listEl, matchedCount) => this.renderActiveFilterBar(listEl, matchedCount),
-			renderEmptyState: (listEl) => this.renderEmptyStreamState(listEl),
-			renderCard: (listEl, memo, owner, options) => this.renderMemoCard(listEl, memo, owner, options.previous),
 			getPendingInlineTarget: () => this.inlineEdit.getStreamTarget(),
-			getVisibleCount: () => this.visibleMemoCount,
-			onLoadMore: (step) => {
-				this.visibleMemoCount += step;
-			},
 			scheduleTimeout: (callback, delay) => this.scheduleTimeout(callback, delay),
 			scheduleFrame: (callback) => this.scheduleFrame(callback),
 			isClosed: () => this.isClosed,
+			populateCardBody: (cardEl, contentEl, body, memo, owner, disclosureKey, actions) => (
+				this.populateMemoCardBody(cardEl, contentEl, body, memo, owner, disclosureKey, actions)
+			),
+			cardActions: {
+				app: this.app,
+				hoverParent: this.leaf,
+				getSourceMode: () => this.getActiveSourceMode(),
+				getSearchTerm: () => this.streamState.searchTerm,
+				isClosed: () => this.isClosed,
+				isEditingMemo: (resolveKey) => this.inlineEdit.isActive() && this.inlineEdit.isEditingKey(resolveKey()),
+				renderInlineEditor: (cardEl, memo, owner) => this.inlineEdit.render(cardEl, memo, owner),
+				beginInlineEdit: (memo) => this.inlineEdit.begin(memo),
+				openSourceAtLine: (path, line) => this.plugin.coordinator.openSourceFileAtLine(path, line),
+				quoteMemo: (memo) => this.composer.quote(memo),
+				shareMemo: (memo) => this.shareMemo(memo),
+				togglePin: (memo) => this.toggleMemoStatus(memo, "pinned"),
+				toggleArchive: (memo) => this.toggleMemoStatus(memo, "archived"),
+				toggleDelete: (memo) => this.toggleMemoStatus(memo, "deleted"),
+				permanentlyDelete: (memo) => this.permanentlyDeleteMemo(memo),
+				saveTaskToggle: (memo, nextContent) => (
+					memo.kind === "journal"
+						? this.plugin.coordinator.updateJournal(memo, nextContent, { refresh: false })
+						: this.plugin.coordinator.updateMemo(memo, nextContent, { refresh: false })
+				),
+				afterTaskToggle: () => this.plugin.coordinator.refreshAfterMutation(this),
+				onTransition: (result, options) => this.applyStateTransition(result, options),
+				onSwitchToAll: () => this.setSourceMode("all"),
+			},
 		});
 	}
 
-	private renderEmptyStreamState(listEl: HTMLElement): void {
-		const mode = this.getActiveSourceMode();
-		const emptyEl = listEl.createDiv({ cls: "memos-empty" });
-		emptyEl.createEl("h3", {
-			text: mode === "journal"
-				? t("view.noMatchingJournal")
-				: mode === "all"
-					? t("view.noMatchingAll")
-					: t("view.noMatchingMemos"),
-		});
-		emptyEl.createEl("p", {
-			text: mode === "journal"
-				? t("view.noMatchingJournalDesc")
-				: mode === "all"
-					? t("view.noMatchingAllDesc")
-					: t("view.noMatchingMemosDesc"),
-		});
-		if (!this.compactMode && mode !== "all" && (this.searchTerm.trim() || this.activeTag || this.activeDayKey)) {
-			const switchBtn = emptyEl.createEl("button", {
-				cls: "memos-empty-action",
-				text: t("view.searchInAll"),
-				attr: { type: "button" },
-			});
-			switchBtn.addEventListener("click", () => {
-				this.setSourceMode("all");
-			});
-		}
+	private async populateMemoCardBody(
+		cardEl: HTMLElement,
+		contentEl: HTMLElement,
+		body: HTMLElement,
+		memo: MemoEntry,
+		renderOwner: Component,
+		disclosureKey: () => string,
+		actions: MemoCardActions,
+	): Promise<void> {
+		await populateMemoCardBody(cardEl, contentEl, body, memo, renderOwner, disclosureKey, this.streamState, actions);
 	}
 
 	private renderFilteredMemoStream(): void {
@@ -870,8 +861,9 @@ export class MemosView extends ItemView {
 			return;
 		}
 
-		// 保存滚动位置(重建 .memos-stream DOM 会丢失 scrollTop)
+		// 保存滚动位置(重建 .memos-stream DOM 会丢失 scrollTop) 与行内编辑焦点/未同步 IME 文本
 		const savedScrollTop = this.memoStreamContainerEl.scrollTop;
+		this._inlineEdit?.rememberFocus(this.contentEl);
 
 		const filteredMemos = this.streamState.getFilteredEntries();
 		this.renderMemoStream(this.memoStreamContainerEl, filteredMemos);
@@ -881,10 +873,6 @@ export class MemosView extends ItemView {
 		this.memoStream.trackLayout(() => {
 			if (container.scrollTop !== savedScrollTop) container.scrollTop = savedScrollTop;
 		}, 1000);
-	}
-
-	private async refreshAfterMutation(): Promise<void> {
-		await Promise.all([this.refreshMemoStream(), this.plugin.refreshOtherMemosViews(this)]);
 	}
 
 	async refreshMemoStream(followNewMemo = true): Promise<void> {
@@ -906,6 +894,7 @@ export class MemosView extends ItemView {
 
 	private applySnapshot(memos: MemoEntry[]): void {
 		this.streamState.setEntries(memos);
+		this.inlineEdit.restoreDraftIfMatching(memos, this.getActiveSourceMode());
 		this.sidebarPanel.syncSnapshot();
 		this.renderFilteredMemoStream();
 	}
@@ -918,7 +907,7 @@ export class MemosView extends ItemView {
 					this.applyStateTransition(this.streamState.setSortOrder(item.value));
 				});
 
-				menuItem.setIcon(this.sortOrder === item.value ? "check" : item.icon);
+				menuItem.setIcon(this.streamState.sortOrder === item.value ? "check" : item.icon);
 			});
 		});
 		menu.showAtMouseEvent(event);
@@ -951,16 +940,17 @@ export class MemosView extends ItemView {
 	}
 
 	async openMemoSourceAtLine(memo: MemoEntry): Promise<void> {
-		await this.plugin.openSourceFileAtLine(memo.sourcePath, memo.sourceLine);
+		await this.plugin.coordinator.openSourceFileAtLine(memo.sourcePath, memo.sourceLine);
 	}
 
 	private purgeDeletedMemos(): void {
-		const deletedMemos = this.memos.filter((memo) => Boolean(memo.deletedAt));
+		const entries = this.streamState.entries;
+		const deletedMemos = entries.filter((memo) => Boolean(memo.deletedAt));
 		if (!deletedMemos.length) {
 			new Notice(t("notices.noDeletedMemos"));
 			return;
 		}
-		const remainingMemos = this.memos.filter((memo) => !memo.deletedAt);
+		const remainingMemos = entries.filter((memo) => !memo.deletedAt);
 		this.confirmPermanentDelete(
 			deletedMemos,
 			remainingMemos,
@@ -973,7 +963,7 @@ export class MemosView extends ItemView {
 		if (!memo.deletedAt) {
 			return;
 		}
-		const remainingMemos = this.memos.filter((item) => item.id !== memo.id);
+		const remainingMemos = this.streamState.entries.filter((item) => item.id !== memo.id);
 		this.confirmPermanentDelete([memo], remainingMemos, t("notices.permanentlyDeleteConfirm"), true);
 	}
 
@@ -983,34 +973,30 @@ export class MemosView extends ItemView {
 		confirmText: string,
 		single: boolean,
 	): void {
+		const runDelete = (selectedAttachments: TFile[] = []) =>
+			this.plugin.coordinator.permanentlyDeleteMemos(targetMemos, selectedAttachments, {
+				origin: this,
+				single,
+				onBeforeRefresh: () => {
+					if (this.inlineEdit.isActive()) targetMemos.some((memo) => this.inlineEdit.clearIfMatching(memo));
+					if (!single && this.streamState.statusFilter === "deleted") {
+						this.streamState.selectStatus("all");
+						this.resetScrollPosition();
+						this.updateTitleDateState();
+					}
+				},
+			});
 		const attachments = this.plugin.entryStore.collectDeletableAttachments(targetMemos, remainingMemos);
 		if (attachments.length) {
 			new PermanentDeleteModal(this.app, targetMemos.length, attachments, (selectedAttachments) =>
-				this.plugin
-					.permanentlyDeleteMarkedMemos(targetMemos, selectedAttachments)
-					.then((saved) => {
-						if (saved) return this.finalizePermanentDeletion(targetMemos, single);
-					}),
+				runDelete(selectedAttachments).then(() => undefined),
 			).open();
 			return;
 		}
 
 		new ConfirmModal(this.app, confirmText, async () => {
-			if (await this.plugin.permanentlyDeleteMarkedMemos(targetMemos)) {
-				await this.finalizePermanentDeletion(targetMemos, single);
-			}
+			await runDelete();
 		}).open();
-	}
-
-	private async finalizePermanentDeletion(deleted: MemoEntry[], single: boolean): Promise<void> {
-		const count = deleted.length;
-		if (this.inlineEdit.isActive()) deleted.some(memo => this.inlineEdit.clearIfMatching(memo));
-		new Notice(single ? t("notices.memoPermanentlyDeleted") : t("notices.permanentlyDeleted", count));
-		if (!single && this.statusFilter === "deleted") {
-			this.applyStateTransition(this.streamState.selectStatus("all"));
-			return;
-		}
-		await this.render();
 	}
 
 	private openDeletedFilterMenu(event: MouseEvent): void {
@@ -1026,318 +1012,8 @@ export class MemosView extends ItemView {
 		menu.showAtMouseEvent(event);
 	}
 
-	private renderMemoCard(
-		parentEl: HTMLElement,
-		memo: MemoEntry,
-		renderOwner: Component,
-		previous?: HTMLElement,
-	): HTMLElement {
-		const isJournal = memo.kind === "journal";
-		const cardEl = parentEl.createDiv({ cls: isJournal ? "memos-card is-journal" : "memos-card" });
-		if (previous) previous.replaceWith(cardEl);
-		cardEl.addEventListener("dblclick", (event) => {
-			const target = event.target as HTMLElement | null;
-			if (target?.closest("button, a, input, textarea")) {
-				return;
-			}
-
-			void this.beginInlineEditingMemo(memo);
-		});
-
-		const metaEl = cardEl.createDiv({ cls: "memos-card-meta" });
-		const metaInfoEl = metaEl.createDiv({ cls: "memos-card-meta-info" });
-		if (isJournal) {
-			if (this.getActiveSourceMode() !== "journal") {
-				const journalBadgeBtn = metaInfoEl.createEl("button", {
-					cls: "memos-journal-badge is-clickable",
-					attr: { type: "button", "aria-label": `${t("view.openSourceFile")}: ${memo.sourcePath}` },
-				});
-				const badgeIconEl = journalBadgeBtn.createSpan({ cls: "memos-status-badge-icon" });
-				setIcon(badgeIconEl, "book-open");
-				journalBadgeBtn.createSpan({ text: t("view.journalBadge") });
-				journalBadgeBtn.addEventListener("click", () => {
-					void this.plugin.openSourceFileAtLine(memo.sourcePath, memo.sourceLine);
-				});
-			}
-			if (memo.sourceBasename && memo.sourceBasename !== memo.dayKey) {
-				const fileButton = metaInfoEl.createEl("button", {
-					cls: "memos-timestamp-button",
-					text: memo.sourceBasename,
-					attr: { type: "button", "aria-label": `${t("view.openSourceFile")}: ${memo.sourcePath}` },
-				});
-				fileButton.addEventListener("click", () => {
-					void this.plugin.openSourceFileAtLine(memo.sourcePath, memo.sourceLine);
-				});
-			}
-		} else {
-			const timestampButton = metaInfoEl.createEl("button", {
-				cls: "memos-timestamp-button",
-				text: memo.createdLabel === "--:--" ? t("view.timeUnknown") : memo.createdLabel,
-			});
-			timestampButton.addEventListener("click", () => {
-				void this.plugin.openSourceFileAtLine(memo.sourcePath, memo.sourceLine);
-			});
-			if (memo.archivedAt) {
-				this.renderStatusBadge(metaInfoEl, t("view.archived"), "archive");
-			}
-			if (memo.deletedAt) {
-				this.renderStatusBadge(metaInfoEl, t("view.deleted"), "trash-2");
-			}
-			if (memo.pinnedAt) {
-				this.renderStatusBadge(metaInfoEl, t("view.pinned"), "pin");
-				cardEl.addClass("is-pinned");
-			}
-		}
-
-		const metaActionsEl = metaEl.createDiv({ cls: "memos-card-actions" });
-
-		if (isJournal) {
-			const editJournalButton = metaActionsEl.createEl("button", {
-				cls: "memos-menu-button",
-				attr: { "aria-label": t("view.edit"), type: "button" },
-			});
-			setIcon(editJournalButton, "pencil");
-			editJournalButton.addEventListener("click", (event) => {
-				event.preventDefault();
-				event.stopPropagation();
-				void this.beginInlineEditingMemo(memo);
-			});
-
-			const openSourceButton = metaActionsEl.createEl("button", {
-				cls: "memos-menu-button",
-				attr: { "aria-label": t("view.openSourceFile"), type: "button" },
-			});
-			setIcon(openSourceButton, "external-link");
-			openSourceButton.addEventListener("click", (event) => {
-				event.preventDefault();
-				event.stopPropagation();
-				void this.plugin.openSourceFileAtLine(memo.sourcePath, memo.sourceLine);
-			});
-		}
-
-		if (!isJournal || this.getActiveSourceMode() === "all") {
-			const quoteButton = metaActionsEl.createEl("button", {
-				cls: "memos-menu-button",
-				attr: { "aria-label": t("view.quote"), type: "button" },
-			});
-			setIcon(quoteButton, "quote");
-			quoteButton.addEventListener("click", (event) => {
-				event.preventDefault();
-				event.stopPropagation();
-				this.quoteMemo(memo);
-			});
-		}
-
-		const menuButton = metaActionsEl.createEl("button", {
-			cls: "memos-menu-button",
-			attr: { "aria-label": t("view.moreActions"), type: "button" },
-		});
-		setIcon(menuButton, "ellipsis");
-		menuButton.addEventListener("click", (event) => {
-			event.preventDefault();
-			event.stopPropagation();
-			if (isJournal) {
-				this.openJournalMenu(event, memo);
-			} else {
-				this.openMemoMenu(event, memo, menuButton);
-			}
-		});
-
-		let key: string | undefined;
-		const disclosureKey = (): string => key ??= memoDisclosureKey(memo);
-		if (this.inlineEdit.isActive() && this.inlineEdit.isEditingKey(disclosureKey())) {
-			cardEl.addClass("is-editing");
-			this.inlineEdit.render(cardEl, memo, renderOwner);
-			return cardEl;
-		}
-
-		const contentEl = cardEl.createDiv({ cls: "memos-card-content markdown-rendered" });
-		const body = contentEl.createDiv({ cls: "memos-markdown-body" });
-		void this.populateMemoCardBody(cardEl, contentEl, body, memo, renderOwner, disclosureKey);
-		return cardEl;
-	}
-
-	private async populateMemoCardBody(
-		cardEl: HTMLElement,
-		contentEl: HTMLElement,
-		body: HTMLElement,
-		memo: MemoEntry,
-		renderOwner: Component,
-		disclosureKey: () => string,
-	): Promise<void> {
-		await MarkdownRenderer.render(this.app, memo.content, body, memo.sourcePath, renderOwner);
-		if (!cardEl.isConnected || this.isClosed) return;
-		this.memoStream.attachDisclosure(renderOwner, cardEl, contentEl, body, disclosureKey);
-		this.bindRenderedInternalLinks(contentEl, memo.sourcePath);
-		this.bindCardTagClick(contentEl);
-		this.bindCardTaskCheckbox(contentEl, memo);
-		highlightSearchMatches(contentEl, this.searchTerm);
-	}
-
-	private bindCardTaskCheckbox(contentEl: HTMLElement, memo: MemoEntry): void {
-		contentEl.addEventListener("change", (event) => {
-			const target = event.target;
-			if (!(target instanceof HTMLInputElement) || !target.classList.contains("task-list-item-checkbox")) {
-				return;
-			}
-			const checkboxes = Array.from(contentEl.querySelectorAll<HTMLInputElement>("input.task-list-item-checkbox"));
-			const index = checkboxes.indexOf(target);
-			if (index < 0) return;
-
-			const nextChecked = target.checked;
-			const nextContent = toggleTaskCheckboxAtIndex(memo.content, index, nextChecked);
-			if (!nextContent) {
-				target.checked = !nextChecked;
-				return;
-			}
-
-			const listItem = target.closest("li.task-list-item");
-			listItem?.toggleClass("is-checked", nextChecked);
-			target.disabled = true;
-			void (async () => {
-				const saved = memo.kind === "journal"
-					? await this.plugin.updateJournalEntry(memo, nextContent, { refresh: false })
-					: await this.plugin.updateMemoEntry(memo, nextContent, { refresh: false });
-				if (this.isClosed) return;
-				if (saved) {
-					await this.refreshAfterMutation();
-					return;
-				}
-				if (target.isConnected) {
-					target.checked = !nextChecked;
-					target.disabled = false;
-					listItem?.toggleClass("is-checked", !nextChecked);
-				}
-			})();
-		});
-	}
-
-	private bindCardTagClick(contentEl: HTMLElement): void {
-		contentEl.addEventListener("click", (event) => {
-			const target = event.target as HTMLElement | null;
-			const tagEl = target?.closest("a.tag");
-			if (!(tagEl instanceof HTMLAnchorElement) || !contentEl.contains(tagEl)) {
-				return;
-			}
-			event.preventDefault();
-			event.stopPropagation();
-			const tagHref = tagEl.getAttribute("href") ?? tagEl.textContent ?? "";
-			const tag = tagHref.startsWith("#") ? tagHref : `#${tagHref}`;
-			if (!tag) {
-				return;
-			}
-			this.applyStateTransition(this.streamState.selectTag(tag), { closeSidebar: true });
-		});
-	}
-
-	bindRenderedInternalLinks(contentEl: HTMLElement, sourcePath: string): void {
-		bindRenderedInternalLinks(this.app, this.leaf, contentEl, sourcePath);
-	}
-
-
-	private openJournalMenu(event: MouseEvent, entry: MemoEntry): void {
-		const menu = new Menu();
-		menu.addItem((item) =>
-			item
-				.setTitle(t("view.edit"))
-				.setIcon("pencil")
-				.onClick(() => {
-					void this.beginInlineEditingMemo(entry);
-				}),
-		);
-		menu.addItem((item) =>
-			item
-				.setTitle(t("view.openSourceFile"))
-				.setIcon("external-link")
-				.onClick(() => {
-					void this.plugin.openSourceFileAtLine(entry.sourcePath, entry.sourceLine);
-				}),
-		);
-		menu.addSeparator();
-		menu.addItem((item) =>
-			item
-				.setTitle(t("view.share"))
-				.setIcon("share")
-				.onClick(() => {
-					void this.shareMemo(entry);
-				}),
-		);
-		menu.showAtMouseEvent(event);
-	}
-
-	private openMemoMenu(event: MouseEvent, memo: MemoEntry, anchorEl: HTMLElement): void {
-		const menu = new Menu();
-		menu.addItem((item) =>
-			item
-				.setTitle(memo.pinnedAt ? t("view.unpin") : t("view.pin"))
-				.setIcon("pin")
-				.onClick(() => {
-					void this.togglePinMemo(memo);
-				}),
-		);
-		menu.addItem((item) =>
-			item
-				.setTitle(t("view.edit"))
-				.setIcon("pencil")
-				.onClick(() => {
-					void this.beginInlineEditingMemo(memo);
-				}),
-		);
-		menu.addItem((item) =>
-			item
-				.setTitle(memo.archivedAt ? t("view.unarchive") : t("view.archive"))
-				.setIcon("archive")
-				.onClick(() => {
-					void this.toggleArchiveMemo(memo);
-				}),
-		);
-		menu.addItem((item) =>
-			item
-				.setTitle(memo.deletedAt ? t("view.restore") : t("view.delete"))
-				.setIcon(memo.deletedAt ? "rotate-ccw" : "trash")
-				.setWarning(!memo.deletedAt)
-				.onClick(() => {
-					void this.deleteMemo(memo);
-				}),
-		);
-		if (memo.deletedAt) {
-			menu.addItem((item) =>
-				item
-					.setTitle(t("notices.permanentlyDelete"))
-					.setIcon("trash")
-					.setWarning(true)
-					.onClick(() => {
-						void this.permanentlyDeleteMemo(memo);
-					}),
-			);
-		}
-		menu.addSeparator();
-		menu.addItem((item) =>
-			item
-				.setTitle(t("view.share"))
-				.setIcon("share")
-				.onClick(() => {
-					void this.shareMemo(memo);
-				}),
-		);
-		// menu.addSeparator();
-		// menu.addItem((item) =>
-		// 	item
-		// 		.setTitle("Show history")
-		// 		.setIcon("history")
-		// 		.onClick(() => {
-		// 			new Notice("Use Obsidian's file history in the source note to review older versions.");
-		// 		}),
-		// );
-		menu.showAtMouseEvent(event);
-	}
-
 	private shareMemo(memo: MemoEntry): void {
 		openMemoShareModal(this.app, memo, this.plugin.settings.shareTitle);
-	}
-
-	private async beginInlineEditingMemo(memo: MemoEntry): Promise<void> {
-		this.inlineEdit.begin(memo);
 	}
 
 	private async saveActiveTextareaMemo(textareaEl: HTMLTextAreaElement): Promise<void> {
@@ -1350,63 +1026,13 @@ export class MemosView extends ItemView {
 		}
 	}
 
-	private async saveComposerMemo(): Promise<void> {
-		await this.composer.save();
-	}
-
-	private setComposerCollapsed(collapsed: boolean): void {
-		this.composer.setCollapsed(collapsed);
-	}
-
-	private clearComposerDraft(focusInput = true): void {
-		this.composer.clearDraft(focusInput);
-	}
-
-	private syncComposerDraftUI(composerEl?: HTMLElement | null): void {
-		this.composer.syncDraftUI(composerEl);
-	}
-
-	private async saveInlineEditedMemo(memo: MemoEntry): Promise<void> {
-		await this.inlineEdit.save(memo);
-	}
-
-	private cancelInlineEditing(): void {
-		this.inlineEdit.cancel();
-	}
-
-	private replaceVisibleCard(memo: MemoEntry): boolean {
-		return this.memoStream.replaceVisibleCard(memo);
-	}
-
-	private renderStatusBadge(parentEl: HTMLElement, label: string, icon: string): void {
-		const badgeEl = parentEl.createSpan({ cls: "memos-status-badge" });
-		const iconEl = badgeEl.createSpan({ cls: "memos-status-badge-icon" });
-		setIcon(iconEl, icon);
-		badgeEl.createSpan({ text: label });
-	}
-
-	private async toggleArchiveMemo(memo: MemoEntry): Promise<void> {
-		if (!await this.plugin.archiveMemoEntry(memo, { refresh: false })) return;
-		this.inlineEdit.clearIfMatching(memo);
-		new Notice(memo.archivedAt ? t("notices.memoUnarchived") : t("notices.memoArchived"));
-		await this.refreshAfterMutation();
-	}
-
-	private async togglePinMemo(memo: MemoEntry): Promise<void> {
-		if (!await this.plugin.pinMemoEntry(memo, { refresh: false })) return;
-		new Notice(memo.pinnedAt ? t("notices.memoUnpinned") : t("notices.memoPinned"));
-		await this.refreshAfterMutation();
-	}
-
-	private quoteMemo(memo: MemoEntry): void {
-		this.composer.quote(memo);
-	}
-
-	private async deleteMemo(memo: MemoEntry): Promise<void> {
-		if (!await this.plugin.deleteMemoEntry(memo, { refresh: false })) return;
-		this.inlineEdit.clearIfMatching(memo);
-		new Notice(memo.deletedAt ? t("notices.memoRestored") : t("notices.memoDeleted"));
-		await this.refreshAfterMutation();
+	private async toggleMemoStatus(memo: MemoEntry, key: MemoStatusKey): Promise<void> {
+		await this.plugin.coordinator.toggleMemoStatus(memo, key, {
+			origin: this,
+			onSuccess: key === "pinned" ? undefined : () => {
+				this.inlineEdit.clearIfMatching(memo);
+			},
+		});
 	}
 }
 

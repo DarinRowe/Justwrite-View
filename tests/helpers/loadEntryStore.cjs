@@ -32,7 +32,8 @@ function loadTs(filePath, imports = {}, extraGlobals = {}) {
 
 function loadEntryStoreModules(obsidian, options = {}) {
   const pathUtils = loadTs('src/utils/path.ts', { obsidian });
-  const viewModel = loadTs('src/memos/core/viewModel.ts', {});
+  const embed = loadTs('src/utils/embed.ts', {});
+  const viewModel = loadTs('src/memos/core/viewModel.ts', { '../../utils/embed': embed });
   const parser = loadTs('src/memos/core/parser.ts', { obsidian });
   const journalParser = loadTs('src/memos/core/journalParser.ts', {
     obsidian,
@@ -42,7 +43,6 @@ function loadEntryStoreModules(obsidian, options = {}) {
   const memoCapture = loadTs('src/memos/core/memoCapture.ts', { './parser': parser });
   const journalCapture = loadTs('src/memos/core/journalCapture.ts', { './parser': parser });
   const memoWriter = loadTs('src/memos/core/memoWriter.ts', { './parser': parser });
-  const captureClock = options.captureClock ?? loadTs('src/memos/core/captureClock.ts');
   const template = options.template ?? {
     readDailyNoteTemplate: async () => '',
     renderDailyNoteTemplate: (t) => t,
@@ -50,22 +50,22 @@ function loadEntryStoreModules(obsidian, options = {}) {
   const entryStore = loadTs('src/memos/core/entryStore.ts', {
     obsidian,
     '../../utils/path': pathUtils,
-    './viewModel': viewModel,
+    '../../utils/embed': embed,
     './parser': parser,
     './journalParser': journalParser,
     './memoCapture': memoCapture,
     './journalCapture': journalCapture,
     './memoWriter': memoWriter,
-    './captureClock': captureClock,
     '../../dailyNotes/template': template,
   });
-  return { pathUtils, viewModel, parser, journalParser, memoCapture, journalCapture, memoWriter, captureClock, entryStore };
+  return { pathUtils, embed, viewModel, parser, journalParser, memoCapture, journalCapture, memoWriter, entryStore };
 }
 
 function loadStreamStateModules() {
-  const viewModel = loadTs('src/memos/core/viewModel.ts', {});
+  const embed = loadTs('src/utils/embed.ts', {});
+  const viewModel = loadTs('src/memos/core/viewModel.ts', { '../../utils/embed': embed });
   const streamState = loadTs('src/memos/core/streamState.ts', { './viewModel': viewModel });
-  return { viewModel, streamState };
+  return { embed, viewModel, streamState };
 }
 
 function loadEditingModules(deps = {}, extraGlobals = {}) {
@@ -86,19 +86,25 @@ function loadEditingModules(deps = {}, extraGlobals = {}) {
       dismissCompletion: () => false,
     }),
   };
+  const editorMod = { lockEditorControls: () => () => {}, autosizeTextarea() {}, ...memoEditor };
+  const editorSession = deps.editorSession ?? loadTs('src/editor/editorSession.ts', {
+    './memoEditor': editorMod,
+  }, extraGlobals);
   const memoStream = deps.memoStream ?? { memoDisclosureKey: (m) => m.id };
   const types = deps.types ?? { VIEW_TYPE_MEMOS: 'memos-view' };
   const memoComposer = loadTs('src/memos/ui/memoComposer.ts', {
     obsidian,
     '../../i18n': i18n,
     '../core/journalCapture': journalCapture,
-    '../../editor/memoEditor': { lockEditorControls: () => () => {}, autosizeTextarea() {}, ...memoEditor },
+    '../../editor/memoEditor': editorMod,
+    '../../editor/editorSession': editorSession,
   }, extraGlobals);
   const inlineEditSession = loadTs('src/memos/ui/inlineEditSession.ts', {
     obsidian,
     '../../i18n': i18n,
     '../core/parser': parser,
-    '../../editor/memoEditor': { lockEditorControls: () => () => {}, autosizeTextarea() {}, ...memoEditor },
+    '../../editor/memoEditor': editorMod,
+    '../../editor/editorSession': editorSession,
     './memoStream': memoStream,
   }, extraGlobals);
   const renderedLinks = loadTs('src/memos/ui/renderedLinks.ts', {
@@ -111,4 +117,18 @@ function loadEditingModules(deps = {}, extraGlobals = {}) {
   return { parser, journalCapture, memoComposer, inlineEditSession, renderedLinks, memosSidebarPanel };
 }
 
-module.exports = { loadTs, loadEntryStoreModules, loadStreamStateModules, loadEditingModules };
+function loadEntryCoordinator(deps = {}, extraGlobals = {}) {
+  const obsidian = deps.obsidian ?? {};
+  const i18n = deps.i18n ?? { t: (k) => k };
+  const types = deps.types ?? { VIEW_TYPE_MEMOS: 'main', VIEW_TYPE_MEMOS_SIDEBAR: 'side' };
+  const pathUtil = deps.pathUtil ?? { normalizeBoundPath: (p) => (p ?? '').trim() };
+  return loadTs('src/memos/entryCoordinator.ts', {
+    obsidian,
+    './ui/memosView': { MemosView: deps.MemosView ?? class {} },
+    '../types': types,
+    '../i18n': i18n,
+    '../utils/path': pathUtil,
+  }, extraGlobals);
+}
+
+module.exports = { loadTs, loadEntryStoreModules, loadStreamStateModules, loadEditingModules, loadEntryCoordinator };

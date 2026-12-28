@@ -159,8 +159,8 @@ export class WechatIntegration {
 				app: this.plugin.app,
 				getImageEmbedStyle: () => this.plugin.settings.imageEmbedStyle,
 				getTargetNotePath: (timestamp) => this.plugin.entryStore?.getTodayDailyNotePath?.(timestamp) ?? "",
-				captureMemo: (content, options) => this.plugin.appendMemoToToday(content, options),
-				undoCapturedMemo: (capture) => this.plugin.undoCapturedMemo(capture),
+				captureMemo: (content, options) => this.plugin.coordinator.captureMemo(content, options),
+				undoCapturedMemo: (capture) => this.plugin.coordinator.undoCapturedMemo(capture),
 			};
 			this.agent = new WechatAgent({
 				sink,

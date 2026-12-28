@@ -25,7 +25,8 @@ test('EinkModeController stores per-device state in localStorage and cleans up b
     register: (fn) => cleanups.push(fn),
   };
 
-  const mod = loadTs('src/ui/einkMode.ts', {});
+  const deviceStorage = loadTs('src/utils/deviceStorage.ts', {});
+  const mod = loadTs('src/ui/einkMode.ts', { '../utils/deviceStorage': deviceStorage });
   const controller = new mod.EinkModeController(plugin, doc, (v) => changes.push(v));
   assert.equal(controller.isEnabled(), false);
   assert.equal(mod.isEinkModeActive(doc), false);
@@ -91,7 +92,8 @@ test('MemoStream omits pager bar UI, supports hardware pageBy with auto-load, an
     click() { this.listeners.get('click')?.(); }
   }
 
-  const einkMod = loadTs('src/ui/einkMode.ts', {});
+  const deviceStorage = loadTs('src/utils/deviceStorage.ts', {});
+  const einkMod = loadTs('src/ui/einkMode.ts', { '../utils/deviceStorage': deviceStorage });
   const { MemoStream } = loadTs('src/memos/ui/memoStream.ts', {
     obsidian: { Component, setIcon() {} },
     '../../i18n': { t: (k) => k, isZhLocale: () => false },
@@ -152,12 +154,16 @@ test('MemoComposer defaults to collapsed and collapses after save in E-ink mode 
     querySelector() { return null; },
     querySelectorAll() { return []; },
   };
-  const einkMod = loadTs('src/ui/einkMode.ts', {});
+  const deviceStorage = loadTs('src/utils/deviceStorage.ts', {});
+  const einkMod = loadTs('src/ui/einkMode.ts', { '../utils/deviceStorage': deviceStorage });
+  const editorMod = { lockEditorControls: () => () => {} };
+  const editorSession = loadTs('src/editor/editorSession.ts', { './memoEditor': editorMod });
   const { MemoComposer } = loadTs('src/memos/ui/memoComposer.ts', {
     obsidian: { Component: class {}, Menu: class {}, Notice: class {}, Platform: { isPhone: false }, setIcon() {} },
     '../../i18n': { t: (k) => k },
     '../core/journalCapture': { DEFAULT_JOURNAL_HEADINGS: [] },
-    '../../editor/memoEditor': { lockEditorControls: () => () => {} },
+    '../../editor/memoEditor': editorMod,
+    '../../editor/editorSession': editorSession,
     '../../ui/einkMode': einkMod,
   }, { document: doc });
 
@@ -213,7 +219,8 @@ test('MemoComposer defaults to collapsed and collapses after save in E-ink mode 
     obsidian: { Component: class {}, Menu: class {}, Notice: class {}, Platform: { isMobile: true, isPhone: false }, setIcon() {} },
     '../../i18n': { t: (k) => k },
     '../core/journalCapture': { DEFAULT_JOURNAL_HEADINGS: [] },
-    '../../editor/memoEditor': { lockEditorControls: () => () => {} },
+    '../../editor/memoEditor': editorMod,
+    '../../editor/editorSession': editorSession,
     '../../ui/einkMode': einkMod,
   }, { document: doc });
   const tabletComposer = new TabletComposer({

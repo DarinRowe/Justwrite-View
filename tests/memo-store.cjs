@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { loadTs: load, loadEntryStoreModules } = require('./helpers/loadEntryStore.cjs');
+const { loadTs: load, loadEntryStoreModules, loadStreamStateModules } = require('./helpers/loadEntryStore.cjs');
 
 class TFile {}
 class TFolder {}
@@ -188,7 +188,7 @@ test('ensureParagraphBlockId writes atomically and preserves CRLF line endings',
 });
 
 test('tag-search skips rejected bodies and heatmap reads only visible previews', () => {
-  const { filterMemos, buildMemoHeatmap } = load('src/memos/core/viewModel.ts');
+  const { viewModel: { filterMemos, buildMemoHeatmap } } = loadStreamStateModules();
   const date = new Date();
   const today = [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
   let reads = 0;
@@ -206,7 +206,7 @@ test('tag-search skips rejected bodies and heatmap reads only visible previews',
 });
 
 test('attachment filters scan one immutable record once, including empty results', () => {
-  const { filterMemos } = load('src/memos/core/viewModel.ts');
+  const { viewModel: { filterMemos } } = loadStreamStateModules();
   let reads = 0;
   const make = (body) => ({ tags: [], get content() { reads++; return body; } });
   const photo = make('![[beach.PNG|summer]] ![audio](song.mp3?x=1)');

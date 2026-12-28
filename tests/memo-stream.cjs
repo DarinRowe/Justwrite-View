@@ -161,18 +161,36 @@ function loadMemoStreamHarness(extraGlobals = {}) {
     setTimeout(fn) { const id = nextId++; timeouts.set(id, fn); return id; },
     clearTimeout(id) { timeouts.delete(id); },
   };
-  const mod = load('src/memos/ui/memoStream.ts', {
-    obsidian: { Component: FakeComponent, setIcon() {} },
-    '../../i18n': {
-      t: (key, ...args) => (args.length ? `${key}:${args.join(',')}` : key),
-      isZhLocale: () => false,
-    },
-  }, {
+  const i18n = {
+    t: (key, ...args) => (args.length ? `${key}:${args.join(',')}` : key),
+    isZhLocale: () => false,
+  };
+  const obsidianMock = {
+    Component: FakeComponent,
+    setIcon() {},
+    MarkdownRenderer: { async render(_app, content, el) { el.textContent = content; } },
+  };
+  const globals = {
     ResizeObserver: FakeResizeObserver,
     window: win,
     HTMLElement: FakeEl,
+    HTMLAnchorElement: FakeEl,
+    HTMLInputElement: FakeEl,
     ...extraGlobals,
-  });
+  };
+  const memoCardRenderer = load('src/memos/ui/memoCardRenderer.ts', {
+    obsidian: obsidianMock,
+    '../../i18n': i18n,
+    '../../editor/markdownFormat': { toggleTaskCheckboxAtIndex: () => null },
+    '../core/parser': { normalizeMemoBody: (v) => v },
+    './memosSidebarPanel': { getViewFilterLabel: (v) => v },
+    './renderedLinks': { bindRenderedInternalLinks() {} },
+  }, globals);
+  const mod = load('src/memos/ui/memoStream.ts', {
+    obsidian: obsidianMock,
+    '../../i18n': i18n,
+    './memoCardRenderer': memoCardRenderer,
+  }, globals);
   return { mod, observers, timeouts };
 }
 
@@ -434,4 +452,168 @@ test('formatReadableDay includes date and weekday for today and yesterday', () =
   assert.equal(enMod.formatReadableDay('2026-12-23', keys), 'Today · 2026-12-23 · Wednesday');
   assert.equal(enMod.formatReadableDay('2026-12-22', keys), 'Yesterday · 2026-12-22 · Tuesday');
   assert.equal(enMod.formatReadableDay('2026-12-21', keys), '2026-12-21 · Monday');
+});
+
+test('long-memo disclosure toggles is-expanded, anchors scroll on expand/collapse, and blurs pointer taps', () => {
+  const { mod, observers } = loadMemoStreamHarness();
+  const stream = new mod.MemoStream({ compact: false, parentComponent: new FakeComponent() });
+  const mainEl = makeRoot();
+  const { bodyEl, scrollButtonEl } = stream.mount(mainEl, (cb) => cb());
+  bodyEl.rectTop = 100;
+  bodyEl.scrollTop = 120;
+
+  const listEl = bodyEl.createDiv({ cls: 'memos-stream' });
+  const card = listEl.createDiv({ cls: 'memos-card' });
+  card.rectTop = 140;
+  const content = card.createDiv({ cls: 'memos-card-content' });
+  content.scrollHeight = 1600;
+  const body = content.createDiv({ cls: 'memos-markdown-body' });
+
+  const owner = new FakeComponent();
+  stream.attachDisclosure(owner, card, content, body, () => 'long-card-1');
+  observers.at(-1).trigger();
+
+  const btn = card.querySelector('.memos-disclosure');
+  let blurCount = 0;
+  btn.blur = () => { blurCount++; };
+
+  assert.equal(content.hasClass('is-preview'), true);
+  assert.equal(card.hasClass('is-expanded'), false);
+
+  // Simulate Chromium scroll-anchoring shifting scrollTop downward when expanding via pointer tap.
+  const origToggle = content.toggleClass.bind(content);
+  content.toggleClass = (cls, force) => {
+    origToggle(cls, force);
+    if (cls === 'is-preview' && force === false) {
+      bodyEl.scrollTop = 980;
+    }
+  };
+  btn.emit('click', { detail: 1 });
+  assert.equal(content.hasClass('is-preview'), false);
+  assert.equal(card.hasClass('is-expanded'), true);
+  assert.equal(blurCount, 1, 'pointer click should blur disclosure button so mobile WebView does not lock focus offscreen');
+  assert.equal(bodyEl.scrollTop, 120, 'expand should restore scrollTop if browser scroll-anchoring jumped');
+
+  // Keyboard collapse preserves focus (detail === 0) and pulls an above-viewport card back into view cleanly.
+  bodyEl.scrollTop = 500;
+  card.rectTop = -260;
+  btn.emit('click', { detail: 0 });
+  assert.equal(content.hasClass('is-preview'), true);
+  assert.equal(card.hasClass('is-expanded'), false);
+  assert.equal(blurCount, 1, 'keyboard activation should keep focus on the button');
+  assert.equal(bodyEl.scrollTop, 100, 'collapse should scroll card back below sticky header (500 + (-260 - 100) - 40 = 100)');
+  assert.equal(scrollButtonEl.hasClass('is-visible'), false, 'scroll indicators should refresh after collapse');
+
+  // Focusin inside collapsed content expands, preserves scroll anchor, and applies is-expanded class.
+  bodyEl.scrollTop = 180;
+  card.rectTop = 150;
+  content.emit('focusin');
+  assert.equal(card.hasClass('is-expanded'), true);
+  assert.equal(bodyEl.scrollTop, 180, 'focusin expand should preserve scroll anchor');
+  stream.dispose();
+});
+
+test('MemoStream mounts disclosure inside card-body wrapper, refuses in-place replace for outsideFilter cards, and syncs scroll button on pageBy', () => {
+  const { mod, observers } = loadMemoStreamHarness();
+  const stream = new mod.MemoStream({ compact: false, parentComponent: new FakeComponent() });
+  const mainEl = makeRoot();
+  const { bodyEl, scrollButtonEl } = stream.mount(mainEl, (cb) => cb());
+  bodyEl.clientHeight = 400;
+  bodyEl.scrollHeight = 1400;
+
+  // Disclosure mounts inside .memos-card-body (below .memos-card-meta) so sticky never covers card meta
+  const card = bodyEl.createDiv({ cls: 'memos-card' });
+  const cardBody = card.createDiv({ cls: 'memos-card-body' });
+  const content = cardBody.createDiv({ cls: 'memos-card-content' });
+  content.scrollHeight = 800;
+  const body = content.createDiv({ cls: 'memos-markdown-body' });
+  stream.attachDisclosure(new FakeComponent(), card, content, body, () => 'wrapped-card');
+  observers.at(-1).trigger();
+  const btn = card.querySelector('.memos-disclosure');
+  assert.equal(btn.parentElement, cardBody, 'disclosure button should mount inside .memos-card-body');
+
+  // pageBy updates back-to-top button visibility
+  assert.equal(scrollButtonEl.hasClass('is-visible'), false);
+  assert.equal(stream.pageBy(1), true);
+  assert.equal(scrollButtonEl.hasClass('is-visible'), true);
+
+  // outsideFilter pinned cards return false from replaceVisibleCard so cancel triggers full rerender
+  const pinnedMemo = { id: 'p1', dayKey: '2026-12-01', createdAt: 1, sourcePath: 'p.md', content: 'Pinned' };
+  stream.registerRenderedCard(pinnedMemo, card, new FakeComponent(), true);
+  assert.equal(stream.replaceVisibleCard(pinnedMemo), false);
+  stream.dispose();
+});
+
+test('MemoStream.renderStream renders filter bar, cards, empty state, and migrates disclosure keys cleanly', async () => {
+  const { mod } = loadMemoStreamHarness();
+  const { loadStreamStateModules } = require('./helpers/loadEntryStore.cjs');
+  const { streamState: streamStateMod } = loadStreamStateModules();
+  const state = new streamStateMod.StreamState(50);
+  const stream = new mod.MemoStream({ compact: false, parentComponent: new FakeComponent() });
+  const mainEl = makeRoot();
+  const { bodyEl } = stream.mount(mainEl, (cb) => cb());
+
+  const memo = {
+    id: 'm-1',
+    kind: 'memo',
+    dayKey: '2026-12-27',
+    createdAt: 1,
+    createdLabel: '09:30',
+    sourcePath: 'Memos/2026-12-27.md',
+    sourceLine: 2,
+    content: 'Deep stream card',
+    tags: [],
+  };
+  const transitions = [];
+  let switchedToAll = 0;
+  const host = {
+    streamState: state,
+    getPendingInlineTarget: () => null,
+    scheduleTimeout: (cb) => cb(),
+    scheduleFrame: (cb) => cb(),
+    isClosed: () => false,
+    cardActions: {
+      app: {},
+      hoverParent: {},
+      getSourceMode: () => 'memos',
+      getSearchTerm: () => state.searchTerm,
+      isClosed: () => false,
+      isEditingMemo: () => false,
+      renderInlineEditor() {},
+      beginInlineEdit() {},
+      openSourceAtLine: async () => {},
+      quoteMemo() {},
+      shareMemo() {},
+      togglePin: async () => {},
+      toggleArchive: async () => {},
+      toggleDelete: async () => {},
+      permanentlyDelete() {},
+      saveTaskToggle: async () => true,
+      afterTaskToggle: async () => {},
+      onTransition: (res) => transitions.push(res),
+      onSwitchToAll: () => { switchedToAll++; },
+    },
+  };
+
+  // Renders filter chips + cards directly from StreamState
+  state.setSearch('Deep');
+  stream.renderStream(bodyEl, [memo], host);
+  await Promise.resolve();
+  assert.equal(bodyEl.querySelectorAll('.memos-active-filter-bar').length, 1);
+  assert.equal(bodyEl.querySelectorAll('.memos-card').length, 1);
+  assert.equal(bodyEl.querySelector('.memos-markdown-body').textContent, 'Deep stream card');
+
+  // Empty state renders Search in All CTA when filters are active
+  stream.renderStream(bodyEl, [], host);
+  assert.equal(bodyEl.querySelectorAll('.memos-empty').length, 1);
+  bodyEl.querySelector('.memos-empty-action').emit('click');
+  assert.equal(switchedToAll, 1);
+
+  // migrateDisclosureKey moves only previously expanded keys
+  assert.equal(stream.migrateDisclosureKey('absent', 'next'), false);
+  stream.expandedIds.add('old-key');
+  assert.equal(stream.migrateDisclosureKey('old-key', 'new-key'), true);
+  assert.equal(stream.expandedIds.has('old-key'), false);
+  assert.equal(stream.expandedIds.has('new-key'), true);
+  stream.dispose();
 });

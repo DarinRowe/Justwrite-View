@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { loadTs: load, loadEntryStoreModules, loadStreamStateModules, loadEditingModules } = require('./helpers/loadEntryStore.cjs');
+const { loadTs: load, loadEntryStoreModules, loadStreamStateModules, loadEditingModules, loadEntryCoordinator } = require('./helpers/loadEntryStore.cjs');
 
 const notices = [];
 class TFile {}
@@ -25,6 +25,8 @@ const stubMemoStream = {
     dispose() {}
     resetScrollTop() {}
     replaceVisibleCard() { return false; }
+    migrateDisclosureKey(oldKey, nextKey) { if (!this.expandedIds.delete(oldKey)) return false; this.expandedIds.add(nextKey); return true; }
+    renderStream() {}
   },
   highlightSearchMatches() {},
   memoDisclosureKey: memo => memo.id,
@@ -45,9 +47,11 @@ const { MemosView } = load('src/memos/ui/memosView.ts', {
   './renderedLinks': renderedLinks,
   './memoStream': stubMemoStream,
 });
+const entryCoordinator = loadEntryCoordinator({ obsidian, i18n, types: viewTypes, MemosView });
 const { default: Plugin } = load('src/main.ts', {
   obsidian, './i18n': i18n, './types': viewTypes,
   './memos/core/entryStore': entryStore,
+  './memos/entryCoordinator': entryCoordinator,
   './memos/ui/memosView': { MemosView },
 });
 
@@ -70,20 +74,22 @@ function setup() {
   const plugin = Object.assign(Object.create(Plugin.prototype), {
     app,
     settings: { timestampFormat: 'HH:mm' },
-    invalidateMemoFile() {},
-    async appendMemoToToday(content) {
-      const payload = parser.serializeMemoBlock(content, '14:00');
-      raw = raw + '\n' + payload;
-      return { filePath: file.path, payload };
-    },
   });
+  plugin.coordinator.captureMemo = async (content, options = {}) => {
+    const payload = parser.serializeMemoBlock(content, '14:00');
+    raw = raw + '\n' + payload;
+    const captured = { filePath: file.path, payload };
+    if (options.refresh !== false) await plugin.coordinator.refreshAfterMutation(options.origin);
+    return captured;
+  };
   const makeView = () => {
     const view = Object.assign(Object.create(MemosView.prototype), {
-      app, plugin, memos: entries(), refreshes: 0,
+      app, plugin, refreshes: 0,
     });
+    view.streamState.setEntries(entries());
     view.refreshMemoStream = async () => {
       view.refreshes++;
-      view.memos = entries();
+      view.streamState.setEntries(entries());
     };
     view.refresh = view.refreshMemoStream;
     return view;
@@ -100,27 +106,27 @@ function setup() {
 }
 
 const statuses = [
-  { name: 'archive', operation: 'archiveMemoEntry', action: 'toggleArchiveMemo', field: 'archivedAt', notice: 'notices.memoArchived' },
-  { name: 'pin', operation: 'pinMemoEntry', action: 'togglePinMemo', field: 'pinnedAt', notice: 'notices.memoPinned' },
-  { name: 'delete', operation: 'deleteMemoEntry', action: 'deleteMemo', field: 'deletedAt', notice: 'notices.memoDeleted' },
+  { name: 'archive', key: 'archived', field: 'archivedAt', notice: 'notices.memoArchived' },
+  { name: 'pin', key: 'pinned', field: 'pinnedAt', notice: 'notices.memoPinned' },
+  { name: 'delete', key: 'deleted', field: 'deletedAt', notice: 'notices.memoDeleted' },
 ];
 
-for (const { name, operation, action, field, notice } of statuses) {
+for (const { name, key, field, notice } of statuses) {
   test(`stale ${name} result preserves the draft and skips the success feedback`, async () => {
     const { origin, peer, plugin, memo, entries, invalidateMemo } = setup();
     invalidateMemo();
-    origin.inlineEditingMemoId = memo.id;
-    origin.inlineEditingTarget = memo;
-    origin.inlineEditorValue = 'Uncommitted draft';
+    origin.inlineEdit.editingId = memo.id;
+    origin.inlineEdit.target = memo;
+    origin.inlineEdit.value = 'Uncommitted draft';
 
-    await origin[action](memo);
-    assert.equal(origin.inlineEditorValue, 'Uncommitted draft');
+    await origin.toggleMemoStatus(memo, key);
+    assert.equal(origin.inlineEdit.value, 'Uncommitted draft');
     assert.equal(origin.inlineEditingTarget, memo);
-    assert.equal(origin.inlineEditingMemoId, memo.id);
+    assert.equal(origin.inlineEdit.editingId, memo.id);
     assert.equal(notices.includes(notice), false);
     assert.equal(origin.refreshes, 0);
     assert.equal(peer.refreshes, 0);
-    assert.equal(await plugin[operation](memo, { refresh: false }), false);
+    assert.equal(await plugin.coordinator.toggleMemoStatus(memo, key, { refresh: false }), false);
     assert.equal(entries()[0].content, 'External edit');
     assert.equal(entries()[0][field], null);
   });
@@ -128,59 +134,79 @@ for (const { name, operation, action, field, notice } of statuses) {
   test(`successful ${name} is visible in the originating and peer windows`, async () => {
     const { origin, peer, memo } = setup();
 
-    await origin[action](memo);
-    assert.ok(origin.memos[0][field]);
-    assert.equal(peer.memos[0][field], origin.memos[0][field]);
+    await origin.toggleMemoStatus(memo, key);
+    assert.ok(origin.streamState.entries[0][field]);
+    assert.equal(peer.streamState.entries[0][field], origin.streamState.entries[0][field]);
     assert.equal(origin.refreshes, 1);
     assert.equal(peer.refreshes, 1);
-    assert.equal(notices.filter(key => key === notice).length, 1);
+    assert.equal(notices.filter(k => k === notice).length, 1);
   });
 }
 
 test('inline save updates the peer window when its own vault event is suppressed', async () => {
   const { origin, peer, memo } = setup();
-  origin.inlineEditingMemoId = memo.id;
-  origin.inlineEditingTarget = memo;
-  origin.inlineEditorValue = 'Saved draft';
-  origin.lockEditor = () => () => {};
+  origin.inlineEdit.editingId = memo.id;
+  origin.inlineEdit.target = memo;
+  origin.inlineEdit.value = 'Saved draft';
 
-  await origin.saveInlineEditedMemo(memo);
-  assert.equal(origin.memos[0].content, 'Saved draft');
-  assert.equal(peer.memos[0].content, 'Saved draft');
+  await origin.inlineEdit.save(memo);
+  assert.equal(origin.streamState.entries[0].content, 'Saved draft');
+  assert.equal(peer.streamState.entries[0].content, 'Saved draft');
   assert.equal(origin.refreshes, 1);
   assert.equal(peer.refreshes, 1);
-  assert.equal(origin.inlineEditorValue, '');
+  assert.equal(origin.inlineEdit.value, '');
 });
 
 test('capture from the composer also updates the peer window', async () => {
   const { origin, peer } = setup();
-  origin.composerValue = 'New memo from the composer';
-  origin.lockEditor = () => () => {};
-  origin.clearComposerInput = () => {};
-  origin.setComposerCollapsed = () => {};
+  origin.composer.value = 'New memo from the composer';
+  origin.composer.setCollapsed = () => {};
 
-  await origin.saveComposerMemo();
+  await origin.composer.save();
 
-  assert.ok(origin.memos.some(memo => memo.content === 'New memo from the composer'));
-  assert.deepEqual(peer.memos, origin.memos);
+  assert.ok(origin.streamState.entries.some(memo => memo.content === 'New memo from the composer'));
+  assert.deepEqual(peer.streamState.entries, origin.streamState.entries);
   assert.equal(origin.refreshes, 1);
   assert.equal(peer.refreshes, 1);
-  assert.equal(origin.composerValue, '');
+  assert.equal(origin.composer.value, '');
 });
 
 test('a competing archive of the same record preserves its marker and the stale editor draft', async () => {
   const { origin, peer, memo, entries, replaceStatus } = setup();
   const externalTimestamp = '20261209131500';
   replaceStatus({ archivedAt: externalTimestamp });
-  origin.inlineEditingMemoId = memo.id;
-  origin.inlineEditingTarget = memo;
-  origin.inlineEditorValue = 'Uncommitted draft';
+  origin.inlineEdit.editingId = memo.id;
+  origin.inlineEdit.target = memo;
+  origin.inlineEdit.value = 'Uncommitted draft';
 
-  await origin.toggleArchiveMemo(memo);
+  await origin.toggleMemoStatus(memo, 'archived');
 
   assert.equal(entries()[0].archivedAt, externalTimestamp);
   assert.equal(origin.inlineEditingTarget, memo);
-  assert.equal(origin.inlineEditorValue, 'Uncommitted draft');
+  assert.equal(origin.inlineEdit.value, 'Uncommitted draft');
   assert.equal(notices.includes('notices.memoArchived'), false);
   assert.equal(peer.refreshes, 0);
+});
+
+test('permanentlyDeleteMemos trashes attachments, notifies once, and refreshes origin and peer once without double render', async () => {
+  const { origin, peer, plugin, entries, replaceStatus } = setup();
+  replaceStatus({ deletedAt: '20261209131500' });
+  const deletedMemo = entries()[0];
+  const trashed = [];
+  plugin.app.fileManager = { trashFile: async (f) => { trashed.push(f.path); } };
+  let beforeRefreshCalls = 0;
+
+  const ok = await plugin.coordinator.permanentlyDeleteMemos([deletedMemo], [{ path: 'Assets/pic.png' }], {
+    origin,
+    single: true,
+    onBeforeRefresh: () => { beforeRefreshCalls++; },
+  });
+
+  assert.equal(ok, true);
+  assert.deepEqual(trashed, ['Assets/pic.png']);
+  assert.equal(beforeRefreshCalls, 1);
+  assert.equal(notices.filter((k) => k === 'notices.memoPermanentlyDeleted').length, 1);
+  assert.equal(origin.refreshes, 1);
+  assert.equal(peer.refreshes, 1);
+  assert.equal(entries().length, 0);
 });

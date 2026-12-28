@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { loadTs: load, loadEntryStoreModules, loadStreamStateModules, loadEditingModules } = require('./helpers/loadEntryStore.cjs');
+const { loadTs: load, loadEntryStoreModules, loadStreamStateModules, loadEditingModules, loadEntryCoordinator } = require('./helpers/loadEntryStore.cjs');
 
 class TFile {
   constructor(path, mtime = 1000, size = 100) {
@@ -189,12 +189,14 @@ test('plugin caches _justwrite_config.md by mtime and MemosView routes composer 
     normalizePath: (p) => p,
   };
   const i18n = { t: (k) => k };
+  const entryCoordinator = loadEntryCoordinator({ obsidian, i18n });
   const Plugin = load('src/main.ts', {
     obsidian,
     './i18n': i18n,
     './settings': { DEFAULT_SETTINGS: { defaultSourceMode: 'memos' } },
     './wechat/wechatPlugin': { WechatIntegration: class { stop() {} } },
     './memos/core/entryStore': entryStore,
+    './memos/entryCoordinator': entryCoordinator,
     './types': { VIEW_TYPE_MEMOS: 'main', VIEW_TYPE_MEMOS_SIDEBAR: 'side' },
   }).default;
 
@@ -234,8 +236,8 @@ test('plugin caches _justwrite_config.md by mtime and MemosView routes composer 
   assert.equal(cfg1, cfg2);
   assert.equal(cfg1.sections[0].heading, '## ✅ 完成');
 
-  // appendJournalEntry writes using cached config heading + timezone
-  const writtenPath = await plugin.appendJournalEntry('Done', 'Shipped Phase 2', {
+  // captureJournal writes using cached config heading + timezone
+  const writtenPath = await plugin.coordinator.captureJournal('Done', 'Shipped Phase 2', {
     refresh: false,
     timestamp: new Date('2026-12-09T12:00:00Z'),
   });
@@ -246,7 +248,7 @@ test('plugin caches _justwrite_config.md by mtime and MemosView routes composer 
   plugin.app.vault.adapter = { read: async () => JSON.stringify(plugin.dailyNotesConfig) };
   const timestamp = new Date('2026-12-09T17:35:00Z');
   const day = '2026-11-30';
-  const backfill = await plugin.appendJournalEntry('Summary', 'Late entry', { refresh: false, timestamp, day });
+  const backfill = await plugin.coordinator.captureJournal('Summary', 'Late entry', { refresh: false, timestamp, day });
   assert.equal(backfill, 'Journal/2026-11-30.md');
   assert.match(todayFile.body, /\*\*01:35\*\*\nLate entry/);
   assert.equal((await plugin.entryStore.ensureJournalNote(day, timestamp)).path, backfill);
@@ -267,6 +269,8 @@ test('plugin caches _justwrite_config.md by mtime and MemosView routes composer 
       dispose() {}
       resetScrollTop() { if (this.containerEl) this.containerEl.scrollTop = 0; }
       replaceVisibleCard() { return false; }
+      migrateDisclosureKey(oldKey, nextKey) { if (!this.expandedIds.delete(oldKey)) return false; this.expandedIds.add(nextKey); return true; }
+      renderStream() {}
     },
     highlightSearchMatches() {},
     memoDisclosureKey: (m) => m.id,
@@ -294,10 +298,12 @@ test('plugin caches _justwrite_config.md by mtime and MemosView routes composer 
   const calls = [];
   const mockPlugin = {
     settings: { defaultSourceMode: 'memos' },
-    async appendMemoToToday(text) { calls.push(['memo', text]); return { filePath: 'Memos/today.md' }; },
-    async appendJournalEntry(concept, text) { calls.push(['journal', concept, text]); return 'Journal/today.md'; },
-    scheduleUnusedCacheRelease() {},
-    async refreshOtherMemosViews() {},
+    coordinator: {
+      async captureMemo(text) { calls.push(['memo', text]); return { filePath: 'Memos/today.md' }; },
+      async captureJournal(concept, text) { calls.push(['journal', concept, text]); return 'Journal/today.md'; },
+      scheduleUnusedCacheRelease() {},
+      async refreshAfterMutation() {},
+    },
   };
   const view = new MemosView(null, mockPlugin);
   view.app = { workspace: { requestSaveLayout() {} } };
@@ -312,15 +318,15 @@ test('plugin caches _justwrite_config.md by mtime and MemosView routes composer 
   // In journal mode -> writes to journal with chosen concept
   view.setSourceMode('journal');
   view.setJournalConcept('Todo');
-  view.composerValue = 'Check release notes';
-  await view.saveComposerMemo();
+  view.composer.value = 'Check release notes';
+  await view.composer.save();
   assert.deepEqual(calls[0], ['journal', 'Todo', 'Check release notes']);
   assert.equal(notices[notices.length - 1], 'notices.journalSaved');
 
   // In all mode -> writes to Memos (never Journal)
   view.setSourceMode('all');
-  view.composerValue = 'Quick thought';
-  await view.saveComposerMemo();
+  view.composer.value = 'Quick thought';
+  await view.composer.save();
   assert.deepEqual(calls[1], ['memo', 'Quick thought']);
   assert.equal(notices[notices.length - 1], 'notices.savedToToday');
 });
@@ -345,6 +351,8 @@ test('setJournalConcept updates composer placeholder dynamically and clearAllFil
       dispose() {}
       resetScrollTop() { if (this.containerEl) this.containerEl.scrollTop = 0; }
       replaceVisibleCard() { return false; }
+      migrateDisclosureKey(oldKey, nextKey) { if (!this.expandedIds.delete(oldKey)) return false; this.expandedIds.add(nextKey); return true; }
+      renderStream() {}
     },
     highlightSearchMatches() {},
     memoDisclosureKey: (m) => m.id,
@@ -415,18 +423,18 @@ test('setJournalConcept updates composer placeholder dynamically and clearAllFil
 
   view.memoStream.containerEl.scrollTop = 480;
   view.updateSearch('OpenBot');
-  assert.equal(view.searchTerm, 'OpenBot');
+  assert.equal(view.streamState.searchTerm, 'OpenBot');
   assert.equal(view.memoStream.containerEl.scrollTop, 0);
   assert.equal(streamRenders, 2);
 });
 
 test('styles.css keeps mobile stream, back-to-top, and sidebar drawer clear of Obsidian bottom bar', () => {
   const css = fs.readFileSync('styles.css', 'utf8');
-  assert.match(css, /body\.is-mobile\s+\.memos-main-body\s*\{[^}]*padding-bottom:\s*calc\(96px\s*\+\s*var\(--safe-area-inset-bottom,\s*env\(safe-area-inset-bottom,\s*0px\)\)\)/);
-  assert.match(css, /body\.is-mobile\s+\.memos-back-to-top\s*\{[^}]*bottom:\s*calc\(76px\s*\+\s*var\(--safe-area-inset-bottom,\s*env\(safe-area-inset-bottom,\s*0px\)\)\)/);
+  assert.match(css, /body\.is-mobile\s+\.memos-stream\s*\{[^}]*padding-bottom:\s*calc\(96px\s*\+\s*var\(--safe-area-inset-bottom,\s*env\(safe-area-inset-bottom,\s*0px\)\)\)/);
+  assert.match(css, /body\.is-mobile\s+\.memos-main\s*>\s*\.memos-back-to-top\s*\{[^}]*bottom:\s*calc\(76px\s*\+\s*var\(--safe-area-inset-bottom,\s*env\(safe-area-inset-bottom,\s*0px\)\)\)/);
   assert.match(css, /body\.is-mobile\s+\.memos-sidebar\s*\{[^}]*padding-bottom:\s*calc\(88px\s*\+\s*var\(--safe-area-inset-bottom,\s*env\(safe-area-inset-bottom,\s*0px\)\)\)/);
-  assert.match(css, /body\.is-mobile\.is-android\.is-phone\s+\.memos-main-body\s*\{[^}]*--navbar-bottom-offset[^}]*--navbar-height/);
-  assert.match(css, /body\.is-mobile\.is-android\.is-phone\s+\.memos-back-to-top\s*\{[^}]*--navbar-bottom-offset[^}]*--navbar-height/);
+  assert.match(css, /body\.is-mobile\.is-android\.is-phone\s+\.memos-stream\s*\{[^}]*--navbar-bottom-offset[^}]*--navbar-height/);
+  assert.match(css, /body\.is-mobile\.is-android\.is-phone\s+\.memos-main\s*>\s*\.memos-back-to-top\s*\{[^}]*--navbar-bottom-offset[^}]*--navbar-height/);
   assert.match(css, /body\.is-mobile\.is-android\.is-phone\s+\.memos-sidebar\s*\{[^}]*--navbar-bottom-offset[^}]*--navbar-height/);
   assert.doesNotMatch(css, /\.memos-main-body\s*\{\s*padding-bottom:\s*max\(20px/);
   // Mobile inline edit fills visible viewport with single-row non-wrapping save bar and hides obstructing overlays
@@ -438,7 +446,7 @@ test('styles.css keeps mobile stream, back-to-top, and sidebar drawer clear of O
 });
 
 test('computeViewFilterCounts tallies active entries in one pass and skips archived/deleted', () => {
-  const { computeViewFilterCounts } = load('src/memos/core/viewModel.ts');
+  const { viewModel: { computeViewFilterCounts } } = loadStreamStateModules();
   const now = new Date(2026, 11, 10, 12, 0, 0); // Thursday 2026-12-10
   const memos = [
     { id: '1', dayKey: '2026-12-10', content: '- [ ] Finish [[Spec]] ![[photo.png]]', tags: ['#work'], archivedAt: '', deletedAt: '' },
@@ -464,7 +472,7 @@ test('computeViewFilterCounts tallies active entries in one pass and skips archi
 });
 
 test('collapsible All sub-filters stay lazy until expanded and share structure in Journal mode', () => {
-  const viewModel = load('src/memos/core/viewModel.ts');
+  const { viewModel } = loadStreamStateModules();
   class Component {
     addChild(c) { return c; }
     removeChild(c) { return c; }
@@ -545,9 +553,9 @@ test('collapsible All sub-filters stay lazy until expanded and share structure i
   });
 
   const view = new MemosView(null, { settings: { defaultSourceMode: 'journal' } });
-  view.memos = [
+  view.streamState.setEntries([
     { id: 'j1', kind: 'journal', dayKey: '2026-12-10', content: '- [ ] Task [[Note]]', tags: ['#ai'], archivedAt: '', deletedAt: '' },
-  ];
+  ]);
   const sidebar = makeEl('div');
   view.sidebarPanel.sidebarEl = sidebar;
   view.contentEl = sidebar;
@@ -597,6 +605,8 @@ test('composer collapsed bar surfaces unsent quote/draft and supports one-tap cl
       dispose() {}
       resetScrollTop() { if (this.containerEl) this.containerEl.scrollTop = 0; }
       replaceVisibleCard() { return false; }
+      migrateDisclosureKey(oldKey, nextKey) { if (!this.expandedIds.delete(oldKey)) return false; this.expandedIds.add(nextKey); return true; }
+      renderStream() {}
     },
     highlightSearchMatches() {},
     memoDisclosureKey: (m) => m.id,
@@ -666,20 +676,20 @@ test('composer collapsed bar surfaces unsent quote/draft and supports one-tap cl
   composer.children.push(collapsedBar, collapsedIcon, collapsedText, collapsedClear, footerClear, textarea);
 
   const view = new MemosView(null, { settings: { defaultSourceMode: 'memos' } });
-  assert.equal(view.isComposerExpanded, false, 'composer starts collapsed on phone');
+  assert.equal(view.composer.isExpanded, false, 'composer starts collapsed on phone');
   view.contentEl = { querySelector: (sel) => (sel === '.memos-composer' ? composer : composer.querySelector(sel)) };
 
   // Quoted draft populates collapsed preview & reveals clear buttons
-  view.composerValue = '> [!quote] 2026-08-12 16:32\n> \n> Ray Dalio interview\n';
-  view.syncComposerDraftUI(composer);
+  view.composer.value = '> [!quote] 2026-08-12 16:32\n> \n> Ray Dalio interview\n';
+  view.composer.syncDraftUI(composer);
   assert.equal(composer.classes.has('has-draft'), true);
   assert.equal(collapsedText.textContent, 'view.draftPrefix:2026-08-12 16:32');
   assert.equal(collapsedClear.hidden, false);
   assert.equal(footerClear.hidden, false);
 
   // Clearing draft resets text, hides clear buttons, and restores placeholder
-  view.clearComposerDraft(false);
-  assert.equal(view.composerValue, '');
+  view.composer.clearDraft(false);
+  assert.equal(view.composer.value, '');
   assert.equal(composer.classes.has('has-draft'), false);
   assert.equal(collapsedText.textContent, 'Type your thoughts here...');
   assert.equal(collapsedClear.hidden, true);

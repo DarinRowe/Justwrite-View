@@ -4,6 +4,7 @@ import {
 	compareTagNames,
 	computeViewFilterCounts,
 	filterMemos,
+	formatLocalDayKey,
 	type HeatmapMonthLabel,
 	type HeatmapWeek,
 	type MemosSortOrder,
@@ -152,13 +153,6 @@ export class StreamState {
 
 	constructor(public readonly pageSize = 50) {
 		this.visibleCount = pageSize;
-	}
-
-	private currentLocalDayKey(now = new Date()): string {
-		const year = now.getFullYear();
-		const month = String(now.getMonth() + 1).padStart(2, "0");
-		const day = String(now.getDate()).padStart(2, "0");
-		return `${year}-${month}-${day}`;
 	}
 
 	private invalidateQueryCache(): void {
@@ -368,7 +362,7 @@ export class StreamState {
 
 	getFilteredEntries(): MemoEntry[] {
 		const needsDayKey = this.viewFilter === "today" || this.viewFilter === "week";
-		const todayKey = needsDayKey ? this.currentLocalDayKey() : null;
+		const todayKey = needsDayKey ? formatLocalDayKey(new Date()) : null;
 		if (!this.cachedFiltered || (needsDayKey && this.cachedFilteredDayKey !== todayKey)) {
 			this.cachedFiltered = filterMemos(
 				this.entries,
@@ -422,7 +416,7 @@ export class StreamState {
 	}
 
 	getViewFilterCounts(now?: Date): ViewFilterCounts {
-		const dayKey = this.currentLocalDayKey(now);
+		const dayKey = formatLocalDayKey(now ?? new Date());
 		if (!this.cachedViewFilterCounts || this.cachedViewFilterCounts.dayKey !== dayKey) {
 			this.cachedViewFilterCounts = { dayKey, value: computeViewFilterCounts(this.entries, now) };
 		}
@@ -471,7 +465,7 @@ export class StreamState {
 	}
 
 	getHeatmap(): StreamHeatmapProjection {
-		const dayKey = this.currentLocalDayKey();
+		const dayKey = formatLocalDayKey(new Date());
 		if (!this.cachedHeatmap || this.cachedHeatmap.dayKey !== dayKey) {
 			this.cachedHeatmap = { dayKey, value: buildMemoHeatmap(this.entries) };
 		}

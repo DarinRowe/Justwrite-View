@@ -4,11 +4,11 @@ import { t } from "../../i18n";
 import { normalizeMemoBody } from "../core/parser";
 import {
 	lockEditorControls,
-	mountMemoEditor,
-	type MountedMemoEditor,
 	type RichEditorHost,
 } from "../../editor/memoEditor";
+import { EditorSession } from "../../editor/editorSession";
 import { memoDisclosureKey } from "./memoStream";
+import type { InlineEditDraft } from "../core/draftStore";
 
 export interface InlineEditHost {
 	getRootContainer: () => HTMLElement | null;
@@ -18,6 +18,8 @@ export interface InlineEditHost {
 	migrateExpandedDisclosureKey: (oldKey: string, nextKey: string) => void;
 	replaceVisibleCard: (entry: MemoEntry) => boolean;
 	rerenderStream: () => void;
+	loadDraft?: () => InlineEditDraft | null;
+	saveDraft?: (draft: Omit<InlineEditDraft, "updatedAt"> | null) => void;
 	afterSave: () => Promise<void>;
 	scheduleTimeout: (callback: () => void, delay: number) => void;
 }
@@ -33,10 +35,94 @@ export class InlineEditSession {
 	value = "";
 	isPreview = false;
 	isSaving = false;
-	private pendingFocus: "end" | { start: number; end: number; scrollTop: number } | null = null;
-	private mountedEditor: MountedMemoEditor | null = null;
+	private readonly session: EditorSession;
+	private restoredAuto = false;
 
-	constructor(private readonly host: InlineEditHost) {}
+	constructor(private readonly host: InlineEditHost) {
+		this.session = new EditorSession({
+			textareaClass: "memos-inline-editor-input",
+			getValue: () => this.value,
+			setValue: (value) => {
+				this.value = value;
+			},
+			canPersist: (effectiveValue) => Boolean(
+				this.editingId
+				&& this.target
+				&& effectiveValue.trim()
+				&& effectiveValue !== this.target.content,
+			),
+			saveDraft: host.saveDraft
+				? (effectiveValue) => {
+					if (effectiveValue === null || !this.editingId || !this.target) {
+						host.saveDraft?.(null);
+						return;
+					}
+					host.saveDraft?.({
+						editingId: this.editingId,
+						sourcePath: this.target.sourcePath,
+						kind: this.target.kind,
+						value: effectiveValue,
+						originalContent: this.target.content,
+					});
+				}
+				: undefined,
+			onUserEdit: () => {
+				this.restoredAuto = false;
+			},
+			scheduleTimeout: (callback, delay) => host.scheduleTimeout(callback, delay),
+		});
+	}
+
+	persistDraftNow(): void {
+		this.session.persistNow();
+	}
+
+	flushLiveInput(silent = false): void {
+		this.session.flushLiveInput(silent);
+	}
+
+	flushAndPersist(silent = false): void {
+		this.session.flushAndPersist(silent);
+	}
+
+	restoreDraftIfMatching(memos: MemoEntry[], sourceMode: StreamSourceMode): boolean {
+		if (this.isActive()) return false;
+		const draft = this.host.loadDraft?.() ?? null;
+		if (!draft) return false;
+		if (sourceMode !== "all" && (sourceMode === "journal") !== (draft.kind === "journal")) {
+			return false;
+		}
+		const match = memos.find((memo) => memoDisclosureKey(memo) === draft.editingId);
+		if (!match) return false;
+		if (normalizeMemoBody(draft.value) === normalizeMemoBody(match.content)) {
+			this.host.saveDraft?.(null);
+			return false;
+		}
+		this.editingId = draft.editingId;
+		this.target = match;
+		this.value = draft.value;
+		this.isPreview = false;
+		this.session.clearPendingFocus();
+		this.session.markRestoredDraft();
+		this.restoredAuto = true;
+		return true;
+	}
+
+	/** Release an auto-restored session if setState switches sourceMode before the user edits it. */
+	releaseAutoRestoredForMode(nextMode: StreamSourceMode): void {
+		if (!this.restoredAuto || !this.target || this.isSaving) return;
+		if (nextMode === "all" || (nextMode === "journal") === (this.target.kind === "journal")) return;
+		this.editingId = null;
+		this.target = null;
+		this.value = "";
+		this.isPreview = false;
+		this.restoredAuto = false;
+		this.session.releaseWithoutClearing();
+	}
+
+	dispose(silent = true): void {
+		this.session.dispose(silent);
+	}
 
 	isActive(): boolean {
 		return this.editingId !== null;
@@ -56,8 +142,8 @@ export class InlineEditSession {
 		this.target = null;
 		this.value = "";
 		this.isPreview = false;
-		this.pendingFocus = null;
-		this.mountedEditor = null;
+		this.restoredAuto = false;
+		this.session.clear();
 	}
 
 	clearIfMatching(memo: MemoEntry): boolean {
@@ -69,6 +155,7 @@ export class InlineEditSession {
 	}
 
 	private canLeave(): boolean {
+		this.flushLiveInput();
 		if (!this.isSaving && (!this.target || this.value === this.target.content)) return true;
 		new Notice(t("notices.finishInlineEdit"));
 		return false;
@@ -82,7 +169,7 @@ export class InlineEditSession {
 	}
 
 	dismissCompletion(target: Element | null): boolean {
-		return this.mountedEditor?.dismissCompletion(target) ?? false;
+		return this.session.dismissCompletion(target);
 	}
 
 	begin(memo: MemoEntry): void {
@@ -91,8 +178,9 @@ export class InlineEditSession {
 		this.editingId = memoDisclosureKey(memo);
 		this.target = memo;
 		this.value = memo.content;
-		this.pendingFocus = "end";
+		this.session.requestFocusEnd();
 		this.isPreview = false;
+		this.restoredAuto = false;
 		if ((previous && !this.host.replaceVisibleCard(previous)) || !this.host.replaceVisibleCard(memo)) {
 			this.host.rerenderStream();
 		}
@@ -110,6 +198,7 @@ export class InlineEditSession {
 	}
 
 	async save(fallbackMemo?: MemoEntry): Promise<void> {
+		this.flushLiveInput();
 		if (!this.value.trim()) {
 			new Notice(t("notices.writeSomethingFirst"));
 			return;
@@ -146,6 +235,7 @@ export class InlineEditSession {
 			} else if (this.target === target) {
 				this.target = { ...target, content: nextNormalized || content };
 				this.editingId = memoDisclosureKey(this.target);
+				this.persistDraftNow();
 			}
 
 			new Notice(t(isJournal ? "notices.journalUpdated" : "notices.memoUpdated"));
@@ -157,22 +247,7 @@ export class InlineEditSession {
 	}
 
 	rememberFocus(parent: HTMLElement | null | undefined): void {
-		const input = parent?.ownerDocument?.activeElement;
-		if (
-			!parent
-			|| !input
-			|| input.tagName !== "TEXTAREA"
-			|| !input.classList.contains("memos-inline-editor-input")
-			|| !parent.contains(input)
-		) {
-			return;
-		}
-		const textarea = input as HTMLTextAreaElement;
-		this.pendingFocus = {
-			start: textarea.selectionStart,
-			end: textarea.selectionEnd,
-			scrollTop: textarea.scrollTop,
-		};
+		this.session.rememberFocus(parent);
 	}
 
 	handleOutsideClick(event: MouseEvent): void {
@@ -184,6 +259,7 @@ export class InlineEditSession {
 			return;
 		}
 		// Never silently discard unsaved inline edits on a stray click outside the card.
+		this.flushLiveInput();
 		if (this.target && this.value !== this.target.content) {
 			return;
 		}
@@ -194,7 +270,7 @@ export class InlineEditSession {
 		if (!this.editingId || this.isSaving) {
 			return false;
 		}
-		if (document.body.querySelector(".menu")) {
+		if (document.body.querySelector(".menu, .modal-container")) {
 			return false;
 		}
 		const activeEl = document.activeElement;
@@ -228,24 +304,21 @@ export class InlineEditSession {
 			text: String(this.value.length),
 		});
 
-		const mounted = mountMemoEditor({
+		const mounted = this.session.mount({
 			host: this.host.createEditorHost(owner),
 			editorWrapEl,
 			toolsEl,
-			textareaClass: "memos-inline-editor-input",
 			previewClass: "memos-inline-editor-preview",
 			previewToggleClass: "memos-inline-preview-toggle",
 			placeholder,
 			emptyPreviewText: placeholder,
 			sourcePath: memo.sourcePath,
-			getValue: () => this.value,
-			setValue: (value) => {
-				this.value = value;
-				counterEl.setText(String(value.length));
-			},
 			getPreview: () => this.isPreview,
 			setPreview: (preview) => {
 				this.isPreview = preview;
+			},
+			onAfterChange: (value) => {
+				counterEl.setText(String(value.length));
 			},
 			onAfterFullscreenSave: (value) => {
 				const liveCounter = this.host.getRootContainer()?.querySelector<HTMLElement>(".memos-inline-editor-count");
@@ -254,8 +327,6 @@ export class InlineEditSession {
 			resolveLiveTextarea: () => this.host.getRootContainer()?.querySelector<HTMLTextAreaElement>(".memos-inline-editor-input") ?? null,
 			resolveLivePreview: () => this.host.getRootContainer()?.querySelector<HTMLElement>(".memos-inline-editor-preview") ?? null,
 		});
-		this.mountedEditor = mounted;
-		const { textareaEl } = mounted;
 
 		const cancelButton = actionsEl.createEl("button", {
 			cls: "memos-inline-editor-cancel",
@@ -277,21 +348,6 @@ export class InlineEditSession {
 		});
 
 		void mounted.renderPreviewState();
-		const focus = this.pendingFocus;
-		this.pendingFocus = null;
-		if (focus && !this.isPreview) {
-			this.host.scheduleTimeout(() => {
-				if (!textareaEl.isConnected) return;
-				const doc = textareaEl.ownerDocument;
-				if (focus !== "end" && doc.activeElement !== doc.body && doc.activeElement !== textareaEl) return;
-				textareaEl.focus({ preventScroll: true });
-				if (focus === "end") {
-					textareaEl.setSelectionRange(textareaEl.value.length, textareaEl.value.length);
-				} else {
-					textareaEl.setSelectionRange(focus.start, focus.end);
-					textareaEl.scrollTop = focus.scrollTop;
-				}
-			}, 0);
-		}
+		this.session.restorePendingFocus(!this.isPreview);
 	}
 }

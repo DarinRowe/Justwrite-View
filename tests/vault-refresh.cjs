@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { loadTs: load, loadEntryStoreModules } = require('./helpers/loadEntryStore.cjs');
+const { loadTs: load, loadEntryStoreModules, loadEntryCoordinator } = require('./helpers/loadEntryStore.cjs');
 
 class TFile { constructor(path) { this.path = path; this.extension = 'md'; } }
 class TFolder { constructor(path) { this.path = path; } }
@@ -8,11 +8,13 @@ class View { async refresh() {} includesJournalSource() { return false; } includ
 
 const obsidian = { Plugin: class {}, TFile, TFolder, Vault: { recurseChildren() {} }, normalizePath: (s) => s };
 const { entryStore } = loadEntryStoreModules(obsidian);
+const entryCoordinator = loadEntryCoordinator({ obsidian, MemosView: View });
 const Plugin = load('src/main.ts', {
   obsidian,
   './settings': { DEFAULT_SETTINGS: {} },
   './wechat/wechatPlugin': { WechatIntegration: class { stop() {} } },
   './memos/core/entryStore': entryStore,
+  './memos/entryCoordinator': entryCoordinator,
   './memos/ui/memosView': { MemosView: View },
   './types': { VIEW_TYPE_MEMOS: 'main', VIEW_TYPE_MEMOS_SIDEBAR: 'side' },
 }).default;
@@ -24,14 +26,14 @@ function setup() {
   p.settings = { memoFolder: 'Memos', memoReadMode: 'daily', boundFilePath: '' };
   p.app = { workspace: { getLeavesOfType: type => type === 'main' ? [{view:new View()}] : [] } };
   let calls = 0;
-  p.refreshAllMemosViews = async () => { calls++; };
+  p.coordinator.refreshAllViews = async () => { calls++; };
   return { p, calls: () => calls };
 }
 
 test('unrelated diary/attachment edits cause no Memos refresh', async () => {
   const s = setup();
-  s.p.handleVaultChange(new TFile('Journal/a.md'));
-  s.p.handleVaultChange(new TFile('Memos/a.png'));
+  s.p.coordinator.handleVaultChange(new TFile('Journal/a.md'));
+  s.p.coordinator.handleVaultChange(new TFile('Memos/a.png'));
   await wait();
   assert.equal(s.calls(), 0);
 });
@@ -40,11 +42,11 @@ test('a burst coalesces and an external write immediately after a local write st
   const s = setup();
   let invalidations = 0;
   s.p.entryStore.invalidateFile = () => { invalidations++; };
-  for (let i = 0; i < 20; i++) s.p.handleVaultChange(new TFile('Memos/a.md'));
+  for (let i = 0; i < 20; i++) s.p.coordinator.handleVaultChange(new TFile('Memos/a.md'));
   await wait();
   assert.equal(s.calls(), 1);
   s.p.entryStore.invalidateFile('Memos/a.md');
-  s.p.handleVaultChange(new TFile('Memos/a.md'));
+  s.p.coordinator.handleVaultChange(new TFile('Memos/a.md'));
   assert.equal(invalidations, 22);
   await wait();
   assert.equal(s.calls(), 2);
@@ -52,10 +54,10 @@ test('a burst coalesces and an external write immediately after a local write st
 
 test('rename out of the memo folder and parent-folder rename trigger refresh', async () => {
   const s = setup();
-  s.p.handleVaultChange(new TFile('Archive/a.md'), 'Memos/a.md');
+  s.p.coordinator.handleVaultChange(new TFile('Archive/a.md'), 'Memos/a.md');
   await wait();
   assert.equal(s.calls(), 1);
-  s.p.handleVaultChange(new TFolder('Moved'), 'Memos');
+  s.p.coordinator.handleVaultChange(new TFolder('Moved'), 'Memos');
   await wait();
   assert.equal(s.calls(), 2);
 });
@@ -87,7 +89,7 @@ test('overlapping view refreshes serialize with one trailing refresh', async () 
 test('explicit root folder still refreshes root Markdown changes', async () => {
   const s = setup();
   s.p.settings.memoFolder = '/';
-  s.p.handleVaultChange(new TFile('2026-12-09.md'));
+  s.p.coordinator.handleVaultChange(new TFile('2026-12-09.md'));
   await wait();
   assert.equal(s.calls(), 1);
 });

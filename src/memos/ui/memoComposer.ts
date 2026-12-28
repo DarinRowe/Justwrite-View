@@ -9,11 +9,11 @@ import {
 import {
 	autosizeTextarea,
 	lockEditorControls,
-	mountMemoEditor,
-	type MountedMemoEditor,
 	type RichEditorHost,
 } from "../../editor/memoEditor";
+import { EditorSession } from "../../editor/editorSession";
 import { isEinkModeActive } from "../../ui/einkMode";
+import type { ComposerDraft } from "../core/draftStore";
 
 function isEinkActive(doc: Document | null | undefined): boolean {
 	return typeof isEinkModeActive === "function"
@@ -35,6 +35,8 @@ export interface MemoComposerHost {
 	getJournalToday: () => Date;
 	isVoiceBusy?: () => boolean;
 	onCollapseChange?: (collapsed: boolean) => void;
+	loadDraft?: () => ComposerDraft | null;
+	saveDraft?: (draft: { value: string; journalDay?: string } | null) => void;
 	afterSave: () => Promise<void>;
 	scheduleTimeout: (callback: () => void, delay: number) => void;
 }
@@ -52,12 +54,54 @@ export class MemoComposer {
 	journalSections: JournalSectionOption[] = DEFAULT_JOURNAL_HEADINGS
 		? DEFAULT_JOURNAL_HEADINGS.map((item) => ({ ...item }))
 		: [];
-	private mountedEditor: MountedMemoEditor | null = null;
+	private readonly session: EditorSession;
 	private rootEl: HTMLElement | null = null;
 	private lastSyncedHasDraft: boolean | null = null;
 
 	constructor(private readonly host: MemoComposerHost) {
-		this.isExpanded = !this.shouldCollapseByDefault();
+		this.session = new EditorSession({
+			textareaClass: "memos-composer-input",
+			getValue: () => this.value,
+			setValue: (value) => {
+				this.value = value;
+				this.syncDraftUI();
+			},
+			canPersist: (effectiveValue) => Boolean(effectiveValue.trim()),
+			saveDraft: host.saveDraft
+				? (effectiveValue) => host.saveDraft?.(effectiveValue === null ? null : { value: effectiveValue, journalDay: this.journalDay })
+				: undefined,
+			scheduleTimeout: (callback, delay) => host.scheduleTimeout(callback, delay),
+		});
+		const restored = host.loadDraft?.() ?? null;
+		if (restored?.value.trim()) {
+			this.value = restored.value;
+			this.journalDay = restored.journalDay;
+			this.isExpanded = true;
+			this.session.markRestoredDraft();
+		} else {
+			this.isExpanded = !this.shouldCollapseByDefault();
+		}
+	}
+
+	persistDraftNow(): void {
+		this.session.persistNow();
+	}
+
+	flushLiveInput(silent = false): void {
+		this.session.flushLiveInput(silent);
+	}
+
+	flushAndPersist(silent = false): void {
+		this.session.flushAndPersist(silent);
+	}
+
+	rememberFocus(parent: HTMLElement | null | undefined): void {
+		this.session.rememberFocus(parent);
+	}
+
+	dispose(silent = true): void {
+		this.session.dispose(silent);
+		this.rootEl = null;
 	}
 
 	private shouldCollapseByDefault(): boolean {
@@ -123,13 +167,14 @@ export class MemoComposer {
 	}
 
 	onSourceModeChange(): void {
+		this.flushLiveInput();
 		if (this.shouldCollapseByDefault() && !this.value.trim()) {
 			this.isExpanded = false;
 		}
 	}
 
 	dismissCompletion(target: Element | null): boolean {
-		return this.mountedEditor?.dismissCompletion(target) ?? false;
+		return this.session.dismissCompletion(target);
 	}
 
 	render(parentEl: HTMLElement, owner: Component): HTMLElement {
@@ -184,21 +229,15 @@ export class MemoComposer {
 		const toolsEl = footerEl.createDiv({ cls: "memos-composer-tools" });
 
 		const { host } = this;
-		const mounted = mountMemoEditor({
+		const mounted = this.session.mount({
 			host: this.host.createEditorHost(owner),
 			editorWrapEl,
 			toolsEl,
-			textareaClass: "memos-composer-input",
 			previewClass: "memos-composer-preview",
 			previewToggleClass: "memos-preview-toggle",
 			placeholder: composerPlaceholder,
 			emptyPreviewText: t("view.composerPlaceholder"),
 			get sourcePath() { return host.getSourcePath(); },
-			getValue: () => this.value,
-			setValue: (value) => {
-				this.value = value;
-				this.syncDraftUI(composerEl);
-			},
 			getPreview: () => this.isPreview,
 			setPreview: (preview) => {
 				this.isPreview = preview;
@@ -209,13 +248,15 @@ export class MemoComposer {
 			onAfterFullscreenSave: () => {
 				this.setCollapsed(false);
 			},
+			onAfterChange: () => {
+				this.syncDraftUI(composerEl);
+			},
 			resolveLiveTextarea: () => this.resolveLiveTextarea(),
 			resolveLivePreview: () => this.resolveLivePreview(),
 		});
-		this.mountedEditor = mounted;
 		const { textareaEl } = mounted;
 
-		if (!this.isExpanded && !this.value) {
+		if (!this.isExpanded) {
 			composerEl.addClass("is-collapsed");
 		}
 
@@ -241,8 +282,10 @@ export class MemoComposer {
 		textareaEl.addEventListener("focus", () => {
 			this.isExpanded = true;
 			this.setCollapsed(false);
+			this.session.autosize();
 		});
 		composerEl.addEventListener("focusout", (event) => {
+			this.flushAndPersist();
 			if (!this.shouldCollapseByDefault()) {
 				return;
 			}
@@ -251,6 +294,7 @@ export class MemoComposer {
 				return;
 			}
 			this.host.scheduleTimeout(() => {
+				this.flushLiveInput();
 				if (this.value.trim() || this.isPreview || this.host.isVoiceBusy?.()) {
 					return;
 				}
@@ -307,10 +351,12 @@ export class MemoComposer {
 		});
 
 		this.syncDraftUI(composerEl);
+		this.session.restorePendingFocus(this.isExpanded && !this.isPreview);
 		return composerEl;
 	}
 
 	async save(): Promise<void> {
+		this.flushLiveInput();
 		if (!this.value.trim()) {
 			new Notice(t("notices.writeSomethingFirst"));
 			return;
@@ -358,12 +404,15 @@ export class MemoComposer {
 			composerEl.toggleClass("is-collapsed", collapsed);
 			composerEl.querySelector(".memos-composer-collapsed-bar")?.setAttribute("aria-expanded", String(!collapsed));
 			this.syncDraftUI(composerEl);
+			if (!collapsed && !this.isPreview) {
+				this.session.autosize();
+			}
 		}
 		this.host.onCollapseChange?.(collapsed);
 	}
 
 	exitPreview(): void {
-		this.mountedEditor?.exitPreview();
+		this.session.exitPreview();
 	}
 
 	clearInput(): void {
@@ -379,6 +428,7 @@ export class MemoComposer {
 	clearDraft(focusInput = true): void {
 		this.value = "";
 		this.journalDay = undefined;
+		this.persistDraftNow();
 		this.syncJournalDate();
 		this.clearInput();
 		if (focusInput) {
@@ -435,6 +485,7 @@ export class MemoComposer {
 		const label = memo.kind === "journal" ? t("view.journalBadge") : memo.createdLabel;
 		const block = `> [!quote] ${memo.dayKey} ${label}\n> \n${quoted}`;
 		this.value = this.value ? `${this.value}\n\n${block}\n` : `${block}\n`;
+		this.persistDraftNow();
 		this.exitPreview();
 		this.setCollapsed(false);
 		const textareaEl = this.resolveLiveTextarea();
@@ -487,6 +538,7 @@ export class MemoComposer {
 		const selectDay = (day?: string) => {
 			this.journalDay = day === this.host.getJournalToday().toISOString().slice(0, 10) ? undefined : day;
 			this.syncJournalDate(composerEl);
+			this.persistDraftNow();
 		};
 		trigger.addEventListener("click", () => {
 			this.syncJournalDate(composerEl);
@@ -551,11 +603,11 @@ export class MemoComposer {
 
 	private resolveLiveTextarea(): HTMLTextAreaElement | null {
 		return this.host.getRootContainer()?.querySelector<HTMLTextAreaElement>(".memos-composer-input")
-			?? (this.mountedEditor?.textareaEl.isConnected ? this.mountedEditor.textareaEl : null);
+			?? (this.session.mounted?.textareaEl.isConnected ? this.session.mounted.textareaEl : null);
 	}
 
 	private resolveLivePreview(): HTMLElement | null {
 		return this.host.getRootContainer()?.querySelector<HTMLElement>(".memos-composer-preview")
-			?? (this.mountedEditor?.previewEl.isConnected ? this.mountedEditor.previewEl : null);
+			?? (this.session.mounted?.previewEl.isConnected ? this.session.mounted.previewEl : null);
 	}
 }
