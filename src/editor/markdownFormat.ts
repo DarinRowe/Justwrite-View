@@ -204,6 +204,138 @@ export function toggleOrderedListText(value: string, start: number, end: number)
 	};
 }
 
+function pickCodeFence(body: string): string {
+	let longest = 2;
+	for (const match of body.matchAll(/`+/g)) {
+		if (match[0].length > longest) longest = match[0].length;
+	}
+	return "`".repeat(longest + 1);
+}
+
+/**
+ * Toggle inline code (`` `...` ``) or a fenced code block (```` ```\n...\n``` ````).
+ * - Multi-line selection: wraps/unwraps a fenced code block (auto-sizing fence if content contains backticks).
+ * - Single-line selection: wraps/unwraps inline backticks.
+ * - Collapsed cursor on an empty/whitespace line: inserts/removes an empty fenced code block with caret inside.
+ * - Collapsed cursor on a non-empty line: inserts/removes an empty inline backtick pair with caret inside.
+ */
+export function toggleCodeText(value: string, start: number, end: number): TextEditResult {
+	const selectedText = value.slice(start, end);
+
+	if (start === end) {
+		const lineStart = start === 0 ? 0 : value.lastIndexOf("\n", start - 1) + 1;
+		const lineEndIndex = value.indexOf("\n", start);
+		const lineEnd = lineEndIndex === -1 ? value.length : lineEndIndex;
+		const line = value.slice(lineStart, lineEnd);
+
+		if (!line.trim()) {
+			const prevLineEnd = lineStart > 0 ? lineStart - 1 : -1;
+			const prevLineStart = prevLineEnd > 0 ? value.lastIndexOf("\n", prevLineEnd - 1) + 1 : 0;
+			const prevLine = prevLineEnd >= 0 ? value.slice(prevLineStart, prevLineEnd) : "";
+			const nextLineStart = lineEndIndex !== -1 ? lineEndIndex + 1 : -1;
+			const nextLineEndIndex = nextLineStart !== -1 ? value.indexOf("\n", nextLineStart) : -1;
+			const nextLineEnd = nextLineEndIndex === -1 ? value.length : nextLineEndIndex;
+			const nextLine = nextLineStart !== -1 ? value.slice(nextLineStart, nextLineEnd) : "";
+			const openMatch = /^(`{3,})[^\n`]*$/.exec(prevLine);
+			const closeMatch = /^(`{3,})[ \t]*$/.exec(nextLine);
+			if (openMatch && closeMatch && closeMatch[1]!.length >= openMatch[1]!.length) {
+				return {
+					insertStart: prevLineStart,
+					insertEnd: nextLineEnd,
+					replacement: "",
+					nextStart: prevLineStart,
+					nextEnd: prevLineStart,
+				};
+			}
+
+			const fence = "```";
+			const replacement = `${fence}\n\n${fence}`;
+			const caret = lineStart + fence.length + 1;
+			return {
+				insertStart: lineStart,
+				insertEnd: lineEnd,
+				replacement,
+				nextStart: caret,
+				nextEnd: caret,
+			};
+		}
+
+		if (
+			start > 0
+			&& value[start - 1] === "`"
+			&& value[start] === "`"
+			&& value[start - 2] !== "`"
+			&& value[start + 1] !== "`"
+		) {
+			return {
+				insertStart: start - 1,
+				insertEnd: start + 1,
+				replacement: "",
+				nextStart: start - 1,
+				nextEnd: start - 1,
+			};
+		}
+		return {
+			insertStart: start,
+			insertEnd: end,
+			replacement: "``",
+			nextStart: start + 1,
+			nextEnd: start + 1,
+		};
+	}
+
+	if (!selectedText.includes("\n")) {
+		return toggleWrapText(value, start, end, "`", "`");
+	}
+
+	const innerFenceMatch = /^(`{3,})[^\n`]*\n([\s\S]*?)\n(`{3,})[ \t]*$/.exec(selectedText);
+	if (innerFenceMatch && innerFenceMatch[3]!.length >= innerFenceMatch[1]!.length) {
+		const inner = innerFenceMatch[2]!;
+		return {
+			insertStart: start,
+			insertEnd: end,
+			replacement: inner,
+			nextStart: start,
+			nextEnd: start + inner.length,
+		};
+	}
+
+	const beforeLineEnd = start > 0 && value[start - 1] === "\n" ? start - 1 : -1;
+	const beforeLineStart = beforeLineEnd >= 0 ? (beforeLineEnd === 0 ? 0 : value.lastIndexOf("\n", beforeLineEnd - 1) + 1) : -1;
+	const afterLineStart = end < value.length && value[end] === "\n" ? end + 1 : -1;
+	const afterLineEndIdx = afterLineStart >= 0 ? value.indexOf("\n", afterLineStart) : -1;
+	const afterLineEnd = afterLineEndIdx === -1 ? value.length : afterLineEndIdx;
+	if (beforeLineStart >= 0 && afterLineStart >= 0) {
+		const openLine = value.slice(beforeLineStart, beforeLineEnd);
+		const closeLine = value.slice(afterLineStart, afterLineEnd);
+		const openMatch = /^(`{3,})[^\n`]*$/.exec(openLine);
+		const closeMatch = /^(`{3,})[ \t]*$/.exec(closeLine);
+		if (openMatch && closeMatch && closeMatch[1]!.length >= openMatch[1]!.length) {
+			return {
+				insertStart: beforeLineStart,
+				insertEnd: afterLineEnd,
+				replacement: selectedText,
+				nextStart: beforeLineStart,
+				nextEnd: beforeLineStart + selectedText.length,
+			};
+		}
+	}
+
+	const fence = pickCodeFence(selectedText);
+	const leadingNl = start > 0 && value[start - 1] !== "\n" ? "\n" : "";
+	const trailingNl = end < value.length && value[end] !== "\n" ? "\n" : "";
+	const prefix = `${leadingNl}${fence}\n`;
+	const suffix = `\n${fence}${trailingNl}`;
+	const nextStart = start + prefix.length;
+	return {
+		insertStart: start,
+		insertEnd: end,
+		replacement: `${prefix}${selectedText}${suffix}`,
+		nextStart,
+		nextEnd: nextStart + selectedText.length,
+	};
+}
+
 /** Apply a `TextEditResult` purely onto a string (useful in tests and non-DOM contexts). */
 export function applyTextEdit(value: string, edit: TextEditResult): { value: string; start: number; end: number } {
 	return {
