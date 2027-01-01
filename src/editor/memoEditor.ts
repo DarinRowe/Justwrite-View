@@ -12,6 +12,7 @@ import { tagSource } from "./tagSuggest";
 import {
 	clearWrapFormatting,
 	isSelectionFormatted,
+	toggleCodeText,
 	toggleLinePrefixText,
 	toggleOrderedListText,
 	toggleWrapText,
@@ -59,10 +60,47 @@ export function lockEditorControls(rootEl: ParentNode | null | undefined, select
 	});
 }
 
+const autosizeState = new WeakMap<HTMLTextAreaElement, { length: number; width: number }>();
+
 export function autosizeTextarea(textareaEl: HTMLTextAreaElement, scrollContainer?: HTMLElement | null): void {
 	if (!textareaEl.isConnected) return;
+	const length = textareaEl.value.length;
+	const clientWidth = textareaEl.clientWidth;
+	const clientHeight = textareaEl.clientHeight;
+	const currentScrollHeight = textareaEl.scrollHeight;
+	const prev = autosizeState.get(textareaEl);
+	const parsedHeight = Number.parseFloat(textareaEl.style.height);
+	const hasExplicitHeight = Number.isFinite(parsedHeight) && parsedHeight > 0;
+
+	if (clientHeight > 0 && hasExplicitHeight) {
+		// Already overflowing a flex or max-height cap (style.height exceeds rendered clientHeight): visible height cannot change.
+		if (currentScrollHeight > clientHeight + 1 && parsedHeight > clientHeight + 1) {
+			autosizeState.set(textareaEl, { length, width: clientWidth });
+			return;
+		}
+		// Same width and non-shrinking input without wrapping onto a new line: skip redundant height="auto" reflow.
+		if (prev && prev.width === clientWidth && length >= prev.length && currentScrollHeight <= clientHeight + 1) {
+			autosizeState.set(textareaEl, { length, width: clientWidth });
+			return;
+		}
+	}
+
 	const prevScrollTop = textareaEl.scrollTop;
 	const prevStreamScrollTop = scrollContainer ? scrollContainer.scrollTop : 0;
+
+	// Growing onto a new line without shrinking: extend directly without collapsing to height="auto" first.
+	if (currentScrollHeight > clientHeight + 1 && (!hasExplicitHeight || currentScrollHeight > parsedHeight)) {
+		textareaEl.setCssStyles({ height: `${currentScrollHeight}px` });
+		autosizeState.set(textareaEl, { length, width: clientWidth });
+		if (textareaEl.scrollTop !== prevScrollTop) {
+			textareaEl.scrollTop = prevScrollTop;
+		}
+		if (scrollContainer && scrollContainer.scrollTop !== prevStreamScrollTop) {
+			scrollContainer.scrollTop = prevStreamScrollTop;
+		}
+		return;
+	}
+
 	const prevHeight = textareaEl.style.height;
 	textareaEl.setCssStyles({ height: "auto" });
 	const nextScrollHeight = textareaEl.scrollHeight;
@@ -72,6 +110,7 @@ export function autosizeTextarea(textareaEl: HTMLTextAreaElement, scrollContaine
 	}
 	const nextHeight = `${nextScrollHeight}px`;
 	textareaEl.setCssStyles({ height: nextHeight });
+	autosizeState.set(textareaEl, { length, width: clientWidth });
 	if (textareaEl.scrollTop !== prevScrollTop) {
 		textareaEl.scrollTop = prevScrollTop;
 	}
@@ -358,6 +397,9 @@ export function mountMemoEditor(options: MemoEditorOptions): MountedMemoEditor {
 	});
 	addTool("list-ordered", t("view.insertNumberedList"), () => {
 		applyEdit(toggleOrderedListText(textareaEl.value, textareaEl.selectionStart ?? 0, textareaEl.selectionEnd ?? 0));
+	});
+	addTool("code", t("view.insertCode"), () => {
+		applyEdit(toggleCodeText(textareaEl.value, textareaEl.selectionStart ?? 0, textareaEl.selectionEnd ?? 0));
 	});
 	addDivider();
 	addTool("image", t("view.insertImage"), () => {

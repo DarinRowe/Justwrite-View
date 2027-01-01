@@ -80,6 +80,7 @@ interface TranslationStrings {
 		insertNumberedList: string;
 		insertTaskList: string;
 		insertCompletedTask: string;
+		insertCode: string;
 		openSourceFile: string;
 		nextRandomMemo: string;
 		editing: string;
@@ -357,6 +358,7 @@ const en: TranslationStrings = {
 		insertNumberedList: "Insert numbered list",
 		insertTaskList: "Incomplete task",
 		insertCompletedTask: "Completed task",
+		insertCode: "Insert code",
 		openSourceFile: "Open source file",
 		nextRandomMemo: "Next random memo",
 		editing: "Editing: {}",
@@ -634,6 +636,7 @@ const zhCN: TranslationStrings = {
 		insertNumberedList: "有序列表",
 		insertTaskList: "未完成任务",
 		insertCompletedTask: "已完成任务",
+		insertCode: "插入代码",
 		openSourceFile: "打开源文件",
 		nextRandomMemo: "下一条随机备忘录",
 		editing: "正在编辑：{}",

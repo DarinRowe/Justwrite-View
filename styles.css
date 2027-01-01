@@ -868,20 +868,18 @@ input.memos-search::-webkit-search-cancel-button {
 	display: none;
 }
 
-/* 收缩/展开过渡:display:none 无法参与过渡,改用 max-height + opacity 动画 */
+/* 移动端收缩/展开:避免 max-height/padding 布局动画在多卡片列表上连续触发整页回流 */
 body.is-mobile .memos-composer {
-	transition: padding 200ms ease;
+	transition: none;
 }
 
-/* 展开态上限取宽松值(移动端展开时顶部导航自动隐藏,输入区可用高度更大);
-   稳态保持 overflow:visible,避免裁剪 absolute 定位的 wikilink 建议面板 */
+/* 展开态保持 overflow:visible,避免裁剪 absolute 定位的 wikilink 建议面板 */
 body.is-mobile .memos-composer-journal-header,
 body.is-mobile .memos-composer-editor,
 body.is-mobile .memos-composer-footer {
 	max-height: 75vh;
 	max-height: 75dvh;
 	opacity: 1;
-	transition: max-height 200ms ease, opacity 200ms ease, margin-top 200ms ease;
 }
 
 body.is-mobile .memos-composer.is-collapsed .memos-composer-journal-header,

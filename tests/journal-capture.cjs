@@ -872,8 +872,99 @@ test('MemosView.bindMobileKeyboardInset syncs --memos-keyboard-inset for overlay
   vvListeners.get('resize')();
   assert.equal(props.get('--memos-keyboard-inset'), '300px');
 
+  // Idle visualViewport scroll with no inset and no focus skips getBoundingClientRect()
+  vv.height = 790;
+  vvListeners.get('resize')();
+  assert.equal(props.has('--memos-keyboard-inset'), false);
+  let rectReads = 0;
+  mainEl.getBoundingClientRect = () => { rectReads++; return { top: 100, bottom: 790, height: 690 }; };
+  mainEl.contains = () => false;
+  vvListeners.get('scroll')();
+  assert.equal(rectReads, 0, 'idle visualViewport scroll must not force synchronous layout reads');
+
   owner.unload();
   assert.equal(props.has('--memos-keyboard-inset'), false);
   assert.equal(vvListeners.size, 0);
   assert.equal(mainListeners.size, 0);
+});
+
+test('autosizeTextarea skips height=auto reflow thrash when capped or typing same line, and shrinks on delete', () => {
+  const { autosizeTextarea } = load('src/editor/memoEditor.ts', {
+    obsidian: { App: class {}, Component: class {}, MarkdownRenderer: {}, Notice: class {}, Platform: {}, TFile: class {}, setIcon() {} },
+    '../i18n': { t: (k) => k },
+    '../utils/embed': { buildAttachmentEmbedLink: () => '' },
+    '../utils/text': { insertTextAtCaret() {} },
+    '../memos/ui/voiceRecorder': { VoiceRecorder: class {} },
+    '../memos/ui/modals/attachmentPickerModal': { AttachmentPickerModal: class {} },
+    '../memos/ui/modals/fullscreenEditorModal': { MemosFullscreenEditorModal: class {} },
+    './completionPanel': { CompletionPanel: class {}, measureTextareaCaretOffset: () => ({ left: 0, top: 0, lineHeight: 20 }) },
+    './wikilinkSuggest': { wikilinkSource: () => ({}) },
+    './tagSuggest': { tagSource: () => ({}) },
+    './markdownFormat': {},
+  });
+
+  const writes = [];
+  const ta = {
+    isConnected: true,
+    value: 'hello',
+    clientWidth: 320,
+    clientHeight: 100,
+    scrollHeight: 100,
+    scrollTop: 0,
+    style: { height: '' },
+    setCssStyles(styles) {
+      if (styles.height !== undefined) {
+        writes.push(styles.height);
+        this.style.height = styles.height;
+      }
+    },
+  };
+
+  // First autosize measures and sets explicit height
+  autosizeTextarea(ta);
+  assert.deepEqual(writes, ['auto', '100px']);
+  writes.length = 0;
+
+  // Typing on the same line does 0 DOM writes
+  ta.value = 'hello world';
+  autosizeTextarea(ta);
+  assert.deepEqual(writes, []);
+
+  // Wrapping to a new line grows directly without collapsing to height="auto"
+  ta.value = 'hello world\nsecond line';
+  ta.scrollHeight = 140;
+  autosizeTextarea(ta);
+  assert.deepEqual(writes, ['140px']);
+  ta.clientHeight = 140;
+  writes.length = 0;
+
+  // Overflowing a max-height/flex cap (clientHeight=280, scrollHeight=700) does 0 DOM writes on further typing
+  ta.style.height = '700px';
+  ta.clientHeight = 280;
+  ta.scrollHeight = 700;
+  ta.value = 'x'.repeat(2000);
+  autosizeTextarea(ta);
+  assert.deepEqual(writes, []);
+  ta.value += 'a';
+  ta.scrollHeight = 720;
+  autosizeTextarea(ta);
+  assert.deepEqual(writes, []);
+
+  // Deleting text so content fits below cap triggers shrink via height="auto"
+  ta.value = 'short';
+  ta.scrollHeight = 280;
+  let autoCount = 0;
+  ta.setCssStyles = (styles) => {
+    if (styles.height !== undefined) {
+      writes.push(styles.height);
+      ta.style.height = styles.height;
+      if (styles.height === 'auto') {
+        autoCount++;
+        ta.scrollHeight = 100;
+      }
+    }
+  };
+  autosizeTextarea(ta);
+  assert.equal(autoCount, 1);
+  assert.deepEqual(writes, ['auto', '100px']);
 });

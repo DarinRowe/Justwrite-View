@@ -558,12 +558,14 @@ export class MemosView extends ItemView {
 		if (!vv || typeof vv.addEventListener !== "function") return;
 
 		let lastInset = "";
+		let pendingFrame: number | null = null;
 		const clearInset = (): void => {
 			if (!lastInset) return;
 			mainEl.style.removeProperty("--memos-keyboard-inset");
 			lastInset = "";
 		};
 		const sync = (): void => {
+			pendingFrame = null;
 			if (!mainEl.isConnected) return;
 			if (vv.scale !== undefined && Math.abs(vv.scale - 1) >= 0.05) {
 				clearInset();
@@ -588,14 +590,30 @@ export class MemosView extends ItemView {
 				mainEl.style.removeProperty("--memos-keyboard-inset");
 			}
 		};
+		const onViewportScroll = (): void => {
+			// Skip synchronous geometry reads during normal reading/scrolling when no editor is active.
+			const activeEl = mainEl.ownerDocument?.activeElement;
+			const hasActiveEditor = Boolean(activeEl && mainEl.contains?.(activeEl as Node));
+			if (!lastInset && !hasActiveEditor) return;
+			if (pendingFrame !== null) return;
+			if (typeof win.requestAnimationFrame === "function") {
+				pendingFrame = win.requestAnimationFrame(sync);
+			} else {
+				sync();
+			}
+		};
 
 		vv.addEventListener("resize", sync);
-		vv.addEventListener("scroll", sync);
+		vv.addEventListener("scroll", onViewportScroll);
 		mainEl.addEventListener("focusin", sync);
 		mainEl.addEventListener("focusout", sync);
 		owner.register(() => {
+			if (pendingFrame !== null && typeof win.cancelAnimationFrame === "function") {
+				win.cancelAnimationFrame(pendingFrame);
+				pendingFrame = null;
+			}
 			vv.removeEventListener("resize", sync);
-			vv.removeEventListener("scroll", sync);
+			vv.removeEventListener("scroll", onViewportScroll);
 			mainEl.removeEventListener("focusin", sync);
 			mainEl.removeEventListener("focusout", sync);
 			clearInset();

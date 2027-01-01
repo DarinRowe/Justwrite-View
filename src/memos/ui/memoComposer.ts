@@ -249,9 +249,6 @@ export class MemoComposer {
 			onAfterFullscreenSave: () => {
 				this.setCollapsed(false);
 			},
-			onAfterChange: () => {
-				this.syncDraftUI(composerEl);
-			},
 			resolveLiveTextarea: () => this.resolveLiveTextarea(),
 			resolveLivePreview: () => this.resolveLivePreview(),
 		});
@@ -449,11 +446,11 @@ export class MemoComposer {
 	}
 
 	syncDraftUI(composerEl?: HTMLElement | null): void {
-		const root = composerEl ?? this.resolveLiveComposer();
+		const root = composerEl ?? (this.rootEl?.isConnected ? this.rootEl : this.resolveLiveComposer());
 		if (!root) return;
-		const trimmed = this.value.trim();
-		const hasDraft = Boolean(trimmed);
+		const hasDraft = /\S/.test(this.value);
 		const draftChanged = hasDraft !== this.lastSyncedHasDraft;
+		if (!draftChanged && this.isExpanded) return;
 		if (draftChanged) {
 			this.lastSyncedHasDraft = hasDraft;
 			root.toggleClass("has-draft", hasDraft);
@@ -478,6 +475,7 @@ export class MemoComposer {
 			const collapsedTextEl = root.querySelector<HTMLElement>(".memos-composer-collapsed-text");
 			if (collapsedTextEl) {
 				if (hasDraft) {
+					const trimmed = this.value.trim();
 					const snippet = trimmed
 						.split("\n")
 						.map((line) => line.replace(/^>\s*(?:\[![^\]]+\]\s*)?/, "").trim())
