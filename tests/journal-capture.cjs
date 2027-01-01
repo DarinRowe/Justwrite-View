@@ -439,9 +439,9 @@ test('styles.css keeps mobile stream, back-to-top, and sidebar drawer clear of O
   assert.doesNotMatch(css, /\.memos-main-body\s*\{\s*padding-bottom:\s*max\(20px/);
   // Mobile inline edit fills visible viewport with single-row non-wrapping save bar and hides obstructing overlays
   assert.match(css, /body\.is-mobile\s+\.memos-inline-editor-footer\s*\{[^}]*flex-wrap:\s*nowrap/);
-  assert.match(css, /body\.is-mobile\s+\.memos-shell:has\(\.memos-card\.is-editing\)\s+\.memos-card\.is-editing\s*\{[^}]*position:\s*absolute[^}]*inset:\s*0/);
-  assert.match(css, /body\.is-mobile\s+\.memos-shell:has\(\.memos-card\.is-editing\)\s+\.memos-main-header/);
-  assert.match(css, /body\.is-mobile\s+\.memos-shell:has\(\.memos-card\.is-editing\)\s+\.memos-back-to-top/);
+  assert.match(css, /body\.is-mobile\s+\.memos-shell\.is-inline-editing\s+\.memos-card\.is-editing\s*\{[^}]*position:\s*absolute[^}]*inset:\s*0/);
+  assert.match(css, /body\.is-mobile\s+\.memos-shell\.is-inline-editing\s+\.memos-main-header/);
+  assert.match(css, /body\.is-mobile\s+\.memos-shell\.is-inline-editing\s+\.memos-back-to-top/);
   assert.match(css, /\.memos-main-header\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column[^}]*flex:\s*0\s+1\s+auto[^}]*min-height:\s*0[^}]*max-height:\s*calc\(100%\s*-\s*var\(--memos-keyboard-inset,\s*0px\)\)/);
   assert.match(css, /\.memos-composer\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column[^}]*flex:\s*0\s+1\s+auto[^}]*min-height:\s*0/);
   assert.match(css, /\.memos-composer-editor\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column[^}]*flex:\s*0\s+1\s+auto[^}]*min-height:\s*0/);
@@ -878,9 +878,28 @@ test('MemosView.bindMobileKeyboardInset syncs --memos-keyboard-inset for overlay
   assert.equal(props.has('--memos-keyboard-inset'), false);
   let rectReads = 0;
   mainEl.getBoundingClientRect = () => { rectReads++; return { top: 100, bottom: 790, height: 690 }; };
-  mainEl.contains = () => false;
+  mainEl.contains = () => true;
+  // Focusing a non-editable button inside mainEl must still skip scroll geometry reads
+  mainEl.ownerDocument.activeElement = { tagName: 'BUTTON', isContentEditable: false };
   vvListeners.get('scroll')();
   assert.equal(rectReads, 0, 'idle visualViewport scroll must not force synchronous layout reads');
+
+  // Targeting mainHeaderEl isolates --memos-keyboard-inset from .memos-main / .memos-main-body
+  const headerProps = new Map();
+  const headerEl = {
+    style: {
+      setProperty(k, v) { headerProps.set(k, v); },
+      removeProperty(k) { headerProps.delete(k); },
+    },
+  };
+  const scopedOwner = new Component();
+  props.clear();
+  vv.height = 490;
+  view.bindMobileKeyboardInset(mainEl, scopedOwner, headerEl);
+  assert.equal(headerProps.get('--memos-keyboard-inset'), '300px');
+  assert.equal(props.has('--memos-keyboard-inset'), false);
+  scopedOwner.unload();
+  assert.equal(headerProps.has('--memos-keyboard-inset'), false);
 
   owner.unload();
   assert.equal(props.has('--memos-keyboard-inset'), false);
@@ -967,4 +986,37 @@ test('autosizeTextarea skips height=auto reflow thrash when capped or typing sam
   autosizeTextarea(ta);
   assert.equal(autoCount, 1);
   assert.deepEqual(writes, ['auto', '100px']);
+
+  // Deleting 1 char inside a short unwrapped line skips height="auto" reflow
+  writes.length = 0;
+  autoCount = 0;
+  ta.clientHeight = 100;
+  ta.scrollHeight = 100;
+  ta.value = 'line1\nshort';
+  ta.selectionStart = ta.value.length;
+  autosizeTextarea(ta);
+  writes.length = 0;
+  autoCount = 0;
+  ta.value = 'line1\nshor';
+  ta.selectionStart = ta.value.length;
+  autosizeTextarea(ta);
+  assert.equal(autoCount, 0);
+  assert.deepEqual(writes, []);
+
+  // Mobile inline editor (CSS height: 100% !important) skips autosize entirely
+  const mobileInlineWrites = [];
+  const mobileInlineTa = {
+    isConnected: true,
+    value: 'hello',
+    clientWidth: 320,
+    clientHeight: 400,
+    scrollHeight: 400,
+    scrollTop: 0,
+    style: { height: '' },
+    classList: { contains: (cls) => cls === 'memos-inline-editor-input' },
+    ownerDocument: { body: { classList: { contains: (cls) => cls === 'is-mobile' } } },
+    setCssStyles(styles) { mobileInlineWrites.push(styles); },
+  };
+  autosizeTextarea(mobileInlineTa);
+  assert.deepEqual(mobileInlineWrites, []);
 });

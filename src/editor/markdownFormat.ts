@@ -21,29 +21,29 @@ export function isSelectionFormatted(
 	suffix: string,
 ): boolean {
 	if (start === end) return false;
-	const beforeSel = value.slice(0, start);
-	const afterSel = value.slice(end);
-	const selectedText = value.slice(start, end);
+	const pLen = prefix.length;
+	const sLen = suffix.length;
+	const selLen = end - start;
 
-	let wrappedBefore = beforeSel.endsWith(prefix);
-	let wrappedAfter = afterSel.startsWith(suffix);
+	let wrappedBefore = start >= pLen && value.startsWith(prefix, start - pLen);
+	let wrappedAfter = value.startsWith(suffix, end);
 	let wrappedInside =
-		selectedText.length >= prefix.length + suffix.length &&
-		selectedText.startsWith(prefix) &&
-		selectedText.endsWith(suffix);
+		selLen >= pLen + sLen
+		&& value.startsWith(prefix, start)
+		&& value.startsWith(suffix, end - sLen);
 
 	if (prefix === "*") {
-		if (wrappedBefore && beforeSel.slice(0, -prefix.length).endsWith("*")) wrappedBefore = false;
-		if (wrappedInside && selectedText.slice(prefix.length).startsWith("*")) wrappedInside = false;
+		if (wrappedBefore && start > pLen && value.charCodeAt(start - pLen - 1) === 42) wrappedBefore = false;
+		if (wrappedInside && selLen > pLen && value.charCodeAt(start + pLen) === 42) wrappedInside = false;
 	}
 	if (prefix === "$") {
-		if (wrappedBefore && beforeSel.slice(0, -prefix.length).endsWith("$")) wrappedBefore = false;
-		if (wrappedInside && selectedText.slice(prefix.length).startsWith("$")) wrappedInside = false;
+		if (wrappedBefore && start > pLen && value.charCodeAt(start - pLen - 1) === 36) wrappedBefore = false;
+		if (wrappedInside && selLen > pLen && value.charCodeAt(start + pLen) === 36) wrappedInside = false;
 	}
-	if (suffix === "*" && wrappedAfter && afterSel.length > suffix.length && afterSel.charAt(suffix.length) === "*") {
+	if (suffix === "*" && wrappedAfter && end + sLen < value.length && value.charCodeAt(end + sLen) === 42) {
 		wrappedAfter = false;
 	}
-	if (suffix === "$" && wrappedAfter && afterSel.length > suffix.length && afterSel.charAt(suffix.length) === "$") {
+	if (suffix === "$" && wrappedAfter && end + sLen < value.length && value.charCodeAt(end + sLen) === 36) {
 		wrappedAfter = false;
 	}
 

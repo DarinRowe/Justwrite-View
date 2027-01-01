@@ -284,11 +284,14 @@ export async function populateMemoCardBody(
 ): Promise<void> {
 	await MarkdownRenderer.render(actions.app, memo.content, body, memo.sourcePath, renderOwner);
 	if (!cardEl.isConnected || actions.isClosed()) return;
+	const searchTerm = actions.getSearchTerm();
+	if (searchTerm.trim()) {
+		actions.highlightSearch(contentEl, searchTerm);
+	}
 	actions.attachDisclosure(renderOwner, cardEl, contentEl, body, disclosureKey);
 	bindRenderedInternalLinks(actions.app, actions.hoverParent, contentEl, memo.sourcePath);
 	bindCardTagClick(contentEl, streamState, actions);
 	bindCardTaskCheckbox(contentEl, memo, actions);
-	actions.highlightSearch(contentEl, actions.getSearchTerm());
 }
 
 export function renderMemoCard(
@@ -356,6 +359,7 @@ export function renderMemoCard(
 			cardEl.addClass("is-pinned");
 		}
 	}
+	metaEl.toggleClass("is-meta-empty", metaInfoEl.childElementCount === 0);
 
 	const metaActionsEl = metaEl.createDiv({ cls: "memos-card-actions" });
 	if (isJournal) {

@@ -1,8 +1,13 @@
+const NAVIGATION_KEYS = new Set(["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
+
 const caretMirrors = new WeakMap<Document, {
 	mirrorEl: HTMLDivElement;
 	beforeEl: HTMLSpanElement;
 	caretEl: HTMLSpanElement;
 	afterEl: HTMLSpanElement;
+	lastTarget: HTMLTextAreaElement | null;
+	lastWidth: number;
+	lastLineHeight: number;
 }>();
 
 function getCaretMirror(document: Document) {
@@ -29,7 +34,15 @@ function getCaretMirror(document: Document) {
 	mirrorEl.appendChild(beforeEl);
 	mirrorEl.appendChild(caretEl);
 	mirrorEl.appendChild(afterEl);
-	const mirror = { mirrorEl, beforeEl, caretEl, afterEl };
+	const mirror = {
+		mirrorEl,
+		beforeEl,
+		caretEl,
+		afterEl,
+		lastTarget: null as HTMLTextAreaElement | null,
+		lastWidth: -1,
+		lastLineHeight: 22,
+	};
 	caretMirrors.set(document, mirror);
 	return mirror;
 }
@@ -39,30 +52,46 @@ export function measureTextareaCaretOffset(
 	textareaRect?: DOMRect | { width: number; top: number },
 ): { left: number; top: number; lineHeight: number } {
 	const document = textareaEl.ownerDocument;
-	const { mirrorEl, beforeEl, caretEl, afterEl } = getCaretMirror(document);
-	const style = (document.defaultView ?? window).getComputedStyle(textareaEl);
+	const mirror = getCaretMirror(document);
+	const { mirrorEl, beforeEl, caretEl, afterEl } = mirror;
 	const rect = textareaRect ?? textareaEl.getBoundingClientRect();
 	const cursor = textareaEl.selectionStart ?? textareaEl.value.length;
-	beforeEl.textContent = textareaEl.value.slice(0, cursor);
-	afterEl.textContent = textareaEl.value.slice(cursor) || ".";
+	const value = textareaEl.value;
+	beforeEl.textContent = value.slice(0, cursor);
+	// Copy at most the trailing word fragment (up to 64 chars) needed for accurate line wrapping at the caret.
+	let afterEnd = cursor;
+	const afterLimit = Math.min(value.length, cursor + 64);
+	while (afterEnd < afterLimit) {
+		const code = value.charCodeAt(afterEnd);
+		if (code === 32 || code === 10 || code === 13 || code === 9) break;
+		afterEnd++;
+	}
+	afterEl.textContent = afterEnd > cursor ? value.slice(cursor, afterEnd) : ".";
 
 	const mirrorWidth = textareaEl.clientWidth > 0 ? textareaEl.clientWidth : rect.width;
-	mirrorEl.style.width = `${mirrorWidth}px`;
-	mirrorEl.style.font = style.font;
-	mirrorEl.style.fontFamily = style.fontFamily;
-	mirrorEl.style.fontFeatureSettings = style.fontFeatureSettings;
-	mirrorEl.style.fontKerning = style.fontKerning;
-	mirrorEl.style.fontSize = style.fontSize;
-	mirrorEl.style.fontStretch = style.fontStretch;
-	mirrorEl.style.fontStyle = style.fontStyle;
-	mirrorEl.style.fontVariant = style.fontVariant;
-	mirrorEl.style.fontWeight = style.fontWeight;
-	mirrorEl.style.letterSpacing = style.letterSpacing;
-	mirrorEl.style.lineHeight = style.lineHeight;
-	mirrorEl.style.padding = style.padding;
-	mirrorEl.style.border = style.border;
+	let lineHeight = mirror.lastLineHeight;
+	if (mirror.lastTarget !== textareaEl || mirror.lastWidth !== mirrorWidth) {
+		const style = (document.defaultView ?? window).getComputedStyle(textareaEl);
+		mirrorEl.style.width = `${mirrorWidth}px`;
+		mirrorEl.style.font = style.font;
+		mirrorEl.style.fontFamily = style.fontFamily;
+		mirrorEl.style.fontFeatureSettings = style.fontFeatureSettings;
+		mirrorEl.style.fontKerning = style.fontKerning;
+		mirrorEl.style.fontSize = style.fontSize;
+		mirrorEl.style.fontStretch = style.fontStretch;
+		mirrorEl.style.fontStyle = style.fontStyle;
+		mirrorEl.style.fontVariant = style.fontVariant;
+		mirrorEl.style.fontWeight = style.fontWeight;
+		mirrorEl.style.letterSpacing = style.letterSpacing;
+		mirrorEl.style.lineHeight = style.lineHeight;
+		mirrorEl.style.padding = style.padding;
+		mirrorEl.style.border = style.border;
+		lineHeight = Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.6 || 22;
+		mirror.lastTarget = textareaEl;
+		mirror.lastWidth = mirrorWidth;
+		mirror.lastLineHeight = lineHeight;
+	}
 
-	const lineHeight = Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.6 || 22;
 	document.body.appendChild(mirrorEl);
 	try {
 		return { left: caretEl.offsetLeft - textareaEl.scrollLeft, top: caretEl.offsetTop - textareaEl.scrollTop, lineHeight };
@@ -196,7 +225,7 @@ export class CompletionPanel {
 		});
 		this.listen("click", () => this.refresh());
 		this.listen("keyup", event => {
-			if (["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(event.key)) this.refresh();
+			if (NAVIGATION_KEYS.has(event.key)) this.refresh();
 		});
 		this.listen("blur", event => {
 			const related = event.relatedTarget;

@@ -10,6 +10,8 @@ export interface EditorSessionConfig {
 	setValue: (value: string) => void;
 	/** Return false when the effective text should clear (rather than persist) the stored draft. */
 	canPersist: (effectiveValue: string) => boolean;
+	/** Optional key representing the persisted payload so unchanged values skip redundant writes. */
+	getPersistKey?: (effectiveValue: string) => string;
 	/** Persist `effectiveValue` or clear storage when passed `null`. */
 	saveDraft?: (effectiveValue: string | null) => void;
 	/** Called when the user edits text (live typing or fullscreen modal) to clear auto-restored markers. */
@@ -25,6 +27,7 @@ export type EditorSessionMountOptions = Omit<
 	| "onFlushDraft"
 	| "onFullscreenOpen"
 	| "onFullscreenDraftChange"
+	| "onFullscreenDraftFlush"
 	| "onFullscreenCancel"
 > & {
 	onAfterChange?: (value: string) => void;
@@ -40,6 +43,7 @@ export class EditorSession {
 	private pendingFocus: PendingEditorFocus | null = null;
 	private draftSaveTimer: number | null = null;
 	private ownsPersistedDraft = false;
+	private lastPersistedKey: string | null = null;
 	private isFullscreenOpen = false;
 	private fullscreenDraft: string | null = null;
 
@@ -69,7 +73,7 @@ export class EditorSession {
 	}
 
 	schedulePersist(): void {
-		if (!this.config.saveDraft || this.isFullscreenOpen) return;
+		if (!this.config.saveDraft) return;
 		this.clearDraftSaveTimer();
 		if (typeof window !== "undefined" && typeof window.setTimeout === "function") {
 			this.draftSaveTimer = window.setTimeout(() => {
@@ -90,11 +94,17 @@ export class EditorSession {
 		if (!this.config.canPersist(effectiveValue)) {
 			if (this.ownsPersistedDraft) {
 				this.ownsPersistedDraft = false;
+				this.lastPersistedKey = null;
 				this.config.saveDraft(null);
 			}
 			return;
 		}
+		const persistKey = this.config.getPersistKey ? this.config.getPersistKey(effectiveValue) : effectiveValue;
+		if (this.ownsPersistedDraft && this.lastPersistedKey === persistKey) {
+			return;
+		}
 		this.ownsPersistedDraft = true;
+		this.lastPersistedKey = persistKey;
 		this.config.saveDraft(effectiveValue);
 	}
 
@@ -115,6 +125,7 @@ export class EditorSession {
 		this.mountedEditor = null;
 		this.isFullscreenOpen = false;
 		this.fullscreenDraft = null;
+		this.lastPersistedKey = null;
 		if (this.ownsPersistedDraft) {
 			this.ownsPersistedDraft = false;
 			this.config.saveDraft?.(null);
@@ -128,6 +139,7 @@ export class EditorSession {
 		this.mountedEditor = null;
 		this.isFullscreenOpen = false;
 		this.fullscreenDraft = null;
+		this.lastPersistedKey = null;
 		this.ownsPersistedDraft = false;
 	}
 
@@ -179,6 +191,11 @@ export class EditorSession {
 				this.isFullscreenOpen = true;
 				this.fullscreenDraft = value;
 				this.config.onUserEdit?.();
+				this.schedulePersist();
+			},
+			onFullscreenDraftFlush: (value) => {
+				this.isFullscreenOpen = true;
+				this.fullscreenDraft = value;
 				this.persistNow();
 			},
 			onFullscreenCancel: () => {

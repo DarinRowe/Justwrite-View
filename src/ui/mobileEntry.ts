@@ -25,8 +25,36 @@ export class MobileEntry {
 			plugin.registerDomEvent(button, "click", () => { void this.open(); });
 			plugin.registerEvent(workspace.on("active-leaf-change", () => this.refresh()));
 			plugin.registerEvent(workspace.on("layout-change", () => this.refresh()));
+			this.bindObscuredObservers(button);
 			this.refresh();
 			if (startingUp && plugin.settings.mobileOpenOnStartup) void this.open();
+		});
+	}
+
+	private bindObscuredObservers(button: HTMLButtonElement): void {
+		const ownerDoc = button.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+		if (!ownerDoc || typeof ownerDoc.addEventListener !== "function") return;
+		const syncObscured = (): void => {
+			if (this.disposed || !this.button || this.button.hidden) return;
+			const activeEl = ownerDoc.activeElement as HTMLElement | null;
+			const hasEditableFocus = Boolean(
+				activeEl
+				&& (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA" || activeEl.isContentEditable),
+			);
+			const hasModal = Boolean(ownerDoc.body?.querySelector?.(":scope > .modal-container"));
+			this.button.classList?.toggle("is-obscured", hasEditableFocus || hasModal);
+		};
+		ownerDoc.addEventListener("focusin", syncObscured);
+		ownerDoc.addEventListener("focusout", syncObscured);
+		let modalObserver: MutationObserver | null = null;
+		if (typeof MutationObserver !== "undefined" && ownerDoc.body) {
+			modalObserver = new MutationObserver(syncObscured);
+			modalObserver.observe(ownerDoc.body, { childList: true });
+		}
+		this.plugin.register(() => {
+			ownerDoc.removeEventListener("focusin", syncObscured);
+			ownerDoc.removeEventListener("focusout", syncObscured);
+			modalObserver?.disconnect();
 		});
 	}
 
@@ -37,11 +65,24 @@ export class MobileEntry {
 		const activeType = current?.view.getViewType();
 		const leftOpen = workspace.leftSplit?.collapsed === false;
 		const rightOpen = workspace.rightSplit?.collapsed === false;
-		this.button.hidden = !this.plugin.settings.mobileShowButton
+		const nextHidden = !this.plugin.settings.mobileShowButton
 			|| activeType === VIEW_TYPE_MEMOS
 			|| activeType === VIEW_TYPE_MEMOS_SIDEBAR
 			|| leftOpen
 			|| rightOpen;
+		if (this.button.hidden !== nextHidden) {
+			this.button.hidden = nextHidden;
+		}
+		if (!nextHidden) {
+			const ownerDoc = this.button.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+			const activeEl = ownerDoc?.activeElement as HTMLElement | null;
+			const hasEditableFocus = Boolean(
+				activeEl
+				&& (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA" || activeEl.isContentEditable),
+			);
+			const hasModal = Boolean(ownerDoc?.body?.querySelector?.(":scope > .modal-container"));
+			this.button.classList?.toggle("is-obscured", hasEditableFocus || hasModal);
+		}
 	}
 
 	async open(sourceMode?: StreamSourceMode): Promise<void> {

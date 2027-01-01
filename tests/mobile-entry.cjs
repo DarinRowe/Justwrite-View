@@ -178,7 +178,10 @@ test('iPad tablet and mobile touch-scroll CSS keep topbar visible, avoid content
   const css = fs.readFileSync('styles.css', 'utf8');
   assert.doesNotMatch(css, /body\.is-mobile\s+\.memos-shell:not\(\.is-compact\)\s+\.memos-main-header:has\(\.memos-composer:not\(\.is-collapsed\)\)/);
   assert.match(css, /body\.is-mobile\.is-phone\s+\.memos-shell:not\(\.is-compact\)\s+\.memos-main-header:has\(\.memos-composer:not\(\.is-collapsed\)\)\s+\.memos-topbar/);
-  assert.match(css, /body\.is-mobile\.is-phone\s+\.memos-shell:has\(\.memos-composer:not\(\.is-collapsed\)\)\s+\.memos-sticky-day-head/);
+  assert.match(css, /body\.is-mobile\.is-phone\s+\.memos-shell\.is-composer-expanded\s+\.memos-sticky-day-head/);
+  assert.doesNotMatch(css, /body\.is-mobile:has\(/);
+  assert.doesNotMatch(css, /\.memos-shell:has\(/);
+  assert.doesNotMatch(css, /\.memos-card-content\.is-preview\s*\{[^}]*mask-image:/);
   assert.match(css, /body\.is-mobile\.is-tablet\s+\.memos-shell\s+button\.memos-heatmap-cell\s*\{[^}]*padding:\s*0/);
   assert.match(css, /body\.is-mobile\.is-tablet\s+\.memos-shell\s+button\.memos-tool-button\s*\{[^}]*padding:\s*0/);
   assert.match(css, /body\.is-mobile\.is-tablet\s+\.memos-shell\s+button\.memos-menu-button\s*\{[^}]*padding:\s*0/);

@@ -1,6 +1,7 @@
 import type { MemoEntry, StreamSourceMode } from "../../types";
 import {
 	buildMemoHeatmap,
+	compareMemos,
 	compareTagNames,
 	computeViewFilterCounts,
 	filterMemos,
@@ -142,6 +143,7 @@ export class StreamState {
 	visibleCount: number;
 	readonly collapsedTagPaths = new Set<string>();
 
+	private cachedSorted: { sortOrder: MemosSortOrder; entries: MemoEntry[] } | null = null;
 	private cachedFiltered: MemoEntry[] | null = null;
 	private cachedFilteredDayKey: string | null = null;
 	private cachedStatusCounts: Record<MemosStatusFilter, number> | null = null;
@@ -161,6 +163,7 @@ export class StreamState {
 	}
 
 	private invalidateSnapshotCaches(): void {
+		this.cachedSorted = null;
 		this.cachedFiltered = null;
 		this.cachedFilteredDayKey = null;
 		this.cachedStatusCounts = null;
@@ -360,18 +363,28 @@ export class StreamState {
 		return expanded;
 	}
 
+	private getSortedEntries(): MemoEntry[] {
+		if (!this.cachedSorted || this.cachedSorted.sortOrder !== this.sortOrder) {
+			const order = this.sortOrder;
+			const sorted = this.entries.slice().sort((left, right) => compareMemos(left, right, order));
+			this.cachedSorted = { sortOrder: order, entries: sorted };
+		}
+		return this.cachedSorted.entries;
+	}
+
 	getFilteredEntries(): MemoEntry[] {
 		const needsDayKey = this.viewFilter === "today" || this.viewFilter === "week";
 		const todayKey = needsDayKey ? formatLocalDayKey(new Date()) : null;
 		if (!this.cachedFiltered || (needsDayKey && this.cachedFilteredDayKey !== todayKey)) {
 			this.cachedFiltered = filterMemos(
-				this.entries,
+				this.getSortedEntries(),
 				this.searchTerm,
 				this.activeTag,
 				this.activeDayKey,
 				this.sortOrder,
 				this.statusFilter,
 				this.viewFilter,
+				true,
 			);
 			this.cachedFilteredDayKey = todayKey;
 		}
@@ -441,13 +454,23 @@ export class StreamState {
 			return this.cachedTagTree.nodes;
 		}
 		const tagCounts = new Map<string, number>();
-		for (const memo of this.getScopedEntries()) {
+		const status = this.statusFilter;
+		for (let i = 0; i < this.entries.length; i++) {
+			const memo = this.entries[i]!;
+			const match = status === "archived"
+				? Boolean(memo.archivedAt)
+				: status === "deleted"
+					? Boolean(memo.deletedAt)
+					: !memo.archivedAt && !memo.deletedAt;
+			if (!match) continue;
 			for (const tag of memo.tags) {
 				tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
 			}
 		}
-		const tagStats: TagStat[] = [...tagCounts.entries()]
-			.map(([tag, count]) => ({ tag, count }));
+		const tagStats: TagStat[] = [];
+		for (const [tag, count] of tagCounts.entries()) {
+			tagStats.push({ tag, count });
+		}
 		const nodes = buildTagTree(tagStats);
 		this.cachedTagTree = { status: this.statusFilter, nodes };
 		return nodes;

@@ -41,12 +41,16 @@ export interface WikilinkContext {
 }
 
 export function parseWikilinkContext(text: string, cursor: number): WikilinkContext | null {
-	const textBeforeCursor = text.slice(0, cursor);
-	const afterClose = Math.max(textBeforeCursor.lastIndexOf("]") + 1, textBeforeCursor.lastIndexOf("\n") + 1);
-	const matchStart = textBeforeCursor.lastIndexOf("[[");
-	if (matchStart < afterClose) return null;
-	const rawQuery = textBeforeCursor.slice(matchStart + 2);
-	if (rawQuery.includes("|") || rawQuery.includes("\n")) return null;
+	if (cursor < 2) return null;
+	// Bound scan to the current line so normal prose typing never copies or scans the full document.
+	const lineStart = text.lastIndexOf("\n", cursor - 1) + 1;
+	const linePrefix = text.slice(lineStart, cursor);
+	const afterClose = linePrefix.lastIndexOf("]") + 1;
+	const relStart = linePrefix.lastIndexOf("[[");
+	if (relStart < afterClose) return null;
+	const matchStart = lineStart + relStart;
+	const rawQuery = linePrefix.slice(relStart + 2);
+	if (rawQuery.includes("|")) return null;
 	const hashIndex = rawQuery.indexOf("#");
 	const caretIndex = rawQuery.lastIndexOf("^");
 
@@ -234,31 +238,56 @@ function resolveTargetFile(
 }
 
 const pathCollator = typeof Intl !== "undefined" ? new Intl.Collator() : null;
+const fileLowerCache = new WeakMap<TFile, { path: string; lowerBasename: string; lowerPath: string }>();
+const paragraphCache = new Map<string, Array<{ paragraphText: string; appendOffset: number; lowerText: string }>>();
+const PARAGRAPH_CACHE_MAX = 4;
+
+function getLowerFileMeta(file: TFile): { lowerBasename: string; lowerPath: string } {
+	const cached = fileLowerCache.get(file);
+	if (cached && cached.path === file.path) return cached;
+	const next = {
+		path: file.path,
+		lowerBasename: file.basename.toLowerCase(),
+		lowerPath: file.path.toLowerCase(),
+	};
+	fileLowerCache.set(file, next);
+	return next;
+}
 
 function comparePaths(a: string, b: string): number {
 	return pathCollator ? pathCollator.compare(a, b) : (a < b ? -1 : a > b ? 1 : 0);
 }
 
+function comparePathsFast(aPath: string, aLower: string, bPath: string, bLower: string): number {
+	if (aLower !== bLower) {
+		// Fast ASCII path comparison avoids tens of thousands of Intl.Collator calls on empty `[[` queries.
+		if (aLower < bLower) return -1;
+		if (aLower > bLower) return 1;
+	}
+	return comparePaths(aPath, bPath);
+}
+
 function bestFiles(app: App, query: string, sourcePath: string, limit: number): TFile[] {
-	const best: { file: TFile; score: number }[] = [];
+	const best: { file: TFile; lowerPath: string; score: number }[] = [];
 	if (limit <= 0) return [];
 	const parentPath = getParentPath(sourcePath);
 	for (const file of app.vault.getMarkdownFiles()) {
-		const score = scoreFileSuggestion(file, query, sourcePath, parentPath);
+		const meta = getLowerFileMeta(file);
+		const score = scoreFileSuggestion(file, meta, query, sourcePath, parentPath);
 		if (score === Number.NEGATIVE_INFINITY) continue;
 		if (limit > 64) {
-			best.push({ file, score });
+			best.push({ file, lowerPath: meta.lowerPath, score });
 			continue;
 		}
 		const worst = best[limit - 1];
-		if (worst && (score < worst.score || (score === worst.score && comparePaths(file.path, worst.file.path) >= 0))) continue;
+		if (worst && (score < worst.score || (score === worst.score && comparePathsFast(file.path, meta.lowerPath, worst.file.path, worst.lowerPath) >= 0))) continue;
 		let index = best.length;
 		while (index > 0) {
 			const other = best[index - 1]!;
-			if (other.score > score || (other.score === score && comparePaths(other.file.path, file.path) <= 0)) break;
+			if (other.score > score || (other.score === score && comparePathsFast(other.file.path, other.lowerPath, file.path, meta.lowerPath) <= 0)) break;
 			index--;
 		}
-		best.splice(index, 0, { file, score });
+		best.splice(index, 0, { file, lowerPath: meta.lowerPath, score });
 		if (best.length > limit) best.pop();
 	}
 	if (limit > 64) {
@@ -268,12 +297,18 @@ function bestFiles(app: App, query: string, sourcePath: string, limit: number): 
 	return best.map(entry => entry.file);
 }
 
-function scoreFileSuggestion(file: TFile, query: string, sourcePath: string, parentPath: string): number {
+function scoreFileSuggestion(
+	file: TFile,
+	meta: { lowerBasename: string; lowerPath: string },
+	query: string,
+	sourcePath: string,
+	parentPath: string,
+): number {
 	if (!query) {
 		return file.path === sourcePath ? 120 : file.parent?.path === parentPath ? 100 : 80;
 	}
 
-	const basename = file.basename.toLowerCase();
+	const basename = meta.lowerBasename;
 	let score = Number.NEGATIVE_INFINITY;
 
 	if (basename === query) {
@@ -281,7 +316,7 @@ function scoreFileSuggestion(file: TFile, query: string, sourcePath: string, par
 	} else if (basename.startsWith(query)) {
 		score = 320 - basename.length;
 	} else {
-		const path = file.path.toLowerCase();
+		const path = meta.lowerPath;
 		if (path.startsWith(query)) {
 			score = 260 - path.length;
 		} else {
@@ -323,11 +358,45 @@ async function getParagraphSuggestions(
 	limit: number,
 ): Promise<WikilinkSuggestion[]> {
 	try {
-		const content = await app.vault.cachedRead(file);
-		const result: WikilinkSuggestion[] = [];
 		const query = filter.trim().toLowerCase();
-		for (const paragraph of paragraphBlocks(content, query)) {
-			result.push({ type: "paragraph", file, displayText: paragraph.paragraphText, path: file.path, ...paragraph });
+		const mtime = file.stat?.mtime;
+		const size = file.stat?.size;
+		const cacheKey = typeof mtime === "number" && typeof size === "number"
+			? `${file.path}\u0000${mtime}\u0000${size}`
+			: null;
+		let blocks = cacheKey ? paragraphCache.get(cacheKey) : undefined;
+		if (!blocks) {
+			const content = await app.vault.cachedRead(file);
+			if (!cacheKey) {
+				// Streaming path when stat is absent (e.g., synthetic mocks): stop early once `limit` matches.
+				const result: WikilinkSuggestion[] = [];
+				for (const paragraph of paragraphBlocks(content, query)) {
+					result.push({ type: "paragraph", file, displayText: paragraph.paragraphText, path: file.path, ...paragraph });
+					if (result.length >= limit) break;
+				}
+				return result;
+			}
+			blocks = [];
+			for (const paragraph of paragraphBlocks(content, "")) {
+				blocks.push({ ...paragraph, lowerText: paragraph.paragraphText.toLowerCase() });
+			}
+			if (paragraphCache.size >= PARAGRAPH_CACHE_MAX) {
+				const oldestKey = paragraphCache.keys().next().value;
+				if (oldestKey !== undefined) paragraphCache.delete(oldestKey);
+			}
+			paragraphCache.set(cacheKey, blocks);
+		}
+		const result: WikilinkSuggestion[] = [];
+		for (const block of blocks) {
+			if (query && !block.lowerText.includes(query)) continue;
+			result.push({
+				type: "paragraph",
+				file,
+				displayText: block.paragraphText,
+				path: file.path,
+				paragraphText: block.paragraphText,
+				appendOffset: block.appendOffset,
+			});
 			if (result.length >= limit) break;
 		}
 		return result;
