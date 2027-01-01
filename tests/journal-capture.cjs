@@ -442,7 +442,14 @@ test('styles.css keeps mobile stream, back-to-top, and sidebar drawer clear of O
   assert.match(css, /body\.is-mobile\s+\.memos-shell:has\(\.memos-card\.is-editing\)\s+\.memos-card\.is-editing\s*\{[^}]*position:\s*absolute[^}]*inset:\s*0/);
   assert.match(css, /body\.is-mobile\s+\.memos-shell:has\(\.memos-card\.is-editing\)\s+\.memos-main-header/);
   assert.match(css, /body\.is-mobile\s+\.memos-shell:has\(\.memos-card\.is-editing\)\s+\.memos-back-to-top/);
-  assert.match(css, /body\.is-mobile\s+\.memos-composer\s+textarea\.memos-composer-input\s*\{[^}]*min-height:\s*120px[^}]*max-height:\s*min\(46dvh,\s*340px\)/);
+  assert.match(css, /\.memos-main-header\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column[^}]*flex:\s*0\s+1\s+auto[^}]*min-height:\s*0[^}]*max-height:\s*calc\(100%\s*-\s*var\(--memos-keyboard-inset,\s*0px\)\)/);
+  assert.match(css, /\.memos-composer\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column[^}]*flex:\s*0\s+1\s+auto[^}]*min-height:\s*0/);
+  assert.match(css, /\.memos-composer-editor\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column[^}]*flex:\s*0\s+1\s+auto[^}]*min-height:\s*0/);
+  assert.match(css, /\.memos-composer-footer\s*\{[^}]*flex:\s*0\s+0\s+auto/);
+  assert.match(css, /\.memos-composer-input\s*\{[^}]*flex:\s*0\s+1\s+auto[^}]*max-height:\s*min\(48vh,\s*420px\)[^}]*overflow-y:\s*auto/);
+  assert.match(css, /body\.is-mobile\s+\.memos-composer\s+textarea\.memos-composer-input\s*\{[^}]*min-height:\s*84px[^}]*max-height:\s*min\(46dvh,\s*340px\)[^}]*resize:\s*none/);
+  assert.match(css, /body\.is-mobile\s+\.memos-shell:not\(\.is-compact\)\s+\.memos-main-header:has\(\.memos-composer\.is-collapsed\)\s*\{[^}]*flex-direction:\s*row[^}]*flex-wrap:\s*wrap/);
+  assert.match(css, /body\.is-mobile\s+\.memos-shell:not\(\.is-compact\)\s+\.memos-composer:not\(\.is-collapsed\)\s*\{[^}]*flex:\s*0\s+1\s+auto[^}]*min-height:\s*0/);
 });
 
 test('computeViewFilterCounts tallies active entries in one pass and skips archived/deleted', () => {
@@ -773,4 +780,100 @@ test('explicit checkbox states survive journal section defaults', () => {
     const tasks = ['- [x] finished', '- [ ] pending'];
     assert.deepEqual([...journalCapture.formatJournalEntryLines(section, tasks.join('\n'), '12:00').items], tasks);
   }
+});
+
+test('MemosView.bindMobileKeyboardInset syncs --memos-keyboard-inset for overlay keyboards and cleans up', () => {
+  class Component {
+    constructor() { this.cleanups = []; }
+    addChild(child) { return child; }
+    removeChild() {}
+    register(fn) { this.cleanups.push(fn); }
+    unload() { while (this.cleanups.length) this.cleanups.pop()(); }
+  }
+  const { MemosView } = load('src/memos/ui/memosView.ts', {
+    obsidian: {
+      Component,
+      ItemView: class { constructor(leaf) { this.leaf = leaf; } addChild(c) { return c; } },
+      Menu: class {},
+      Notice: class {},
+      Scope: class {},
+      TFile: class {},
+      Platform: { isMobile: true, isPhone: true },
+      setIcon() {},
+    },
+    '../../i18n': { t: (k) => k },
+    '../core/streamState': streamState,
+    '../../editor/memoEditor': { autosizeTextarea() {} },
+    '../core/journalCapture': journalCapture,
+    '../core/viewModel': {},
+    './voiceRecorder': { VoiceRecorder: class { cancel() {} } },
+    './memoStream': {
+      MemoStream: class {
+        constructor() { this.expandedIds = new Set(); this.containerEl = null; }
+        dispose() {}
+      },
+      highlightSearchMatches() {},
+      memoDisclosureKey: (m) => m.id,
+    },
+  });
+
+  const vvListeners = new Map();
+  const mainListeners = new Map();
+  const vv = {
+    height: 790,
+    offsetTop: 0,
+    scale: 1,
+    addEventListener(name, fn) { vvListeners.set(name, fn); },
+    removeEventListener(name) { vvListeners.delete(name); },
+  };
+  const props = new Map();
+  const mainEl = {
+    isConnected: true,
+    ownerDocument: { defaultView: { visualViewport: vv } },
+    style: {
+      setProperty(k, v) { props.set(k, v); },
+      removeProperty(k) { props.delete(k); },
+    },
+    getBoundingClientRect: () => ({ top: 100, bottom: 790, height: 690 }),
+    addEventListener(name, fn) { mainListeners.set(name, fn); },
+    removeEventListener(name) { mainListeners.delete(name); },
+  };
+
+  const view = new MemosView(null, { settings: { defaultSourceMode: 'memos' } });
+  const owner = new Component();
+  view.bindMobileKeyboardInset(mainEl, owner);
+
+  // Full viewport: no keyboard inset applied
+  assert.equal(props.has('--memos-keyboard-inset'), false);
+
+  // Small subpixel jitter <= 20px is ignored
+  vv.height = 776;
+  vvListeners.get('resize')();
+  assert.equal(props.has('--memos-keyboard-inset'), false);
+
+  // Soft keyboard overlays bottom 300px -> sets exact inset
+  vv.height = 490;
+  vvListeners.get('resize')();
+  assert.equal(props.get('--memos-keyboard-inset'), '300px');
+
+  // Extreme overlay still reserves at least 140px usable height
+  vv.height = 120;
+  vvListeners.get('resize')();
+  assert.equal(props.get('--memos-keyboard-inset'), '550px');
+
+  // Pinch-zoom clears inset instead of miscomputing
+  vv.scale = 1.5;
+  vvListeners.get('resize')();
+  assert.equal(props.has('--memos-keyboard-inset'), false);
+
+  // Restore scale and verify unload removes listeners and clears inset
+  vv.scale = 1;
+  vv.height = 490;
+  vvListeners.get('resize')();
+  assert.equal(props.get('--memos-keyboard-inset'), '300px');
+
+  owner.unload();
+  assert.equal(props.has('--memos-keyboard-inset'), false);
+  assert.equal(vvListeners.size, 0);
+  assert.equal(mainListeners.size, 0);
 });

@@ -212,11 +212,39 @@ test('MemoComposer restores draft expanded on mobile and clears persisted draft 
   assert.equal(composer.value, '');
   assert.equal(composer.isExpanded, false);
 
-  // Quoting persists immediately and clearDraft removes it
-  composer.quote({ kind: 'memo', dayKey: '2026-12-27', createdLabel: '10:00', content: 'Quote me' });
+  // Quoting persists immediately; requestClearDraft confirms before wiping; clearDraft removes it
+  let pendingClearConfirm = null;
+  const guardedComposer = new MemoComposer({
+    getSourceMode: () => 'memos',
+    getSourcePath: () => '2026-12-27.md',
+    getRootContainer: () => null,
+    getScrollContainer: () => null,
+    getSavedJournalConcept: () => undefined,
+    onJournalConceptChange() {},
+    createEditorHost: () => ({}),
+    saveMemo: async () => true,
+    saveJournal: async () => true,
+    openJournal: async () => {},
+    getJournalToday: () => new Date('2026-12-27T00:00:00Z'),
+    loadDraft: () => null,
+    saveDraft: (draft) => { savedDraft = draft; },
+    confirmClearDraft: (onConfirm) => { pendingClearConfirm = onConfirm; },
+    afterSave: async () => {},
+    scheduleTimeout: (cb) => cb(),
+  });
+  guardedComposer.quote({ kind: 'memo', dayKey: '2026-12-27', createdLabel: '10:00', content: 'Quote me' });
   assert.ok(savedDraft && savedDraft.value.includes('Quote me'));
-  composer.clearDraft(false);
+  guardedComposer.requestClearDraft(false);
+  assert.equal(typeof pendingClearConfirm, 'function');
+  assert.ok(savedDraft && savedDraft.value.includes('Quote me'), 'unconfirmed clear must preserve draft');
+  pendingClearConfirm();
   assert.equal(savedDraft, null);
+  assert.equal(guardedComposer.value, '');
+
+  // Empty draft skips confirmation
+  pendingClearConfirm = null;
+  guardedComposer.requestClearDraft(false);
+  assert.equal(pendingClearConfirm, null);
 });
 
 test('InlineEditSession restores interrupted edit draft for matching card, preserves cross-mode draft, and guards modal Escape', async () => {
@@ -246,6 +274,8 @@ test('InlineEditSession restores interrupted edit draft for matching card, prese
   let modalOpen = true;
   const editorMod = { lockEditorControls: () => () => {} };
   const editorSession = loadEditorSession(editorMod, { window: { setTimeout, clearTimeout } });
+  class FakeNode {}
+  const fakeTarget = new FakeNode();
   const { InlineEditSession } = loadTs('src/memos/ui/inlineEditSession.ts', {
     obsidian: { Component: class {}, Notice: class {} },
     '../../i18n': { t: (k) => k },
@@ -254,10 +284,13 @@ test('InlineEditSession restores interrupted edit draft for matching card, prese
     '../../editor/editorSession': editorSession,
     './memoStream': { memoDisclosureKey },
   }, {
+    Node: FakeNode,
+    HTMLInputElement: class extends FakeNode {},
     window: { setTimeout, clearTimeout },
-    document: { body: { querySelector: (sel) => (modalOpen && sel.includes('.modal-container') ? {} : null) } },
+    document: { activeElement: fakeTarget, body: { querySelector: (sel) => (modalOpen && sel.includes('.modal-container') ? {} : null) } },
   });
 
+  let pendingDiscardConfirm = null;
   const session = new InlineEditSession({
     getRootContainer: () => null,
     createEditorHost: () => ({}),
@@ -268,6 +301,7 @@ test('InlineEditSession restores interrupted edit draft for matching card, prese
     rerenderStream() {},
     loadDraft: () => storedDraft,
     saveDraft: (d) => { storedDraft = d; },
+    confirmDiscard: (onConfirm) => { pendingDiscardConfirm = onConfirm; },
     afterSave: async () => {},
     scheduleTimeout: (cb) => cb(),
   });
@@ -288,14 +322,27 @@ test('InlineEditSession restores interrupted edit draft for matching card, prese
   assert.equal(session.handleWindowEscape({ target: null, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} }, { contains: () => true }), false);
   assert.equal(session.isActive(), true);
 
-  // Explicit cancel clears stored draft
+  // Escape on dirty inline edit asks for confirmation instead of silently wiping edits
   modalOpen = false;
-  session.cancel();
+  assert.equal(session.handleWindowEscape({ target: null, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} }, { contains: () => true }), true);
+  assert.equal(typeof pendingDiscardConfirm, 'function');
+  assert.equal(session.isActive(), true);
+  assert.equal(storedDraft?.value, 'Edited journal before switching app');
+
+  // Confirming discard clears session and stored draft
+  pendingDiscardConfirm();
   assert.equal(session.isActive(), false);
   assert.equal(storedDraft, null);
+
+  // Clean (unmodified) inline edit cancels immediately without confirmation
+  pendingDiscardConfirm = null;
+  session.begin(journalMemo);
+  session.requestCancel();
+  assert.equal(pendingDiscardConfirm, null);
+  assert.equal(session.isActive(), false);
 });
 
-test('MemosFullscreenEditorModal emits live draft on background events and reconciles on non-button dismiss', () => {
+test('MemosFullscreenEditorModal preserves live draft on passive dismiss and confirms modified cancel', () => {
   const docListeners = new Map();
   const winListeners = new Map();
   const ownerDoc = {
@@ -335,17 +382,30 @@ test('MemosFullscreenEditorModal emits live draft on background events and recon
     }
     close() { this.onClose(); }
   }
+  const confirmCalls = [];
+  class ConfirmModal {
+    constructor(_app, text, onConfirm, confirmText) {
+      this.text = text;
+      this.onConfirm = onConfirm;
+      this.confirmText = confirmText;
+    }
+    open() { confirmCalls.push(this); }
+  }
   const { MemosFullscreenEditorModal } = loadTs('src/memos/ui/modals/fullscreenEditorModal.ts', {
     obsidian: { Modal },
     '../../../i18n': { t: (k) => k },
+    './confirmModal': { ConfirmModal },
   }, { window: { setTimeout() { return 1; }, clearTimeout() {}, addEventListener() {}, removeEventListener() {} }, document: ownerDoc });
 
   const drafts = [];
+  const submitted = [];
   let cancelled = 0;
+
+  // 1. Background lifecycle events flush draft; explicit Cancel on modified text asks confirmation
   const modal = new MemosFullscreenEditorModal(
     {},
     'Initial',
-    () => {},
+    (v) => { submitted.push(v); },
     {
       onDraftChange: (v) => drafts.push(v),
       onCancel: () => { cancelled++; },
@@ -355,30 +415,53 @@ test('MemosFullscreenEditorModal emits live draft on background events and recon
   modal.contentEl.textarea.value = 'Typed in fullscreen';
   ownerDoc.visibilityState = 'hidden';
   docListeners.get('visibilitychange')();
+  docListeners.get('freeze')();
   winListeners.get('pagehide')();
-  assert.deepEqual(drafts, ['Typed in fullscreen', 'Typed in fullscreen']);
+  winListeners.get('beforeunload')();
+  assert.deepEqual(drafts, ['Typed in fullscreen', 'Typed in fullscreen', 'Typed in fullscreen', 'Typed in fullscreen']);
 
   modal.contentEl.cancelBtn.listeners.get('click')();
+  assert.equal(confirmCalls.length, 1, 'modified Cancel must request confirmation');
+  assert.equal(cancelled, 0);
+  assert.equal(submitted.length, 0);
+  confirmCalls[0].onConfirm();
   assert.equal(cancelled, 1);
+  assert.equal(submitted.length, 0);
   assert.equal(docListeners.size, 0);
   assert.equal(winListeners.size, 0);
 
-  // Non-button dismiss (Escape / backdrop / Android Back) calls onCancel
+  // 2. Explicit Cancel on unmodified text discards immediately without confirmation
+  const modalUnmodified = new MemosFullscreenEditorModal(
+    {},
+    'Initial',
+    (v) => { submitted.push(v); },
+    {
+      onDraftChange: (v) => drafts.push(v),
+      onCancel: () => { cancelled++; },
+    },
+  );
+  modalUnmodified.onOpen();
+  modalUnmodified.contentEl.cancelBtn.listeners.get('click')();
+  assert.equal(confirmCalls.length, 1);
+  assert.equal(cancelled, 2);
+
+  // 3. Passive dismiss (Escape / backdrop / Android Back / close X) preserves text via onSubmit instead of losing it
   const modal2 = new MemosFullscreenEditorModal(
     {},
     'Initial',
-    () => {},
+    (v) => { submitted.push(v); },
     {
       onDraftChange: (v) => drafts.push(v),
       onCancel: () => { cancelled++; },
     },
   );
   modal2.onOpen();
-  modal2.contentEl.textarea.value = 'Edited then escaped';
+  modal2.contentEl.textarea.value = 'Edited then accidentally dismissed';
   winListeners.get('blur')();
-  assert.equal(drafts.at(-1), 'Edited then escaped');
+  assert.equal(drafts.at(-1), 'Edited then accidentally dismissed');
   modal2.close();
-  assert.equal(cancelled, 2);
+  assert.equal(cancelled, 2, 'passive dismiss must not cancel/wipe fullscreen edits');
+  assert.deepEqual(submitted, ['Edited then accidentally dismissed']);
   assert.equal(winListeners.size, 0);
 });
 
@@ -410,4 +493,87 @@ test('draftStore cleans fallback window.localStorage on clear and never resurrec
   store.saveComposerDraft(app, 'main', null, t0 + 100);
   assert.equal(fallback.size, 0);
   assert.equal(store.loadComposerDraft(app, 'main', t0 + 200), null);
+});
+
+test('MemosView.onOpen flushes drafts on freeze, beforeunload, and workspace quit', async () => {
+  const domHandlers = [];
+  const docDirectListeners = new Map();
+  const workspaceHandlers = new Map();
+  const cleanups = [];
+  const ownerWin = { tag: 'win' };
+  const ownerDoc = {
+    tag: 'doc',
+    visibilityState: 'hidden',
+    defaultView: ownerWin,
+    addEventListener(type, fn) { docDirectListeners.set(type, fn); },
+    removeEventListener(type) { docDirectListeners.delete(type); },
+  };
+  class Component {
+    addChild(child) { return child; }
+    removeChild() {}
+    register(fn) { cleanups.push(fn); }
+    unload() { while (cleanups.length) cleanups.pop()(); }
+  }
+  class ItemView extends Component {
+    constructor(leaf) {
+      super();
+      this.leaf = leaf;
+      this.containerEl = { addClass() {}, ownerDocument: ownerDoc };
+      this.app = {
+        scope: {},
+        workspace: {
+          on(name, fn) {
+            workspaceHandlers.set(name, fn);
+            return { name };
+          },
+        },
+      };
+    }
+    registerDomEvent(target, type, fn) { domHandlers.push({ target, type, fn }); }
+    registerEvent() {}
+  }
+  const { MemosView } = loadTs('src/memos/ui/memosView.ts', {
+    obsidian: {
+      Component,
+      ItemView,
+      Menu: class {},
+      Notice: class {},
+      Platform: { isMobile: false, isPhone: false },
+      Scope: class { register() {} },
+      TFile: class {},
+      setIcon() {},
+    },
+    '../../i18n': { t: (k) => k },
+    '../core/streamState': { StreamState: class { setSortOrder() {} } },
+    '../../editor/memoEditor': { autosizeTextarea() {} },
+    '../core/journalCapture': {},
+    '../core/viewModel': {},
+    './voiceRecorder': { VoiceRecorder: class { cancel() {} } },
+    './memoStream': {
+      MemoStream: class { dispose() {} },
+      highlightSearchMatches() {},
+      memoDisclosureKey: (m) => m.id,
+    },
+  }, { window: { requestAnimationFrame: () => 1, cancelAnimationFrame() {} }, document: ownerDoc });
+
+  const view = new MemosView(null, { settings: { defaultSourceMode: 'memos' } });
+  let flushes = 0;
+  view._composer = { flushAndPersist() { flushes++; } };
+  view._inlineEdit = { flushAndPersist() { flushes++; } };
+  await view.onOpen();
+
+  const findDom = (target, type) => domHandlers.find((h) => h.target === target && h.type === type);
+  assert.ok(docDirectListeners.has('freeze'), 'registers document freeze handler');
+  assert.ok(findDom(ownerWin, 'beforeunload'), 'registers window beforeunload handler');
+  assert.ok(workspaceHandlers.has('quit'), 'registers workspace quit handler');
+
+  docDirectListeners.get('freeze')();
+  assert.equal(flushes, 2);
+  findDom(ownerWin, 'beforeunload').fn();
+  assert.equal(flushes, 4);
+  workspaceHandlers.get('quit')();
+  assert.equal(flushes, 6);
+
+  view.unload();
+  assert.equal(docDirectListeners.size, 0, 'removes document freeze handler on unload');
 });

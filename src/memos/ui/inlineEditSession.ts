@@ -20,6 +20,7 @@ export interface InlineEditHost {
 	rerenderStream: () => void;
 	loadDraft?: () => InlineEditDraft | null;
 	saveDraft?: (draft: Omit<InlineEditDraft, "updatedAt"> | null) => void;
+	confirmDiscard?: (onConfirm: () => void) => void;
 	afterSave: () => Promise<void>;
 	scheduleTimeout: (callback: () => void, delay: number) => void;
 }
@@ -186,6 +187,27 @@ export class InlineEditSession {
 		}
 	}
 
+	hasUnsavedChanges(): boolean {
+		this.flushLiveInput();
+		return Boolean(this.target && this.value !== this.target.content);
+	}
+
+	requestCancel(): void {
+		if (!this.editingId || this.isSaving) {
+			return;
+		}
+		if (!this.hasUnsavedChanges() || !this.host.confirmDiscard) {
+			this.cancel();
+			return;
+		}
+		const targetId = this.editingId;
+		this.host.confirmDiscard(() => {
+			if (this.editingId === targetId) {
+				this.cancel();
+			}
+		});
+	}
+
 	cancel(): void {
 		if (!this.editingId || this.isSaving) {
 			return;
@@ -287,7 +309,7 @@ export class InlineEditSession {
 		event.preventDefault();
 		event.stopPropagation();
 		event.stopImmediatePropagation();
-		this.cancel();
+		this.requestCancel();
 		return true;
 	}
 
@@ -334,7 +356,7 @@ export class InlineEditSession {
 			attr: { type: "button" },
 		});
 		cancelButton.addEventListener("click", () => {
-			this.cancel();
+			this.requestCancel();
 		});
 
 		const submitLabel = isJournal ? t("view.save") : t("view.saveMemo");

@@ -37,6 +37,7 @@ export interface MemoComposerHost {
 	onCollapseChange?: (collapsed: boolean) => void;
 	loadDraft?: () => ComposerDraft | null;
 	saveDraft?: (draft: { value: string; journalDay?: string } | null) => void;
+	confirmClearDraft?: (onConfirm: () => void) => void;
 	afterSave: () => Promise<void>;
 	scheduleTimeout: (callback: () => void, delay: number) => void;
 }
@@ -217,7 +218,7 @@ export class MemoComposer {
 		collapsedClearBtn.addEventListener("click", (event) => {
 			event.preventDefault();
 			event.stopPropagation();
-			this.clearDraft(false);
+			this.requestClearDraft(false);
 		});
 
 		if (isJournalMode) {
@@ -323,7 +324,7 @@ export class MemoComposer {
 		setIcon(clearDraftButton, "eraser");
 		clearDraftButton.hidden = true;
 		clearDraftButton.addEventListener("click", () => {
-			this.clearDraft(true);
+			this.requestClearDraft(true);
 		});
 
 		const collapseButton = footerActionsEl.createEl("button", {
@@ -423,6 +424,17 @@ export class MemoComposer {
 			autosizeTextarea(textareaEl, this.host.getScrollContainer());
 		}
 		this.syncDraftUI();
+	}
+
+	requestClearDraft(focusInput = true): void {
+		this.flushLiveInput();
+		if (!this.value.trim() || !this.host.confirmClearDraft) {
+			this.clearDraft(focusInput);
+			return;
+		}
+		this.host.confirmClearDraft(() => {
+			this.clearDraft(focusInput);
+		});
 	}
 
 	clearDraft(focusInput = true): void {

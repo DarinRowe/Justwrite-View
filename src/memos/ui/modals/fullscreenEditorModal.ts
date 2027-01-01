@@ -1,5 +1,6 @@
 import { Modal, type App } from "obsidian";
 import { t } from "../../../i18n";
+import { ConfirmModal } from "./confirmModal";
 
 export interface FullscreenEditorModalOptions {
 	onDraftChange?: (value: string) => void;
@@ -16,6 +17,7 @@ export class MemosFullscreenEditorModal extends Modal {
 	private readonly options: FullscreenEditorModalOptions;
 	private cleanupListeners: (() => void) | null = null;
 	private focusTimer: number | null = null;
+	private textareaEl: HTMLTextAreaElement | null = null;
 	private submitted = false;
 	private cancelled = false;
 
@@ -42,6 +44,7 @@ export class MemosFullscreenEditorModal extends Modal {
 			placeholder: t("view.composerPlaceholder"),
 		});
 		textareaEl.value = this.initialValue;
+		this.textareaEl = textareaEl;
 
 		const emitDraft = (): void => {
 			if (!this.submitted && !this.cancelled) {
@@ -59,12 +62,22 @@ export class MemosFullscreenEditorModal extends Modal {
 		textareaEl.addEventListener("change", emitDraft);
 		textareaEl.addEventListener("blur", emitDraft);
 		ownerDoc?.addEventListener("visibilitychange", onVisibilityChange);
+		ownerDoc?.addEventListener("freeze", emitDraft);
 		ownerWin?.addEventListener("pagehide", emitDraft);
+		ownerWin?.addEventListener("beforeunload", emitDraft);
 		ownerWin?.addEventListener("blur", emitDraft);
 		this.cleanupListeners = () => {
 			ownerDoc?.removeEventListener("visibilitychange", onVisibilityChange);
+			ownerDoc?.removeEventListener("freeze", emitDraft);
 			ownerWin?.removeEventListener("pagehide", emitDraft);
+			ownerWin?.removeEventListener("beforeunload", emitDraft);
 			ownerWin?.removeEventListener("blur", emitDraft);
+		};
+
+		const discardAndClose = (): void => {
+			this.cancelled = true;
+			this.options.onCancel?.();
+			this.close();
 		};
 
 		const footerEl = this.contentEl.createDiv({ cls: "memos-fs-editor-footer" });
@@ -74,9 +87,16 @@ export class MemosFullscreenEditorModal extends Modal {
 			attr: { type: "button" },
 		});
 		cancelButton.addEventListener("click", () => {
-			this.cancelled = true;
-			this.options.onCancel?.();
-			this.close();
+			if (textareaEl.value === this.initialValue) {
+				discardAndClose();
+				return;
+			}
+			new ConfirmModal(
+				this.app,
+				t("notices.discardUnsavedChangesConfirm"),
+				discardAndClose,
+				t("notices.discardChanges"),
+			).open();
 		});
 
 		const submitButton = footerEl.createEl("button", {
@@ -102,13 +122,15 @@ export class MemosFullscreenEditorModal extends Modal {
 			window.clearTimeout?.(this.focusTimer);
 			this.focusTimer = null;
 		}
-		// Dismissing via Escape, backdrop tap, close icon, or Android Back reconciles draft storage.
+		// Passive dismiss (Escape, backdrop tap, close icon, Android Back, or teardown)
+		// preserves live text back to the parent editor instead of discarding it.
 		if (!this.submitted && !this.cancelled) {
-			this.cancelled = true;
-			this.options.onCancel?.();
+			this.submitted = true;
+			this.onSubmit(this.textareaEl?.value ?? this.initialValue);
 		}
 		this.cleanupListeners?.();
 		this.cleanupListeners = null;
+		this.textareaEl = null;
 		this.contentEl.empty();
 		this.modalEl.removeClass("memos-fs-editor");
 	}
