@@ -594,7 +594,11 @@
 }
 
 .memos-main-header {
-	flex: 0 0 auto;
+	display: flex;
+	flex-direction: column;
+	flex: 0 1 auto;
+	min-height: 0;
+	max-height: calc(100% - var(--memos-keyboard-inset, 0px));
 	padding-bottom: 8px;
 }
 
@@ -602,6 +606,7 @@
 	display: flex;
 	align-items: center;
 	gap: 8px;
+	flex: 0 0 auto;
 	flex-wrap: wrap;
 }
 
@@ -818,6 +823,10 @@ input.memos-search::-webkit-search-cancel-button {
 }
 
 .memos-composer {
+	display: flex;
+	flex-direction: column;
+	flex: 0 1 auto;
+	min-height: 0;
 	margin-top: 8px;
 	padding: 12px;
 	border: 1px solid var(--background-modifier-border);
@@ -826,8 +835,11 @@ input.memos-search::-webkit-search-cancel-button {
 }
 
 .memos-composer-input {
+	flex: 0 1 auto;
 	width: 100%;
 	min-height: 100px;
+	max-height: min(48vh, 420px);
+	overflow-y: auto;
 	padding: 0;
 	resize: vertical;
 	border: 0;
@@ -880,7 +892,9 @@ body.is-mobile .memos-composer.is-collapsed .memos-composer-footer {
 	opacity: 0;
 	margin-top: 0;
 	margin-bottom: 0;
+	padding-top: 0;
 	padding-bottom: 0;
+	border-top: 0;
 	border-bottom: 0;
 	pointer-events: none;
 }
@@ -1002,12 +1016,14 @@ body.is-mobile .memos-composer-collapsed-clear {
 	height: 36px;
 }
 
-/* 移动端:展开时顶栏收起,输入框放宽到 46dvh/340px 同时保证底部工具栏与保存按钮始终在软键盘上方可见 */
+/* 移动端:输入框参与 flex 收缩(外层 .memos-main-header/.memos-composer 限高在可视区与软键盘上方),
+   长文本时自动在内部滚动,确保底部工具栏与保存按钮始终可见 */
 body.is-mobile .memos-composer textarea.memos-composer-input {
-	min-height: 120px;
+	min-height: 84px;
 	max-height: 46vh;
 	max-height: min(46dvh, 340px);
 	overflow-y: auto;
+	resize: none;
 }
 
 body.is-mobile .memos-inline-editor-input {
@@ -1018,10 +1034,17 @@ body.is-mobile .memos-inline-editor-input {
 
 /* 预览区与输入框高度一致 */
 body.is-mobile .memos-composer-preview {
-	min-height: 112px;
+	min-height: 84px;
 	max-height: 46vh;
 	max-height: min(46dvh, 340px);
 	overflow-y: auto;
+}
+
+@media (max-height: 520px) {
+	body.is-mobile .memos-composer textarea.memos-composer-input,
+	body.is-mobile .memos-composer-preview {
+		min-height: 48px;
+	}
 }
 
 /* 移动端:Obsidian app.css 以更高优先级(.is-mobile textarea)给 textarea
@@ -1042,12 +1065,14 @@ body.is-mobile .memos-inline-editor-input {
 .modal.memos-fs-editor,
 body.is-mobile .modal.memos-fs-editor {
 	height: min(85dvh, 640px);
+	max-height: calc(100% - 16px);
 	display: flex;
 	flex-direction: column;
 }
 
 .modal.memos-fs-editor .modal-content {
 	flex: 1;
+	min-height: 0;
 	display: flex;
 	flex-direction: column;
 	padding: 12px;
@@ -1074,6 +1099,7 @@ body.is-mobile .modal.memos-fs-editor {
 
 .memos-fs-editor-footer {
 	display: flex;
+	flex: 0 0 auto;
 	justify-content: flex-end;
 	gap: 8px;
 	padding-top: 10px;
@@ -1101,7 +1127,10 @@ body.is-mobile .modal.memos-fs-editor {
 
 .memos-composer-preview {
 	display: none;
+	flex: 0 1 auto;
 	min-height: 100px;
+	max-height: min(48vh, 420px);
+	overflow-y: auto;
 	padding: 8px 0;
 	line-height: 1.6;
 }
@@ -1113,6 +1142,13 @@ body.is-mobile .modal.memos-fs-editor {
 .memos-composer-preview-empty {
 	color: var(--text-faint);
 	font-style: italic;
+}
+
+.memos-composer-editor {
+	display: flex;
+	flex-direction: column;
+	flex: 0 1 auto;
+	min-height: 0;
 }
 
 .memos-composer-editor,
@@ -1335,7 +1371,10 @@ body.is-mobile .modal.memos-fs-editor {
 	align-items: center;
 	justify-content: space-between;
 	gap: 8px;
+	flex: 0 0 auto;
 	margin-top: 8px;
+	padding-top: 8px;
+	border-top: 1px solid color-mix(in srgb, var(--background-modifier-border) 65%, transparent);
 }
 
 .memos-composer-tools,
@@ -1921,7 +1960,7 @@ body.is-mobile.is-android.is-phone .memos-shell:has(.memos-card.is-editing) .mem
 }
 
 body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-card.is-editing:focus-within {
-	padding-bottom: 8px;
+	padding-bottom: calc(8px + var(--memos-keyboard-inset, 0px));
 	transition-delay: 0ms;
 }
 
@@ -1970,6 +2009,22 @@ body.is-mobile.is-phone .memos-shell:not(.is-compact) .memos-main-header:has(.me
 
 body.is-mobile.is-phone .memos-shell:not(.is-compact) .memos-composer:not(.is-collapsed) {
 	padding: 10px 10px 8px;
+}
+
+body.is-mobile.is-phone .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer:not(.is-collapsed):not(:focus-within)) {
+	max-height: calc(100% - max(var(--memos-keyboard-inset, 0px), 68px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))));
+}
+
+body.is-mobile.is-android.is-phone .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer:not(.is-collapsed):not(:focus-within)) {
+	max-height: calc(
+		100%
+		- max(
+			var(--memos-keyboard-inset, 0px),
+			var(--navbar-bottom-offset, calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 16px))
+			+ var(--navbar-height, 64px)
+			+ 8px
+		)
+	);
 }
 
 .memos-tag {
@@ -2517,7 +2572,9 @@ body.is-mobile.is-phone .memos-shell:not(.is-compact) .memos-composer:not(.is-co
 
 .memos-shell.is-compact .memos-composer {
 	order: 3;
-	flex: 0 0 auto;
+	flex: 0 1 auto;
+	min-height: 0;
+	max-height: calc(100% - var(--memos-keyboard-inset, 0px) - 48px);
 	margin-top: 8px;
 }
 
@@ -2538,6 +2595,12 @@ body.is-mobile.is-phone .memos-shell:not(.is-compact) .memos-composer:not(.is-co
 	min-height: 60px !important;
 	max-height: 200px;
 	resize: none;
+	overflow-y: auto;
+}
+
+.memos-shell.is-compact .memos-composer-preview {
+	min-height: 60px !important;
+	max-height: 200px;
 	overflow-y: auto;
 }
 
@@ -3238,6 +3301,7 @@ body.theme-dark .memos-card.is-expanded .memos-disclosure {
 	align-items: center;
 	justify-content: space-between;
 	gap: 8px;
+	flex: 0 0 auto;
 	margin-bottom: 6px;
 	padding-bottom: 6px;
 	border-bottom: 1px solid color-mix(in srgb, var(--background-modifier-border) 75%, transparent);
@@ -4033,24 +4097,28 @@ body.is-mobile .memos-topbar-icon-button svg {
 		display: none;
 	}
 
-	/* Mobile single-row [ Search... ] + [ + Write ] compact header (2 rows total) */
+	/* Mobile single-row [ Search... ] + [ + Write ] compact header (2 rows total) when composer is collapsed */
 	body.is-mobile .memos-shell:not(.is-compact) .memos-main-header {
-		display: flex;
+		padding-bottom: 6px;
+		row-gap: 6px;
+	}
+
+	body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer.is-collapsed) {
+		flex-direction: row;
 		flex-wrap: wrap;
 		align-items: center;
 		row-gap: 8px;
 		column-gap: 6px;
-		padding-bottom: 6px;
 	}
 
-	body.is-mobile .memos-shell:not(.is-compact) .memos-topbar,
-	body.is-mobile .memos-shell:not(.is-compact) .memos-topbar-actions {
+	body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer.is-collapsed) .memos-topbar,
+	body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer.is-collapsed) .memos-topbar-actions {
 		display: contents;
 	}
 
-	body.is-mobile .memos-shell:not(.is-compact) .memos-sidebar-toggle,
-	body.is-mobile .memos-shell:not(.is-compact) .memos-title,
-	body.is-mobile .memos-shell:not(.is-compact) .memos-topbar-icon-button {
+	body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer.is-collapsed) .memos-sidebar-toggle,
+	body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer.is-collapsed) .memos-title,
+	body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer.is-collapsed) .memos-topbar-icon-button {
 		order: 1;
 	}
 
@@ -4078,8 +4146,11 @@ body.is-mobile .memos-topbar-icon-button svg {
 
 	body.is-mobile .memos-shell:not(.is-compact) .memos-source-switcher.is-mobile {
 		display: inline-flex;
-		order: 2;
 		margin-inline-start: auto;
+	}
+
+	body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer.is-collapsed) .memos-source-switcher.is-mobile {
+		order: 2;
 	}
 
 	body.is-mobile .memos-shell:not(.is-compact) .memos-source-switcher.is-mobile .memos-source-switcher-button {
@@ -4089,7 +4160,7 @@ body.is-mobile .memos-topbar-icon-button svg {
 		font-size: 12.5px;
 	}
 
-	body.is-mobile .memos-shell:not(.is-compact) .memos-main-header::after {
+	body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer.is-collapsed)::after {
 		content: "";
 		order: 2;
 		flex: 0 0 100%;
@@ -4098,13 +4169,16 @@ body.is-mobile .memos-topbar-icon-button svg {
 	}
 
 	body.is-mobile .memos-shell:not(.is-compact) .memos-search-wrap {
-		order: 3;
 		flex: 1 1 0;
 		min-width: 0;
 		max-width: none;
 		height: 40px;
 		min-height: 40px;
 		border-radius: 12px;
+	}
+
+	body.is-mobile .memos-shell:not(.is-compact) .memos-main-header:has(.memos-composer.is-collapsed) .memos-search-wrap {
+		order: 3;
 	}
 
 	body.is-mobile .memos-shell:not(.is-compact) .memos-composer {
@@ -4163,7 +4237,8 @@ body.is-mobile .memos-topbar-icon-button svg {
 
 	body.is-mobile .memos-shell:not(.is-compact) .memos-composer:not(.is-collapsed) {
 		order: 5;
-		flex: 1 0 100%;
+		flex: 0 1 auto;
+		min-height: 0;
 		width: 100%;
 		box-sizing: border-box;
 	}
@@ -4276,7 +4351,8 @@ body.is-mobile.is-tablet .memos-main > .memos-back-to-top {
 	bottom: calc(20px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
-body.is-mobile.is-tablet .memos-composer textarea.memos-composer-input {
+body.is-mobile.is-tablet .memos-composer textarea.memos-composer-input,
+body.is-mobile.is-tablet .memos-composer-preview {
 	min-height: 84px;
 	max-height: min(38vh, 280px);
 	max-height: min(38dvh, 280px);

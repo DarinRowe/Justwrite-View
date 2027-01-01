@@ -192,6 +192,9 @@ interface TranslationStrings {
 		wechatLoggedOut: string;
 		einkModeEnabled: string;
 		einkModeDisabled: string;
+		discardChanges: string;
+		discardUnsavedChangesConfirm: string;
+		clearDraftConfirm: string;
 	};
 	settings: {
 		displayName: string;
@@ -466,6 +469,9 @@ const en: TranslationStrings = {
 		wechatLoggedOut: "WeChat account logged out.",
 		einkModeEnabled: "E-ink mode enabled (this device only).",
 		einkModeDisabled: "E-ink mode disabled.",
+		discardChanges: "Discard changes",
+		discardUnsavedChangesConfirm: "Discard unsaved changes? This cannot be undone.",
+		clearDraftConfirm: "Clear this unsaved draft? This cannot be undone.",
 	},
 	settings: {
 		displayName: "Display name",
@@ -740,6 +746,9 @@ const zhCN: TranslationStrings = {
 		wechatLoggedOut: "已退出微信登录。",
 		einkModeEnabled: "已开启墨水屏模式（仅当前设备）。",
 		einkModeDisabled: "已关闭墨水屏模式。",
+		discardChanges: "放弃修改",
+		discardUnsavedChangesConfirm: "放弃未保存的修改？此操作不可撤销。",
+		clearDraftConfirm: "清空当前未保存的草稿？此操作不可撤销。",
 	},
 	settings: {
 		displayName: "显示名称",

@@ -96,6 +96,9 @@ export class MemosView extends ItemView {
 				saveDraft: (draft) => {
 					if (typeof saveComposerDraft === "function") saveComposerDraft(this.app, scope, draft);
 				},
+				confirmClearDraft: (onConfirm) => {
+					new ConfirmModal(this.app, t("notices.clearDraftConfirm"), onConfirm, t("view.clearDraft")).open();
+				},
 				afterSave: () => this.plugin.coordinator.refreshAfterMutation(this),
 				scheduleTimeout: (callback, delay) => this.scheduleTimeout(callback, delay),
 			});
@@ -119,6 +122,9 @@ export class MemosView extends ItemView {
 				loadDraft: () => (typeof loadInlineEditDraft === "function" ? loadInlineEditDraft(this.app, scope) : null),
 				saveDraft: (draft) => {
 					if (typeof saveInlineEditDraft === "function") saveInlineEditDraft(this.app, scope, draft);
+				},
+				confirmDiscard: (onConfirm) => {
+					new ConfirmModal(this.app, t("notices.discardUnsavedChangesConfirm"), onConfirm, t("notices.discardChanges")).open();
 				},
 				afterSave: () => this.plugin.coordinator.refreshAfterMutation(this),
 				scheduleTimeout: (callback, delay) => this.scheduleTimeout(callback, delay),
@@ -186,7 +192,7 @@ export class MemosView extends ItemView {
 				return false;
 			}
 			if (this.inlineEdit.isActive()) {
-				this.inlineEdit.cancel();
+				this.inlineEdit.requestCancel();
 				return false;
 			}
 		});
@@ -301,7 +307,7 @@ export class MemosView extends ItemView {
 				event.preventDefault();
 				event.stopPropagation();
 				event.stopImmediatePropagation();
-				this.inlineEdit.cancel();
+				this.inlineEdit.requestCancel();
 			}
 		}, { capture: true });
 		// Persist unsaved composer/inline drafts immediately when the app goes to background or loses focus.
@@ -313,14 +319,29 @@ export class MemosView extends ItemView {
 					this.flushAndPersistDrafts();
 				}
 			});
+			if (typeof ownerDoc.addEventListener === "function") {
+				const onFreeze = (): void => {
+					this.flushAndPersistDrafts();
+				};
+				ownerDoc.addEventListener("freeze", onFreeze);
+				this.register(() => ownerDoc.removeEventListener("freeze", onFreeze));
+			}
 		}
 		if (ownerWin) {
 			this.registerDomEvent(ownerWin, "pagehide", () => {
 				this.flushAndPersistDrafts();
 			});
+			this.registerDomEvent(ownerWin, "beforeunload", () => {
+				this.flushAndPersistDrafts();
+			});
 			this.registerDomEvent(ownerWin, "blur", () => {
 				this.flushAndPersistDrafts();
 			});
+		}
+		if (typeof this.app?.workspace?.on === "function") {
+			this.registerEvent(this.app.workspace.on("quit", () => {
+				this.flushAndPersistDrafts();
+			}));
 		}
 		// Obsidian normally calls setState immediately after onOpen. A fallback
 		// covers hosts opening an empty view without restoring any state.
@@ -514,6 +535,7 @@ export class MemosView extends ItemView {
 		const sidebarEl = layoutEl.createDiv({ cls: "memos-sidebar" });
 
 		const mainEl = layoutEl.createDiv({ cls: "memos-main" });
+		this.bindMobileKeyboardInset(mainEl, this.shellRenderOwner);
 		const mainHeaderEl = mainEl.createDiv({ cls: "memos-main-header" });
 		const { bodyEl, scrollButtonEl } = this.memoStream.mount(mainEl, (callback) => this.scheduleFrame(callback));
 		this.renderTopbar(mainHeaderEl, Platform.isMobile && !isCompact ? scrollButtonEl : undefined);
@@ -525,6 +547,60 @@ export class MemosView extends ItemView {
 		if (this.compactMode) this.memoStream.pinScrollToBottom();
 		// Newly mounted scrollers start at zero: the sticky header is already hidden.
 		// Measuring it here forces layout of the entire first Markdown batch.
+	}
+
+	/** Syncs `--memos-keyboard-inset` on mobile WebViews where the soft keyboard overlays the viewport. */
+	private bindMobileKeyboardInset(mainEl: HTMLElement, owner: Component): void {
+		if (!Platform?.isMobile) return;
+		if (typeof mainEl.getBoundingClientRect !== "function" || typeof mainEl.style?.setProperty !== "function") return;
+		const win = mainEl.ownerDocument?.defaultView ?? (typeof window !== "undefined" ? window : null);
+		const vv = win?.visualViewport;
+		if (!vv || typeof vv.addEventListener !== "function") return;
+
+		let lastInset = "";
+		const clearInset = (): void => {
+			if (!lastInset) return;
+			mainEl.style.removeProperty("--memos-keyboard-inset");
+			lastInset = "";
+		};
+		const sync = (): void => {
+			if (!mainEl.isConnected) return;
+			if (vv.scale !== undefined && Math.abs(vv.scale - 1) >= 0.05) {
+				clearInset();
+				return;
+			}
+			const rect = mainEl.getBoundingClientRect();
+			if (rect.height <= 0) {
+				clearInset();
+				return;
+			}
+			const visualBottom = (vv.offsetTop ?? 0) + vv.height;
+			const rawInset = Math.ceil(rect.bottom - visualBottom);
+			const clampedInset = rawInset > 20
+				? Math.min(rawInset, Math.max(0, Math.floor(rect.height - 140)))
+				: 0;
+			const nextInset = clampedInset > 0 ? `${clampedInset}px` : "";
+			if (nextInset === lastInset) return;
+			lastInset = nextInset;
+			if (nextInset) {
+				mainEl.style.setProperty("--memos-keyboard-inset", nextInset);
+			} else {
+				mainEl.style.removeProperty("--memos-keyboard-inset");
+			}
+		};
+
+		vv.addEventListener("resize", sync);
+		vv.addEventListener("scroll", sync);
+		mainEl.addEventListener("focusin", sync);
+		mainEl.addEventListener("focusout", sync);
+		owner.register(() => {
+			vv.removeEventListener("resize", sync);
+			vv.removeEventListener("scroll", sync);
+			mainEl.removeEventListener("focusin", sync);
+			mainEl.removeEventListener("focusout", sync);
+			clearInset();
+		});
+		sync();
 	}
 
 	private openSidebar(): void {
