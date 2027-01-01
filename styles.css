@@ -917,7 +917,7 @@ body.is-mobile .memos-composer-collapsed-row {
 	overflow: hidden;
 	max-height: 0;
 	opacity: 0;
-	transition: max-height 200ms ease, opacity 200ms ease;
+	transition: opacity 150ms ease;
 }
 
 body.is-mobile .memos-composer.is-collapsed .memos-composer-collapsed-row {
@@ -944,7 +944,7 @@ body.is-mobile .memos-composer-collapsed-bar {
 	overflow: hidden;
 	max-height: 0;
 	opacity: 0;
-	transition: max-height 200ms ease, opacity 200ms ease, background-color 100ms ease;
+	transition: opacity 150ms ease, background-color 100ms ease;
 }
 
 body.is-mobile .memos-composer-collapsed-bar:active {
@@ -1168,8 +1168,6 @@ body.is-mobile .modal.memos-fs-editor {
 	box-shadow:
 		0 4px 16px rgba(0, 0, 0, 0.12),
 		0 1px 4px rgba(0, 0, 0, 0.06);
-	backdrop-filter: blur(8px);
-	-webkit-backdrop-filter: blur(8px);
 }
 
 .memos-selection-toolbar.is-hidden {
@@ -1916,25 +1914,25 @@ body.is-mobile .memos-inline-editor-count {
 }
 
 /* Mobile focused editing workspace: hide header/sticky/back-to-top overlays and fill visible viewport above keyboard */
-body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-main-header,
-body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-sticky-day-head,
-body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-back-to-top,
-body.is-mobile.is-phone .memos-shell:has(.memos-composer:not(.is-collapsed)) .memos-sticky-day-head,
-body.is-mobile.is-phone .memos-shell:has(.memos-composer:not(.is-collapsed)) .memos-back-to-top {
+body.is-mobile .memos-shell.is-inline-editing .memos-main-header,
+body.is-mobile .memos-shell.is-inline-editing .memos-sticky-day-head,
+body.is-mobile .memos-shell.is-inline-editing .memos-back-to-top,
+body.is-mobile.is-phone .memos-shell.is-composer-expanded .memos-sticky-day-head,
+body.is-mobile.is-phone .memos-shell.is-composer-expanded .memos-back-to-top {
 	display: none !important;
 }
 
-body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-main-body {
+body.is-mobile .memos-shell.is-inline-editing .memos-main-body {
 	position: static !important;
 	overflow: hidden !important;
 	padding: 0 !important;
 }
 
-body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-stream {
+body.is-mobile .memos-shell.is-inline-editing .memos-stream {
 	position: static !important;
 }
 
-body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-card.is-editing {
+body.is-mobile .memos-shell.is-inline-editing .memos-card.is-editing {
 	position: absolute;
 	inset: 0;
 	z-index: 25;
@@ -1946,10 +1944,9 @@ body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-card.is-editing {
 	padding: 6px 8px calc(68px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
 	box-sizing: border-box;
 	background: var(--background-primary);
-	transition: padding-bottom 140ms ease 120ms;
 }
 
-body.is-mobile.is-android.is-phone .memos-shell:has(.memos-card.is-editing) .memos-card.is-editing:not(:focus-within) {
+body.is-mobile.is-android.is-phone .memos-shell.is-inline-editing .memos-card.is-editing:not(:focus-within) {
 	padding-bottom: calc(
 		var(--navbar-bottom-offset, calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 16px))
 		+ var(--navbar-height, 64px)
@@ -1957,35 +1954,34 @@ body.is-mobile.is-android.is-phone .memos-shell:has(.memos-card.is-editing) .mem
 	);
 }
 
-body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-card.is-editing:focus-within {
+body.is-mobile .memos-shell.is-inline-editing .memos-card.is-editing:focus-within {
 	padding-bottom: calc(8px + var(--memos-keyboard-inset, 0px));
-	transition-delay: 0ms;
 }
 
-body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-card.is-editing .memos-card-meta {
+body.is-mobile .memos-shell.is-inline-editing .memos-card.is-editing .memos-card-meta {
 	flex: 0 0 auto;
 	margin-bottom: 4px;
 }
 
-body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-card.is-editing .memos-card-actions {
+body.is-mobile .memos-shell.is-inline-editing .memos-card.is-editing .memos-card-actions {
 	display: none;
 }
 
-body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-inline-editor {
+body.is-mobile .memos-shell.is-inline-editing .memos-inline-editor {
 	flex: 1 1 auto;
 	min-height: 0;
 	gap: 6px;
 }
 
-body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-inline-editor-body {
+body.is-mobile .memos-shell.is-inline-editing .memos-inline-editor-body {
 	flex: 1 1 auto;
 	min-height: 0;
 	display: flex;
 	flex-direction: column;
 }
 
-body.is-mobile .memos-shell:has(.memos-card.is-editing) textarea.memos-inline-editor-input,
-body.is-mobile .memos-shell:has(.memos-card.is-editing) .memos-inline-editor-preview {
+body.is-mobile .memos-shell.is-inline-editing textarea.memos-inline-editor-input,
+body.is-mobile .memos-shell.is-inline-editing .memos-inline-editor-preview {
 	flex: 1 1 auto;
 	min-height: 0 !important;
 	height: 100% !important;
@@ -3094,10 +3090,25 @@ body.is-mobile.is-android.is-phone .memos-shell:not(.is-compact) .memos-main-hea
 	position: relative;
 }
 .memos-card-content.is-preview {
+	position: relative;
 	max-height: 320px;
 	overflow: hidden;
-	-webkit-mask-image: linear-gradient(to bottom, #000 78%, transparent 100%);
-	mask-image: linear-gradient(to bottom, #000 78%, transparent 100%);
+	contain: layout style paint;
+}
+.memos-card-content.is-preview::after {
+	content: "";
+	position: absolute;
+	inset-inline: 0;
+	bottom: 0;
+	height: 56px;
+	pointer-events: none;
+	background: linear-gradient(to bottom, transparent, var(--background-secondary));
+}
+.memos-shell.is-compact .memos-card-content.is-preview::after {
+	background: linear-gradient(to bottom, transparent, var(--background-primary));
+}
+body.justwrite-eink-mode .memos-card-content.is-preview::after {
+	display: none;
 }
 .memos-disclosure {
 	display: flex;
@@ -3440,12 +3451,12 @@ body.theme-dark .memos-card.is-expanded .memos-disclosure {
 }
 
 /* Journal-only mode: day header sits above the card (matching Memos); float hover-only actions on wide desktop, keep normal flow when actions stay visible on narrow/mobile */
-.memos-card.is-journal:not(.is-editing) .memos-card-meta:has(> .memos-card-meta-info:empty) {
+.memos-card.is-journal:not(.is-editing) .memos-card-meta.is-meta-empty {
 	margin-bottom: 2px;
 }
 
 @container memos-shell (min-width: 769px) {
-	body:not(.is-mobile) .memos-card.is-journal:not(.is-editing) .memos-card-meta:has(> .memos-card-meta-info:empty) {
+	body:not(.is-mobile) .memos-card.is-journal:not(.is-editing) .memos-card-meta.is-meta-empty {
 		position: absolute;
 		top: 8px;
 		right: 12px;
@@ -3453,7 +3464,7 @@ body.theme-dark .memos-card.is-expanded .memos-disclosure {
 		z-index: 1;
 	}
 
-	body:not(.is-mobile) .memos-card.is-journal:not(.is-editing) .memos-card-meta:has(> .memos-card-meta-info:empty) .memos-card-actions {
+	body:not(.is-mobile) .memos-card.is-journal:not(.is-editing) .memos-card-meta.is-meta-empty .memos-card-actions {
 		background: color-mix(in srgb, var(--background-secondary) 92%, transparent);
 		border-radius: 6px;
 		padding: 1px 2px;
@@ -3484,14 +3495,12 @@ body.theme-dark .memos-card.is-expanded .memos-disclosure {
 .memos-card-content pre {
 	overflow-x: auto;
 	max-width: 100%;
-	-webkit-overflow-scrolling: touch;
 }
 
 .memos-card-content table {
 	display: block;
 	overflow-x: auto;
 	max-width: 100%;
-	-webkit-overflow-scrolling: touch;
 }
 
 .memos-card-content img {
@@ -4600,7 +4609,7 @@ body.is-mobile button.justwrite-mobile-launcher:focus-visible {
 }
 
 body.is-mobile button.justwrite-mobile-launcher[hidden],
-body.is-mobile:has(input:focus, textarea:focus, [contenteditable="true"]:focus, .modal-container) button.justwrite-mobile-launcher {
+body.is-mobile button.justwrite-mobile-launcher.is-obscured {
 	display: none;
 }
 

@@ -4,6 +4,7 @@ import { ConfirmModal } from "./confirmModal";
 
 export interface FullscreenEditorModalOptions {
 	onDraftChange?: (value: string) => void;
+	onDraftFlush?: (value: string) => void;
 	onCancel?: () => void;
 }
 
@@ -51,27 +52,32 @@ export class MemosFullscreenEditorModal extends Modal {
 				this.options.onDraftChange?.(textareaEl.value);
 			}
 		};
+		const flushDraft = (): void => {
+			if (!this.submitted && !this.cancelled) {
+				(this.options.onDraftFlush ?? this.options.onDraftChange)?.(textareaEl.value);
+			}
+		};
 		const onVisibilityChange = (): void => {
 			const doc = textareaEl.ownerDocument ?? document;
-			if (doc.visibilityState === "hidden") emitDraft();
+			if (doc.visibilityState === "hidden") flushDraft();
 		};
 		const ownerDoc = textareaEl.ownerDocument ?? (typeof document !== "undefined" ? document : null);
 		const ownerWin = ownerDoc?.defaultView ?? (typeof window !== "undefined" ? window : null);
 		textareaEl.addEventListener("input", emitDraft);
 		textareaEl.addEventListener("compositionend", emitDraft);
 		textareaEl.addEventListener("change", emitDraft);
-		textareaEl.addEventListener("blur", emitDraft);
+		textareaEl.addEventListener("blur", flushDraft);
 		ownerDoc?.addEventListener("visibilitychange", onVisibilityChange);
-		ownerDoc?.addEventListener("freeze", emitDraft);
-		ownerWin?.addEventListener("pagehide", emitDraft);
-		ownerWin?.addEventListener("beforeunload", emitDraft);
-		ownerWin?.addEventListener("blur", emitDraft);
+		ownerDoc?.addEventListener("freeze", flushDraft);
+		ownerWin?.addEventListener("pagehide", flushDraft);
+		ownerWin?.addEventListener("beforeunload", flushDraft);
+		ownerWin?.addEventListener("blur", flushDraft);
 		this.cleanupListeners = () => {
 			ownerDoc?.removeEventListener("visibilitychange", onVisibilityChange);
-			ownerDoc?.removeEventListener("freeze", emitDraft);
-			ownerWin?.removeEventListener("pagehide", emitDraft);
-			ownerWin?.removeEventListener("beforeunload", emitDraft);
-			ownerWin?.removeEventListener("blur", emitDraft);
+			ownerDoc?.removeEventListener("freeze", flushDraft);
+			ownerWin?.removeEventListener("pagehide", flushDraft);
+			ownerWin?.removeEventListener("beforeunload", flushDraft);
+			ownerWin?.removeEventListener("blur", flushDraft);
 		};
 
 		const discardAndClose = (): void => {

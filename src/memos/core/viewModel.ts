@@ -110,8 +110,12 @@ export function computeViewFilterCounts(memos: MemoEntry[], now = new Date()): V
 	return counts;
 }
 
-/** Match common short ASCII queries without copying each mixed-language memo to lowercase. */
+/** Match common short ASCII and caseless (e.g. CJK) queries without copying each memo to lowercase. */
 function keywordMatcher(query: string): (value: string) => boolean {
+	// Pure caseless scripts (CJK, digits, punctuation) are invariant under case-folding: match directly with 0 allocations.
+	if (query.toUpperCase() === query) {
+		return value => value.includes(query);
+	}
 	if (query.length > 128 || /[\u0080-\uffff]/.test(query)) {
 		return value => value.toLowerCase().includes(query);
 	}
@@ -124,9 +128,10 @@ function keywordMatcher(query: string): (value: string) => boolean {
 }
 
 export function filterMemos(
- memos: MemoEntry[], searchTerm: string, activeTag: string | null,
- activeDayKey: string | null, sortOrder: MemosSortOrder,
- statusFilter: MemosStatusFilter, viewFilter: MemosViewFilter = "none",
+	memos: MemoEntry[], searchTerm: string, activeTag: string | null,
+	activeDayKey: string | null, sortOrder: MemosSortOrder,
+	statusFilter: MemosStatusFilter, viewFilter: MemosViewFilter = "none",
+	alreadySorted = false,
 ): MemoEntry[] {
 	const normalizedSearch = searchTerm.trim().toLowerCase();
 	const matchesKeyword = normalizedSearch ? keywordMatcher(normalizedSearch) : null;
@@ -135,7 +140,7 @@ export function filterMemos(
 	const weekStart = viewFilter === "week" ? startOfWeek(new Date()) : null;
 	const firstDay = weekStart ? formatLocalDayKey(weekStart) : "";
 	const lastDay = weekStart ? formatLocalDayKey(addDays(weekStart, 6)) : "";
-	return memos.filter(memo => {
+	const filtered = memos.filter(memo => {
 		if (!matchesStatusFilter(memo, statusFilter) || (activeDayKey && memo.dayKey !== activeDayKey)) return false;
 		if (activeTag && !memo.tags.some(tag => tag === activeTag || tag.startsWith(tagPrefix))) return false;
 		if (today && memo.dayKey !== today) return false;
@@ -143,7 +148,8 @@ export function filterMemos(
 		if (!matchesViewFilter(memo, viewFilter)) return false;
 		return !matchesKeyword || matchesKeyword(memo.content) || matchesKeyword(memo.sourceBasename)
 			|| memo.tags.some(matchesKeyword);
-	}).sort((left, right) => compareMemos(left, right, sortOrder));
+	});
+	return alreadySorted ? filtered : filtered.sort((left, right) => compareMemos(left, right, sortOrder));
 }
 
 function matchesStatusFilter(memo: MemoEntry, statusFilter: MemosStatusFilter): boolean {
@@ -226,7 +232,7 @@ function attachmentMask(memo: MemoEntry): number {
 	return mask;
 }
 
-function compareMemos(left: MemoEntry, right: MemoEntry, sortOrder: MemosSortOrder): number {
+export function compareMemos(left: MemoEntry, right: MemoEntry, sortOrder: MemosSortOrder): number {
 	const pinnedCompare = Number(Boolean(right.pinnedAt)) - Number(Boolean(left.pinnedAt));
 	if (pinnedCompare !== 0) {
 		return pinnedCompare;
@@ -266,7 +272,7 @@ export function buildMemoHeatmap(memos: MemoEntry[]) {
 		let previews = dayPreviews.get(memo.dayKey);
 		if (!previews) dayPreviews.set(memo.dayKey, previews = []);
 		const rawText = memo.content.trim();
-		const previewContent = memo.kind === "journal" && rawText.length > 280
+		const previewContent = rawText.length > 280
 			? `${rawText.slice(0, 280).trimEnd()}…`
 			: rawText;
 		previews.push({
@@ -278,38 +284,40 @@ export function buildMemoHeatmap(memos: MemoEntry[]) {
 	const heatmap: HeatmapWeek[] = [];
 	const heatmapMonths: HeatmapMonthLabel[] = [];
 	const seenMonths = new Set<string>();
+	const todayKey = formatLocalDayKey(today);
+	const cursor = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
 
 	for (let weekIndex = 0; weekIndex < weekCount; weekIndex += 1) {
-		const weekStart = addDays(startDate, weekIndex * 7);
+		const weekKey = formatLocalDayKey(cursor);
 		const cells: HeatmapCell[] = [];
 
 		for (let dayIndex = 0; dayIndex < 7; dayIndex += 1) {
-			const currentDate = addDays(weekStart, dayIndex);
-			const dayKey = formatLocalDayKey(currentDate);
+			const dayKey = formatLocalDayKey(cursor);
 			const count = dayCounts.get(dayKey) ?? 0;
 
 			cells.push({
 				dayKey,
 				count,
 				level: count > 0 ? Math.max(1, Math.ceil((count / heatmapMax) * 4)) : 0,
-				isToday: currentDate.getTime() === today.getTime(),
+				isToday: dayKey === todayKey,
 				previews: dayPreviews.get(dayKey) ?? [],
 			});
 
-			if (currentDate.getDate() === 1 || (weekIndex === 0 && dayIndex === 0)) {
-				const monthKey = `${currentDate.getFullYear()}-${currentDate.getMonth()}`;
+			if (cursor.getDate() === 1 || (weekIndex === 0 && dayIndex === 0)) {
+				const monthKey = `${cursor.getFullYear()}-${cursor.getMonth()}`;
 				if (!seenMonths.has(monthKey)) {
 					seenMonths.add(monthKey);
 					heatmapMonths.push({
-						label: formatMonthLabel(currentDate),
+						label: formatMonthLabel(cursor),
 						column: weekIndex + 1,
 					});
 				}
 			}
+			cursor.setDate(cursor.getDate() + 1);
 		}
 
 		heatmap.push({
-			key: formatLocalDayKey(weekStart),
+			key: weekKey,
 			cells,
 		});
 	}

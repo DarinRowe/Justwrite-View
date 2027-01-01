@@ -68,6 +68,7 @@ export class MemoComposer {
 				this.syncDraftUI();
 			},
 			canPersist: (effectiveValue) => Boolean(effectiveValue.trim()),
+			getPersistKey: (effectiveValue) => `${this.journalDay ?? ""}\u0000${effectiveValue}`,
 			saveDraft: host.saveDraft
 				? (effectiveValue) => host.saveDraft?.(effectiveValue === null ? null : { value: effectiveValue, journalDay: this.journalDay })
 				: undefined,
@@ -278,9 +279,9 @@ export class MemoComposer {
 			expandAndFocusComposer();
 		});
 		textareaEl.addEventListener("focus", () => {
-			this.isExpanded = true;
-			this.setCollapsed(false);
-			this.session.autosize();
+			if (!this.isExpanded || composerEl.hasClass("is-collapsed")) {
+				this.setCollapsed(false);
+			}
 		});
 		composerEl.addEventListener("focusout", (event) => {
 			this.flushAndPersist();
@@ -307,7 +308,9 @@ export class MemoComposer {
 			}, 120);
 		});
 
-		void mounted.renderPreviewState();
+		if (this.isExpanded || this.isPreview) {
+			void mounted.renderPreviewState();
+		}
 
 		const footerActionsEl = footerEl.createDiv({ cls: "memos-composer-footer-actions" });
 		const clearDraftButton = footerActionsEl.createEl("button", {
@@ -396,8 +399,16 @@ export class MemoComposer {
 	}
 
 	setCollapsed(collapsed: boolean): void {
-		this.isExpanded = !collapsed;
 		const composerEl = this.resolveLiveComposer();
+		const currentlyCollapsed = composerEl
+			? (typeof composerEl.hasClass === "function"
+				? composerEl.hasClass("is-collapsed")
+				: Boolean(composerEl.classList?.contains("is-collapsed")))
+			: !this.isExpanded;
+		if (this.isExpanded === !collapsed && currentlyCollapsed === collapsed) {
+			return;
+		}
+		this.isExpanded = !collapsed;
 		if (composerEl) {
 			composerEl.toggleClass("is-collapsed", collapsed);
 			composerEl.querySelector(".memos-composer-collapsed-bar")?.setAttribute("aria-expanded", String(!collapsed));
@@ -475,11 +486,7 @@ export class MemoComposer {
 			const collapsedTextEl = root.querySelector<HTMLElement>(".memos-composer-collapsed-text");
 			if (collapsedTextEl) {
 				if (hasDraft) {
-					const trimmed = this.value.trim();
-					const snippet = trimmed
-						.split("\n")
-						.map((line) => line.replace(/^>\s*(?:\[![^\]]+\]\s*)?/, "").trim())
-						.find((line) => Boolean(line) && !/^<!--.*-->$/.test(line)) ?? trimmed.slice(0, 40);
+					const snippet = extractDraftSnippet(this.value);
 					collapsedTextEl.textContent = t("view.draftPrefix", snippet);
 				} else {
 					const placeholder = collapsedBarEl?.dataset.placeholder ?? t("view.composerPlaceholder");
@@ -607,17 +614,41 @@ export class MemoComposer {
 	}
 
 	private resolveLiveComposer(): HTMLElement | null {
-		return this.host.getRootContainer()?.querySelector<HTMLElement>(".memos-composer")
-			?? (this.rootEl?.isConnected ? this.rootEl : null);
+		return (this.rootEl?.isConnected ? this.rootEl : null)
+			?? this.host.getRootContainer()?.querySelector<HTMLElement>(".memos-composer")
+			?? null;
 	}
 
 	private resolveLiveTextarea(): HTMLTextAreaElement | null {
-		return this.host.getRootContainer()?.querySelector<HTMLTextAreaElement>(".memos-composer-input")
-			?? (this.session.mounted?.textareaEl.isConnected ? this.session.mounted.textareaEl : null);
+		return (this.session.mounted?.textareaEl.isConnected ? this.session.mounted.textareaEl : null)
+			?? this.host.getRootContainer()?.querySelector<HTMLTextAreaElement>(".memos-composer-input")
+			?? null;
 	}
 
 	private resolveLivePreview(): HTMLElement | null {
-		return this.host.getRootContainer()?.querySelector<HTMLElement>(".memos-composer-preview")
-			?? (this.session.mounted?.previewEl.isConnected ? this.session.mounted.previewEl : null);
+		return (this.session.mounted?.previewEl.isConnected ? this.session.mounted.previewEl : null)
+			?? this.host.getRootContainer()?.querySelector<HTMLElement>(".memos-composer-preview")
+			?? null;
 	}
+}
+
+function extractDraftSnippet(value: string): string {
+	const len = value.length;
+	let pos = 0;
+	let firstNonEmpty = "";
+	while (pos < len) {
+		const nl = value.indexOf("\n", pos);
+		const end = nl < 0 ? len : nl;
+		const rawLine = value.slice(pos, end).trim();
+		if (rawLine) {
+			if (!firstNonEmpty) firstNonEmpty = rawLine;
+			const cleaned = rawLine.replace(/^>\s*(?:\[![^\]]+\]\s*)?/, "").trim();
+			if (cleaned && !(cleaned.startsWith("<!--") && cleaned.endsWith("-->"))) {
+				return cleaned;
+			}
+		}
+		if (nl < 0) break;
+		pos = nl + 1;
+	}
+	return firstNonEmpty.slice(0, 40);
 }

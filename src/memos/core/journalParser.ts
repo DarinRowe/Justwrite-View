@@ -23,10 +23,14 @@ export function isJournalEntry(entry: Pick<MemoEntry, "kind">): boolean {
 
 const normalizeFolder = normalizeFolderPath;
 
+const DAYS_IN_MONTH = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
+
 function isValidCalendarDate(year: number, month: number, day: number): boolean {
-	if (month < 1 || month > 12 || day < 1 || day > 31) return false;
-	const check = new Date(year, month - 1, day);
-	return check.getFullYear() === year && check.getMonth() === month - 1 && check.getDate() === day;
+	if (month < 1 || month > 12 || day < 1) return false;
+	const maxDay = month === 2 && ((year % 4 === 0 && year % 100 !== 0) || year % 400 === 0)
+		? 29
+		: DAYS_IN_MONTH[month]!;
+	return day <= maxDay;
 }
 
 function compileDateFormatPattern(format: string): { pattern: RegExp | null; hasSlash: boolean } {
@@ -160,6 +164,7 @@ function findExcludedHeadingRanges(
 	const rawHeading = excludedHeading?.trim();
 	if (!rawHeading || !body) return [];
 	const key = rawHeading.startsWith("#") ? rawHeading : `## ${rawHeading}`;
+	if (!body.includes(key)) return [];
 	const removals: Array<{ start: number; end: number; level: number }> = [];
 	let active: { start: number; level: number } | null = null;
 

@@ -64,6 +64,8 @@ function escapeRegExp(value: string): string {
 	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+const EXCLUDED_HIGHLIGHT_TAGS = new Set(["MARK", "CODE", "PRE", "TEXTAREA", "INPUT"]);
+
 /** Highlight search matches across text nodes while skipping code/input/existing marks. */
 export function highlightSearchMatches(rootEl: HTMLElement, rawKeyword: string): void {
 	const keyword = rawKeyword.trim();
@@ -75,7 +77,11 @@ export function highlightSearchMatches(rootEl: HTMLElement, rawKeyword: string):
 	const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
 		acceptNode: (node) => {
 			if (node.nodeType === 1) {
-				return (node as Element).matches(excluded) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+				const tagName = (node as Element).tagName;
+				const isExcluded = tagName
+					? EXCLUDED_HIGHLIGHT_TAGS.has(tagName.toUpperCase())
+					: (node as Element).matches(excluded);
+				return isExcluded ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
 			}
 			if (!node.textContent?.trim()) return NodeFilter.FILTER_REJECT;
 			pattern.lastIndex = 0;
@@ -92,8 +98,6 @@ export function highlightSearchMatches(rootEl: HTMLElement, rawKeyword: string):
 	for (const textNode of textNodes) {
 		const text = textNode.textContent;
 		if (!text) continue;
-		pattern.lastIndex = 0;
-		if (!pattern.test(text)) continue;
 
 		pattern.lastIndex = 0;
 		const fragment = document.createDocumentFragment();
@@ -109,25 +113,39 @@ export function highlightSearchMatches(rootEl: HTMLElement, rawKeyword: string):
 			fragment.append(markEl);
 			lastIndex = startIndex + matchText.length;
 		}
+		if (lastIndex === 0) continue;
 		if (lastIndex < text.length) fragment.append(text.slice(lastIndex));
 		textNode.replaceWith(fragment);
 	}
 }
 
 // Observe natural content height even while its parent is clipped.
-const streamObservers = new WeakMap<Component, { observer: ResizeObserver; updates: WeakMap<Element, { measure: () => boolean; update: (long: boolean) => void }> }>();
+const streamObservers = new WeakMap<
+	Component,
+	{ observer: ResizeObserver; updates: WeakMap<Element, { measure: (entry?: ResizeObserverEntry) => boolean; update: (long: boolean) => void }> }
+>();
 
-function observeContent(stream: Component, owner: Component, body: HTMLElement, measure: () => boolean, update: (long: boolean) => void): void {
+function observeContent(
+	stream: Component,
+	owner: Component,
+	body: HTMLElement,
+	measure: (entry?: ResizeObserverEntry) => boolean,
+	update: (long: boolean) => void,
+): void {
 	let shared = streamObservers.get(stream);
 	if (!shared) {
-		const updates = new WeakMap<Element, { measure: () => boolean; update: (long: boolean) => void }>();
+		const updates = new WeakMap<Element, { measure: (entry?: ResizeObserverEntry) => boolean; update: (long: boolean) => void }>();
 		const observer = new ResizeObserver((entries) => {
-			// Read all geometry before writing classes or labels.
-			const pending = entries.flatMap((entry) => {
+			// Read all geometry from ResizeObserverEntry (zero forced scrollHeight reflow) before writing DOM classes.
+			const pending: Array<{ target: { update: (long: boolean) => void }; long: boolean }> = [];
+			for (let i = 0; i < entries.length; i++) {
+				const entry = entries[i]!;
 				const target = updates.get(entry.target);
-				return target ? [{ target, long: target.measure() }] : [];
-			});
-			for (const { target, long } of pending) target.update(long);
+				if (target) pending.push({ target, long: target.measure(entry) });
+			}
+			for (let i = 0; i < pending.length; i++) {
+				pending[i]!.target.update(pending[i]!.long);
+			}
 		});
 		shared = { observer, updates };
 		streamObservers.set(stream, shared);
@@ -439,7 +457,9 @@ export class MemoStream {
 			else high = mid;
 		}
 		const activeHead = this.dayHeads[low - 1] ?? null;
-		const label = activeHead?.textContent ?? "";
+		const label = activeHead === this.activeDayHeadEl
+			? (this.stickyDayLabelEl?.textContent ?? activeHead?.textContent ?? "")
+			: (activeHead?.textContent ?? "");
 		return { activeHead, label, visible: Boolean(label) && scrollTop > 4 };
 	}
 
@@ -564,7 +584,13 @@ export class MemoStream {
 		};
 		let previousLong: boolean | undefined;
 		let previousExpanded: boolean | undefined;
-		const measure = () => content.scrollHeight > PREVIEW_HEIGHT + 2;
+		const measure = (entry?: ResizeObserverEntry): boolean => {
+			const observedHeight = entry?.borderBoxSize?.[0]?.blockSize ?? entry?.contentRect?.height;
+			const height = typeof observedHeight === "number" && observedHeight > 0
+				? observedHeight
+				: content.scrollHeight;
+			return height > PREVIEW_HEIGHT + 2;
+		};
 		const update = (long = measure()): void => {
 			if (!content.isConnected) return;
 			const expanded = isExpanded();
@@ -604,7 +630,11 @@ export class MemoStream {
 						scroller.scrollTop = prevScrollTop;
 					}
 				}
-				this.syncScrollIndicators();
+				if (this.lastCallbacks) {
+					this.lastCallbacks.scheduleFrame(() => this.syncScrollIndicators());
+				} else {
+					this.syncScrollIndicators();
+				}
 			}
 		};
 		owner.registerDomEvent(button, "click", (event: MouseEvent) => {

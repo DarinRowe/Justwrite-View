@@ -46,7 +46,7 @@ export function parseDailyNoteToMemos(
 	readHeading?: string,
 	explicitDayKey?: string | null,
 ): MemoEntry[] {
-	const { body } = splitFrontmatter(content);
+	const { body, lineOffset: bodyLineOffset } = splitFrontmatterWithOffset(content);
 	const normalizedBody = normalizeMemoBody(body);
 	if (!normalizedBody) return [];
 	const heading = readHeading?.trim();
@@ -55,7 +55,6 @@ export function parseDailyNoteToMemos(
 	if (sourceSection && !section) return [];
 	const fileDayTimestamp = getFileDayTimestamp(file, explicitDayKey);
 	const dayKey = formatDayKey(fileDayTimestamp);
-	const bodyLineOffset = getBodyLineOffset(content);
 	const memos: MemoEntry[] = [];
 	for (const [sourceIndex, range] of getNormalizedMemoBlockRanges(section ? normalizedBody.slice(0, section.end) : normalizedBody).entries()) {
 		if (section && range.start < section.headingEnd) continue;
@@ -79,8 +78,8 @@ export function yearlyHeadingDay(heading: string): string | undefined {
 }
 
 export function parseYearlyNoteToMemos(file: TFile, content: string, timestampFormat: string): MemoEntry[] {
-	const body = normalizeMemoBody(splitFrontmatter(content).body);
-	const lineOffset = getBodyLineOffset(content);
+	const { body: rawBody, lineOffset } = splitFrontmatterWithOffset(content);
+	const body = normalizeMemoBody(rawBody);
 	const entries: MemoEntry[] = [];
 	let day: { key: string; stamp: number; heading: string; start: number; firstLine: number } | undefined;
 	const finish = (end: number) => {
@@ -173,6 +172,40 @@ export function splitFrontmatter(content: string): { frontmatter: string; body: 
 	};
 }
 
+function splitFrontmatterWithOffset(content: string): { body: string; lineOffset: number } {
+	const end = findFrontmatterEnd(content);
+	let pos = end >= 0 ? end : (content.charCodeAt(0) === 0xfeff ? 1 : 0);
+	while (pos < content.length) {
+		const code = content.charCodeAt(pos);
+		if (code === 32 || code === 9 || code === 13 || code === 10 || code === 0xfeff) {
+			pos++;
+		} else {
+			break;
+		}
+	}
+	let lineOffset = 0;
+	for (let i = 0; i < pos; i++) {
+		if (content.charCodeAt(i) === 10) lineOffset++;
+	}
+	if (end < 0) {
+		return { body: content, lineOffset };
+	}
+	return {
+		body: content.slice(end).replace(/^(?:[ \t]*\r?\n)+/, ""),
+		lineOffset,
+	};
+}
+
+const FENCE_LINE_RE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)\r?$/;
+
+function mayBeFenceLine(line: string): boolean {
+	if (line.length < 3) return false;
+	let i = 0;
+	while (i < 3 && i < line.length && line.charCodeAt(i) === 32) i++;
+	const ch = line.charCodeAt(i);
+	return ch === 96 || ch === 126; // '`' or '~'
+}
+
 /** Track root fences separately from code nested in a list item. */
 function* scanNoteLines(body: string): Generator<{ line: string; offset: number; after: number; root: boolean; literal: boolean }> {
 	let offset = 0;
@@ -182,9 +215,11 @@ function* scanNoteLines(body: string): Generator<{ line: string; offset: number;
 		const newline = body.indexOf("\n", offset);
 		const end = newline < 0 ? body.length : newline;
 		const line = body.slice(offset, newline >= 0 && body.charCodeAt(end - 1) === 13 ? end - 1 : end);
-		const continuation = inList && (!line.trim() || /^\s/.test(line));
+		const firstCode = line.length > 0 ? line.charCodeAt(0) : 0;
+		const startsWithWhitespace = firstCode === 32 || firstCode === 9 || (firstCode > 127 && /^\s/.test(line));
+		const continuation = inList && (startsWithWhitespace || line.length === 0 || !line.trim());
 		if (!continuation) inList = false;
-		const marker = !continuation ? line.match(/^ {0,3}(`{3,}|~{3,})([^\r\n]*)\r?$/) : null;
+		const marker = !continuation && mayBeFenceLine(line) ? FENCE_LINE_RE.exec(line) : null;
 		let literal = !!fence;
 		if (fence) {
 			if (marker && marker[1]![0] === fence.char && marker[1]!.length >= fence.length && !marker[2]!.trim()) fence = null;
@@ -380,6 +415,7 @@ function stripMemoStatusMarkers(content: string): { content: string } & MemoStat
 		pinnedAt: null,
 	};
 	// The caller already trimmed outer blank lines. Most entries have no status metadata.
+	if (!content.includes("::")) return { content, ...status };
 	if (!STATUS_MARKER_PATTERN.test(content)) return { content, ...status };
 	STATUS_MARKER_PATTERN.lastIndex = 0;
 	let fence: string | null = null;
@@ -580,6 +616,7 @@ type Section = { headingEnd: number; end: number };
 
 export function findHeadingSection(body: string, heading: string): Section | null {
 	const key = heading.startsWith("#") ? heading : "## " + heading;
+	if (!body.includes(key)) return null;
 	let section: Section | null = null;
 	let level = 0;
 	for (const h of documentHeadings(body, new Set([key]))) {

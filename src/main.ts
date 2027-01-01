@@ -72,8 +72,7 @@ export default class MemosViewPlugin extends Plugin {
 
 	async onload(): Promise<void> {
 		const startingUp = !this.app.workspace.layoutReady;
-		await this.loadSettings();
-		await this.entryStore.loadDailyNotesConfig();
+		await Promise.all([this.loadSettings(), this.entryStore.loadDailyNotesConfig()]);
 		if (this.unloading) return;
 
 		this.registerView(VIEW_TYPE_MEMOS, (leaf) => new MemosView(leaf, this));

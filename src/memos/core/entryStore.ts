@@ -40,26 +40,65 @@ import {
 
 export type MutationStatus = "ok" | "empty" | "not_found" | "conflict";
 
+const wallClockFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function getWallClockFormatter(timeZone: string): Intl.DateTimeFormat {
+	let formatter = wallClockFormatters.get(timeZone);
+	if (!formatter) {
+		formatter = new Intl.DateTimeFormat("en-GB", {
+			timeZone, calendar: "gregory", numberingSystem: "latn", hourCycle: "h23",
+			year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+		});
+		if (wallClockFormatters.size >= 8) wallClockFormatters.clear();
+		wallClockFormatters.set(timeZone, formatter);
+	}
+	return formatter;
+}
+
 /** Convert an instant to wall-clock fields for file names and visible timestamps. */
 export function captureDate(instant: Date, timezone = ""): Date {
-	const fallbackZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-	const targetZone = timezone || fallbackZone;
+	if (!timezone) {
+		return new Date(Date.UTC(
+			instant.getFullYear(),
+			instant.getMonth(),
+			instant.getDate(),
+			instant.getHours(),
+			instant.getMinutes(),
+			instant.getSeconds(),
+		));
+	}
 	let formatter: Intl.DateTimeFormat;
 	try {
-		formatter = new Intl.DateTimeFormat("en-GB", {
-			timeZone: targetZone, calendar: "gregory", numberingSystem: "latn", hourCycle: "h23",
-			year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
-		});
+		formatter = getWallClockFormatter(timezone);
 	} catch {
-		formatter = new Intl.DateTimeFormat("en-GB", {
-			timeZone: fallbackZone, calendar: "gregory", numberingSystem: "latn", hourCycle: "h23",
-			year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
-		});
+		return new Date(Date.UTC(
+			instant.getFullYear(),
+			instant.getMonth(),
+			instant.getDate(),
+			instant.getHours(),
+			instant.getMinutes(),
+			instant.getSeconds(),
+		));
 	}
 	const parts = formatter.formatToParts(instant);
-	const wall = Object.fromEntries(parts.map(part => [part.type, part.value]));
-	return new Date(Date.UTC(Number(wall.year), Number(wall.month) - 1, Number(wall.day),
-		Number(wall.hour), Number(wall.minute), Number(wall.second)));
+	let year = 0;
+	let month = 1;
+	let day = 1;
+	let hour = 0;
+	let minute = 0;
+	let second = 0;
+	for (let i = 0; i < parts.length; i++) {
+		const part = parts[i]!;
+		switch (part.type) {
+			case "year": year = Number(part.value); break;
+			case "month": month = Number(part.value); break;
+			case "day": day = Number(part.value); break;
+			case "hour": hour = Number(part.value); break;
+			case "minute": minute = Number(part.value); break;
+			case "second": second = Number(part.value); break;
+		}
+	}
+	return new Date(Date.UTC(year, month - 1, day, hour, minute, second));
 }
 
 export interface DeletableAttachment {
@@ -539,21 +578,19 @@ export class EntryStore {
 		const cacheKey = `${timestampFormat}\u0000${heading}\u0000${dateFormat}`;
 		const results = await runBoundedWorkers<TFile, MemoEntry[]>(
 			files,
-			(file) => {
-				const explicitDayKey = isYearlyFile(file)
-					? null
-					: extractJournalDayKeyFromPath(file.path, folder, dateFormat);
-				const value = this.memoCache.read(
-					readText,
-					file,
-					cacheKey,
-					(content) => (isYearlyFile(file)
-						? parseYearlyNoteToMemos(file, content, timestampFormat)
-						: parseDailyNoteToMemos(file, content, timestampFormat, heading, explicitDayKey)),
-					(memos) => 128 + memos.reduce((sum, memo) => sum + memo.content.length * 2 + 256, 0),
-				);
-				return value;
-			},
+			(file) => this.memoCache.read(
+				readText,
+				file,
+				cacheKey,
+				(content) => {
+					if (isYearlyFile(file)) {
+						return parseYearlyNoteToMemos(file, content, timestampFormat);
+					}
+					const explicitDayKey = extractJournalDayKeyFromPath(file.path, folder, dateFormat);
+					return parseDailyNoteToMemos(file, content, timestampFormat, heading, explicitDayKey);
+				},
+				(memos) => 128 + memos.reduce((sum, memo) => sum + memo.content.length * 2 + 256, 0),
+			),
 			[],
 			this.memoCache.cancellationCheck(stale),
 			4,
@@ -694,15 +731,18 @@ export class EntryStore {
 			};
 		} else {
 			const useTemplate = !settings.memoFolder?.trim();
-			if (useTemplate) await this.loadDailyNotesConfig();
+			if (useTemplate && this.dailyNotesConfig === null) await this.loadDailyNotesConfig();
 			const folder = this.getMemoFolder();
 			const fileName = formatDateByPattern(now, this.getMemoDateFormat());
 			filePath = normalizePath(folder ? `${folder}/${fileName}.md` : `${fileName}.md`);
 			section = { mode: "daily", heading: (settings.memoStoreHeading ?? "").trim() };
 			if (useTemplate) {
-				const templatePath = this.dailyNotesConfig?.template;
 				const noteTitle = fileName.slice(fileName.lastIndexOf("/") + 1);
-				template = async () => renderDailyNoteTemplate(await readDailyNoteTemplate(this.app, templatePath), now, noteTitle, true);
+				template = async () => {
+					await this.loadDailyNotesConfig();
+					const templatePath = this.dailyNotesConfig?.template;
+					return renderDailyNoteTemplate(await readDailyNoteTemplate(this.app, templatePath), now, noteTitle, true);
+				};
 			}
 		}
 
@@ -854,12 +894,13 @@ export class EntryStore {
 		}
 		const timestampFormat = this.getSettings().timestampFormat;
 
-		// Pre-validate every file before mutating so a multi-file batch does not leave partial deletions.
+		// Pre-validate every file before mutating only for multi-file batches so single-file deletes avoid a double read.
 		const targetFiles: Array<{ sourcePath: string; file: TFile; groupMemos: MemoEntry[] }> = [];
+		const needsPreValidation = memoGroups.size > 1 && typeof this.app.vault.cachedRead === "function";
 		for (const [sourcePath, groupMemos] of memoGroups.entries()) {
 			const file = this.app.vault.getAbstractFileByPath(sourcePath);
 			if (!(file instanceof TFile)) continue;
-			if (typeof this.app.vault.cachedRead === "function") {
+			if (needsPreValidation) {
 				const preview = await this.app.vault.cachedRead(file);
 				if (removeMarkedMemoContent(preview, groupMemos, timestampFormat) === null) {
 					return "conflict";
@@ -967,10 +1008,32 @@ export class EntryStore {
 		}
 		if (!byPath.size) return [];
 
+		const candidateNames = new Set<string>();
+		for (const { file } of byPath.values()) {
+			const lowerPath = file.path.toLowerCase();
+			candidateNames.add(lowerPath);
+			const slash = lowerPath.lastIndexOf("/");
+			if (slash >= 0) candidateNames.add(lowerPath.slice(slash + 1));
+			if (file.name) candidateNames.add(file.name.toLowerCase());
+			if (file.basename) candidateNames.add(file.basename.toLowerCase());
+		}
+
 		let unreferenced = byPath.size;
 		for (const memo of remainingMemos) {
 			if (unreferenced === 0) break;
+			if (!memo.content.includes("![")) continue;
 			for (const target of collectAttachmentEmbedTargets(memo.content)) {
+				const rawTarget = target.split("#")[0]?.trim() ?? "";
+				let decoded = rawTarget;
+				try {
+					decoded = decodeURIComponent(rawTarget);
+				} catch {
+					// Keep raw target if malformed.
+				}
+				const lower = decoded.toLowerCase();
+				const slash = lower.lastIndexOf("/");
+				const tail = slash >= 0 ? lower.slice(slash + 1) : lower;
+				if (!candidateNames.has(lower) && !candidateNames.has(tail)) continue;
 				const file = resolveFile(target, memo.sourcePath);
 				if (!file) continue;
 				const candidate = byPath.get(file.path);

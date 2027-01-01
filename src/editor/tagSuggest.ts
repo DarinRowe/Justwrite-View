@@ -2,6 +2,8 @@ import { t } from "../i18n";
 import { insertTextAtCaret } from "../utils/text";
 import type { CompletionSource, CompletionOption } from "./completionPanel";
 
+const TAG_CHAR_RE = /[\p{L}\p{N}_/-]/u;
+
 export function tagSource(
 	input: HTMLTextAreaElement, panel: HTMLElement,
 	getTags: () => string[], onChange: (value: string) => void,
@@ -9,10 +11,21 @@ export function tagSource(
 	return {
 		panel, width: 260, emptyLabel: () => t("view.noTags"),
 		query(value, cursor) {
-			const hash = cursor > 0 ? value.lastIndexOf("#", cursor - 1) : -1;
+			if (cursor <= 0) return null;
+			// Walk backwards only through the current token so earlier `#tag`s never copy/scan the full document.
+			let hash = -1;
+			for (let i = cursor - 1; i >= 0; i--) {
+				const ch = value[i]!;
+				if (ch === "#") {
+					hash = i;
+					break;
+				}
+				if (ch === " " || ch === "\n" || ch === "\r" || ch === "\t" || !TAG_CHAR_RE.test(ch)) {
+					return null;
+				}
+			}
 			if (hash < 0 || (hash > 0 && !/\s/.test(value[hash - 1]!))) return null;
 			const query = value.slice(hash + 1, cursor);
-			if (!/^[\p{L}\p{N}_/-]*$/u.test(query)) return null;
 			const normalizedQuery = query.toLowerCase();
 			const options: CompletionOption[] = [];
 			for (const tag of getTags()) {

@@ -21,6 +21,7 @@ export interface InlineEditHost {
 	loadDraft?: () => InlineEditDraft | null;
 	saveDraft?: (draft: Omit<InlineEditDraft, "updatedAt"> | null) => void;
 	confirmDiscard?: (onConfirm: () => void) => void;
+	onEditingChange?: (editing: boolean) => void;
 	afterSave: () => Promise<void>;
 	scheduleTimeout: (callback: () => void, delay: number) => void;
 }
@@ -106,6 +107,7 @@ export class InlineEditSession {
 		this.session.clearPendingFocus();
 		this.session.markRestoredDraft();
 		this.restoredAuto = true;
+		this.host.onEditingChange?.(true);
 		return true;
 	}
 
@@ -119,6 +121,7 @@ export class InlineEditSession {
 		this.isPreview = false;
 		this.restoredAuto = false;
 		this.session.releaseWithoutClearing();
+		this.host.onEditingChange?.(false);
 	}
 
 	dispose(silent = true): void {
@@ -139,12 +142,14 @@ export class InlineEditSession {
 
 	/** Atomically resets every inline-edit field so no exit path can leak preview or draft state. */
 	clear(): void {
+		const wasActive = this.editingId !== null;
 		this.editingId = null;
 		this.target = null;
 		this.value = "";
 		this.isPreview = false;
 		this.restoredAuto = false;
 		this.session.clear();
+		if (wasActive) this.host.onEditingChange?.(false);
 	}
 
 	clearIfMatching(memo: MemoEntry): boolean {
@@ -182,6 +187,7 @@ export class InlineEditSession {
 		this.session.requestFocusEnd();
 		this.isPreview = false;
 		this.restoredAuto = false;
+		this.host.onEditingChange?.(true);
 		if ((previous && !this.host.replaceVisibleCard(previous)) || !this.host.replaceVisibleCard(memo)) {
 			this.host.rerenderStream();
 		}

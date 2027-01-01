@@ -99,6 +99,9 @@ export class MemosView extends ItemView {
 				confirmClearDraft: (onConfirm) => {
 					new ConfirmModal(this.app, t("notices.clearDraftConfirm"), onConfirm, t("view.clearDraft")).open();
 				},
+				onCollapseChange: (collapsed) => {
+					this.shellEl?.toggleClass("is-composer-expanded", !collapsed);
+				},
 				afterSave: () => this.plugin.coordinator.refreshAfterMutation(this),
 				scheduleTimeout: (callback, delay) => this.scheduleTimeout(callback, delay),
 			});
@@ -126,6 +129,9 @@ export class MemosView extends ItemView {
 				confirmDiscard: (onConfirm) => {
 					new ConfirmModal(this.app, t("notices.discardUnsavedChangesConfirm"), onConfirm, t("notices.discardChanges")).open();
 				},
+				onEditingChange: (editing) => {
+					this.shellEl?.toggleClass("is-inline-editing", editing);
+				},
 				afterSave: () => this.plugin.coordinator.refreshAfterMutation(this),
 				scheduleTimeout: (callback, delay) => this.scheduleTimeout(callback, delay),
 			});
@@ -148,6 +154,8 @@ export class MemosView extends ItemView {
 		}
 		return this._sidebarPanel;
 	}
+	private shellEl: HTMLElement | null = null;
+	private mainEl: HTMLElement | null = null;
 	private shellRenderOwner = new Component();
 	private renderGeneration = 0;
 	private renderedSettingsKey = "";
@@ -524,8 +532,10 @@ export class MemosView extends ItemView {
 		contentEl.empty();
 
 		const shellEl = contentEl.createDiv({ cls: "memos-shell" });
+		this.shellEl = shellEl;
 		const isCompact = this.isCompactLayout();
 		shellEl.toggleClass("is-compact", isCompact);
+		shellEl.toggleClass("is-inline-editing", this.inlineEdit.isActive());
 		shellEl.addEventListener("click", (event) => {
 			this.inlineEdit.handleOutsideClick(event);
 		});
@@ -535,11 +545,13 @@ export class MemosView extends ItemView {
 		const sidebarEl = layoutEl.createDiv({ cls: "memos-sidebar" });
 
 		const mainEl = layoutEl.createDiv({ cls: "memos-main" });
-		this.bindMobileKeyboardInset(mainEl, this.shellRenderOwner);
+		this.mainEl = mainEl;
 		const mainHeaderEl = mainEl.createDiv({ cls: "memos-main-header" });
 		const { bodyEl, scrollButtonEl } = this.memoStream.mount(mainEl, (callback) => this.scheduleFrame(callback));
 		this.renderTopbar(mainHeaderEl, Platform.isMobile && !isCompact ? scrollButtonEl : undefined);
 		this.composer.render(mainHeaderEl, this.shellRenderOwner);
+		shellEl.toggleClass("is-composer-expanded", this.composer.isExpanded);
+		this.bindMobileKeyboardInset(mainEl, this.shellRenderOwner, mainHeaderEl);
 
 		const filtered = this.streamState.getFilteredEntries();
 		this.sidebarPanel.mount(sidebarEl, sidebarOverlayEl, isCompact);
@@ -549,20 +561,44 @@ export class MemosView extends ItemView {
 		// Measuring it here forces layout of the entire first Markdown batch.
 	}
 
-	/** Syncs `--memos-keyboard-inset` on mobile WebViews where the soft keyboard overlays the viewport. */
-	private bindMobileKeyboardInset(mainEl: HTMLElement, owner: Component): void {
+	/**
+	 * Syncs `--memos-keyboard-inset` on mobile WebViews where the soft keyboard overlays the viewport.
+	 * Targets `.memos-main-header` (and active `.memos-card.is-editing`) instead of `.memos-main`
+	 * so inherited custom-property invalidation never cascades through the 50–500 cards in `.memos-main-body`.
+	 */
+	private bindMobileKeyboardInset(mainEl: HTMLElement, owner: Component, mainHeaderEl: HTMLElement = mainEl): void {
 		if (!Platform?.isMobile) return;
-		if (typeof mainEl.getBoundingClientRect !== "function" || typeof mainEl.style?.setProperty !== "function") return;
+		if (typeof mainEl.getBoundingClientRect !== "function" || typeof mainHeaderEl.style?.setProperty !== "function") return;
 		const win = mainEl.ownerDocument?.defaultView ?? (typeof window !== "undefined" ? window : null);
 		const vv = win?.visualViewport;
 		if (!vv || typeof vv.addEventListener !== "function") return;
 
 		let lastInset = "";
+		let lastEditingCard: HTMLElement | null = null;
 		let pendingFrame: number | null = null;
+		const findEditingCard = (): HTMLElement | null => (
+			this._inlineEdit?.isActive()
+				? mainEl.querySelector?.<HTMLElement>(".memos-card.is-editing") ?? null
+				: null
+		);
+		const applyInset = (nextInset: string): void => {
+			const editingCard = findEditingCard();
+			if (lastEditingCard && lastEditingCard !== editingCard) {
+				lastEditingCard.style?.removeProperty("--memos-keyboard-inset");
+			}
+			lastEditingCard = editingCard;
+			if (nextInset) {
+				mainHeaderEl.style.setProperty("--memos-keyboard-inset", nextInset);
+				editingCard?.style?.setProperty("--memos-keyboard-inset", nextInset);
+			} else {
+				mainHeaderEl.style.removeProperty("--memos-keyboard-inset");
+				editingCard?.style?.removeProperty("--memos-keyboard-inset");
+			}
+		};
 		const clearInset = (): void => {
-			if (!lastInset) return;
-			mainEl.style.removeProperty("--memos-keyboard-inset");
+			if (!lastInset && !lastEditingCard) return;
 			lastInset = "";
+			applyInset("");
 		};
 		const sync = (): void => {
 			pendingFrame = null;
@@ -582,19 +618,12 @@ export class MemosView extends ItemView {
 				? Math.min(rawInset, Math.max(0, Math.floor(rect.height - 140)))
 				: 0;
 			const nextInset = clampedInset > 0 ? `${clampedInset}px` : "";
-			if (nextInset === lastInset) return;
+			const activeEditingCard = findEditingCard();
+			if (nextInset === lastInset && activeEditingCard === lastEditingCard) return;
 			lastInset = nextInset;
-			if (nextInset) {
-				mainEl.style.setProperty("--memos-keyboard-inset", nextInset);
-			} else {
-				mainEl.style.removeProperty("--memos-keyboard-inset");
-			}
+			applyInset(nextInset);
 		};
-		const onViewportScroll = (): void => {
-			// Skip synchronous geometry reads during normal reading/scrolling when no editor is active.
-			const activeEl = mainEl.ownerDocument?.activeElement;
-			const hasActiveEditor = Boolean(activeEl && mainEl.contains?.(activeEl as Node));
-			if (!lastInset && !hasActiveEditor) return;
+		const scheduleSync = (): void => {
 			if (pendingFrame !== null) return;
 			if (typeof win.requestAnimationFrame === "function") {
 				pendingFrame = win.requestAnimationFrame(sync);
@@ -602,23 +631,34 @@ export class MemosView extends ItemView {
 				sync();
 			}
 		};
+		const onViewportScroll = (): void => {
+			// Skip synchronous geometry reads during normal reading/scrolling when no editable input is focused.
+			const activeEl = mainEl.ownerDocument?.activeElement as HTMLElement | null;
+			const isEditable = Boolean(
+				activeEl
+				&& (activeEl.tagName === "TEXTAREA" || activeEl.tagName === "INPUT" || activeEl.isContentEditable)
+				&& mainEl.contains?.(activeEl),
+			);
+			if (!lastInset && !isEditable) return;
+			scheduleSync();
+		};
 
-		vv.addEventListener("resize", sync);
-		vv.addEventListener("scroll", onViewportScroll);
-		mainEl.addEventListener("focusin", sync);
-		mainEl.addEventListener("focusout", sync);
+		vv.addEventListener("resize", scheduleSync);
+		vv.addEventListener("scroll", onViewportScroll, { passive: true });
+		mainEl.addEventListener("focusin", scheduleSync);
+		mainEl.addEventListener("focusout", scheduleSync);
 		owner.register(() => {
 			if (pendingFrame !== null && typeof win.cancelAnimationFrame === "function") {
 				win.cancelAnimationFrame(pendingFrame);
 				pendingFrame = null;
 			}
-			vv.removeEventListener("resize", sync);
+			vv.removeEventListener("resize", scheduleSync);
 			vv.removeEventListener("scroll", onViewportScroll);
-			mainEl.removeEventListener("focusin", sync);
-			mainEl.removeEventListener("focusout", sync);
+			mainEl.removeEventListener("focusin", scheduleSync);
+			mainEl.removeEventListener("focusout", scheduleSync);
 			clearInset();
 		});
-		sync();
+		scheduleSync();
 	}
 
 	private openSidebar(): void {
@@ -870,7 +910,7 @@ export class MemosView extends ItemView {
 			},
 			placement: {
 				preferAbove: () => this.isCompactLayout(),
-				getBounds: () => this.contentEl?.querySelector(".memos-main")?.getBoundingClientRect() ?? null,
+				getBounds: () => (this.mainEl?.isConnected ? this.mainEl : this.contentEl?.querySelector(".memos-main"))?.getBoundingClientRect() ?? null,
 			},
 			scheduleTimeout: (callback, delay) => this.scheduleTimeout(callback, delay),
 			isClosed: () => this.isClosed,
@@ -964,9 +1004,11 @@ export class MemosView extends ItemView {
 		this.memoStream.updateStickyDayHead();
 
 		const container = this.memoStreamContainerEl;
-		this.memoStream.trackLayout(() => {
-			if (container.scrollTop !== savedScrollTop) container.scrollTop = savedScrollTop;
-		}, 1000);
+		if (savedScrollTop > 0) {
+			this.memoStream.trackLayout(() => {
+				if (container.scrollTop !== savedScrollTop) container.scrollTop = savedScrollTop;
+			}, 1000);
+		}
 	}
 
 	async refreshMemoStream(followNewMemo = true): Promise<void> {
@@ -976,12 +1018,15 @@ export class MemosView extends ItemView {
 			return;
 		}
 
-		const wasNearBottom = this.memoStream.isNearBottom();
+		const wasNearBottom = followNewMemo && this.compactMode ? this.memoStream.isNearBottom() : false;
 
 		const generation = ++this.renderGeneration;
 		const memos = await this.readSnapshot();
 		if (generation !== this.renderGeneration || this.isClosed) return;
-		if (!followNewMemo && this.streamState.matchesSnapshot(memos)) return;
+		if (this.streamState.matchesSnapshot(memos)) {
+			if (followNewMemo) this.memoStream.scrollToNewMemoIfNeeded(wasNearBottom);
+			return;
+		}
 		this.applySnapshot(memos);
 		if (followNewMemo) this.memoStream.scrollToNewMemoIfNeeded(wasNearBottom);
 	}

@@ -60,28 +60,69 @@ export function lockEditorControls(rootEl: ParentNode | null | undefined, select
 	});
 }
 
-const autosizeState = new WeakMap<HTMLTextAreaElement, { length: number; width: number }>();
+const autosizeState = new WeakMap<HTMLTextAreaElement, { length: number; width: number; minHeight: number; lineCount: number }>();
+
+function countNewlines(value: string): number {
+	let count = 0;
+	for (let i = 0; i < value.length; i++) {
+		if (value.charCodeAt(i) === 10) count++;
+	}
+	return count;
+}
 
 export function autosizeTextarea(textareaEl: HTMLTextAreaElement, scrollContainer?: HTMLElement | null): void {
 	if (!textareaEl.isConnected) return;
-	const length = textareaEl.value.length;
+	// Mobile inline editors are flex height: 100% !important in CSS; inline height changes are overridden.
+	if (
+		textareaEl.classList?.contains("memos-inline-editor-input")
+		&& textareaEl.ownerDocument?.body?.classList?.contains("is-mobile")
+	) {
+		return;
+	}
+	const value = textareaEl.value;
+	const length = value.length;
 	const clientWidth = textareaEl.clientWidth;
 	const clientHeight = textareaEl.clientHeight;
 	const currentScrollHeight = textareaEl.scrollHeight;
 	const prev = autosizeState.get(textareaEl);
 	const parsedHeight = Number.parseFloat(textareaEl.style.height);
 	const hasExplicitHeight = Number.isFinite(parsedHeight) && parsedHeight > 0;
+	const lineCount = countNewlines(value);
 
 	if (clientHeight > 0 && hasExplicitHeight) {
 		// Already overflowing a flex or max-height cap (style.height exceeds rendered clientHeight): visible height cannot change.
 		if (currentScrollHeight > clientHeight + 1 && parsedHeight > clientHeight + 1) {
-			autosizeState.set(textareaEl, { length, width: clientWidth });
+			autosizeState.set(textareaEl, { length, width: clientWidth, minHeight: prev?.minHeight ?? 0, lineCount });
 			return;
 		}
 		// Same width and non-shrinking input without wrapping onto a new line: skip redundant height="auto" reflow.
 		if (prev && prev.width === clientWidth && length >= prev.length && currentScrollHeight <= clientHeight + 1) {
-			autosizeState.set(textareaEl, { length, width: clientWidth });
+			autosizeState.set(textareaEl, { length, width: clientWidth, minHeight: prev.minHeight, lineCount });
 			return;
+		}
+		// Shrinking input that cannot reduce visual line count: either already at minHeight, or deleting within a single unwrapped line.
+		if (prev && prev.width === clientWidth && length < prev.length && currentScrollHeight <= clientHeight + 1) {
+			if (prev.minHeight > 0 && parsedHeight <= prev.minHeight + 1) {
+				autosizeState.set(textareaEl, { length, width: clientWidth, minHeight: prev.minHeight, lineCount });
+				return;
+			}
+			const deleted = prev.length - length;
+			const cursor = textareaEl.selectionStart;
+			if (
+				deleted <= 4
+				&& lineCount === prev.lineCount
+				&& parsedHeight <= clientHeight + 1
+				&& typeof cursor === "number"
+			) {
+				const lineStart = cursor > 0 ? value.lastIndexOf("\n", cursor - 1) + 1 : 0;
+				const nextNl = value.indexOf("\n", cursor);
+				const lineEnd = nextNl < 0 ? length : nextNl;
+				const maxUnwrappedChars = Math.max(0, Math.floor((clientWidth - 24) / 20));
+				if (lineEnd - lineStart + deleted <= maxUnwrappedChars) {
+					autosizeState.set(textareaEl, { length, width: clientWidth, minHeight: prev.minHeight, lineCount });
+					return;
+				}
+			}
 		}
 	}
 
@@ -90,14 +131,17 @@ export function autosizeTextarea(textareaEl: HTMLTextAreaElement, scrollContaine
 
 	// Growing onto a new line without shrinking: extend directly without collapsing to height="auto" first.
 	if (currentScrollHeight > clientHeight + 1 && (!hasExplicitHeight || currentScrollHeight > parsedHeight)) {
-		textareaEl.setCssStyles({ height: `${currentScrollHeight}px` });
-		autosizeState.set(textareaEl, { length, width: clientWidth });
-		if (textareaEl.scrollTop !== prevScrollTop) {
-			textareaEl.scrollTop = prevScrollTop;
+		const nextHeight = `${currentScrollHeight}px`;
+		if (textareaEl.style.height !== nextHeight) {
+			textareaEl.setCssStyles({ height: nextHeight });
+			if (textareaEl.scrollTop !== prevScrollTop) {
+				textareaEl.scrollTop = prevScrollTop;
+			}
+			if (scrollContainer && scrollContainer.scrollTop !== prevStreamScrollTop) {
+				scrollContainer.scrollTop = prevStreamScrollTop;
+			}
 		}
-		if (scrollContainer && scrollContainer.scrollTop !== prevStreamScrollTop) {
-			scrollContainer.scrollTop = prevStreamScrollTop;
-		}
+		autosizeState.set(textareaEl, { length, width: clientWidth, minHeight: prev?.minHeight ?? 0, lineCount });
 		return;
 	}
 
@@ -109,13 +153,18 @@ export function autosizeTextarea(textareaEl: HTMLTextAreaElement, scrollContaine
 		return;
 	}
 	const nextHeight = `${nextScrollHeight}px`;
+	const measuredMinHeight = prev && prev.width === clientWidth && prev.minHeight > 0
+		? Math.min(prev.minHeight, nextScrollHeight)
+		: (length === 0 ? nextScrollHeight : 0);
 	textareaEl.setCssStyles({ height: nextHeight });
-	autosizeState.set(textareaEl, { length, width: clientWidth });
-	if (textareaEl.scrollTop !== prevScrollTop) {
-		textareaEl.scrollTop = prevScrollTop;
-	}
-	if (scrollContainer && scrollContainer.scrollTop !== prevStreamScrollTop) {
-		scrollContainer.scrollTop = prevStreamScrollTop;
+	autosizeState.set(textareaEl, { length, width: clientWidth, minHeight: measuredMinHeight, lineCount });
+	if (nextHeight !== prevHeight) {
+		if (textareaEl.scrollTop !== prevScrollTop) {
+			textareaEl.scrollTop = prevScrollTop;
+		}
+		if (scrollContainer && scrollContainer.scrollTop !== prevStreamScrollTop) {
+			scrollContainer.scrollTop = prevStreamScrollTop;
+		}
 	}
 }
 
@@ -156,6 +205,7 @@ export interface MemoEditorOptions {
 	onFlushDraft?: () => void;
 	onFullscreenOpen?: () => void;
 	onFullscreenDraftChange?: (value: string) => void;
+	onFullscreenDraftFlush?: (value: string) => void;
 	onFullscreenCancel?: () => void;
 	resolveLiveTextarea?: () => HTMLTextAreaElement | null;
 	resolveLivePreview?: () => HTMLElement | null;
@@ -231,8 +281,9 @@ export function mountMemoEditor(options: MemoEditorOptions): MountedMemoEditor {
 	};
 
 	const notifyValueChange = (nextValue: string): void => {
-		options.setValue(nextValue);
+		// Measure textarea geometry before setValue callbacks mutate sibling DOM (e.g. char counter).
 		autosizeTextarea(textareaEl, host.getScrollContainer());
+		options.setValue(nextValue);
 		if (options.getPreview()) {
 			void renderPreviewContent(previewEl);
 		}
@@ -261,6 +312,18 @@ export function mountMemoEditor(options: MemoEditorOptions): MountedMemoEditor {
 	};
 
 	// Floating selection toolbar
+	const selectionToolbarButtons: Array<{ btn: HTMLButtonElement; prefix: string; suffix: string }> = [];
+	const toolbarState: SelectionToolbarState = {
+		buttons: selectionToolbarButtons,
+		visible: false,
+		cachedWidth: 0,
+		lastValue: "",
+		lastStart: -1,
+		lastEnd: -1,
+		lastBaseTop: 0,
+		lastBaseLeft: 0,
+		lastLineHeight: 22,
+	};
 	for (const { icon, labelKey, prefix, suffix } of SELECTION_ACTIONS) {
 		const btn = selectionToolbarEl.createEl("button", {
 			cls: "memos-selection-toolbar-button",
@@ -269,12 +332,13 @@ export function mountMemoEditor(options: MemoEditorOptions): MountedMemoEditor {
 		setIcon(btn, icon);
 		btn.dataset.prefix = prefix;
 		btn.dataset.suffix = suffix;
+		selectionToolbarButtons.push({ btn, prefix, suffix });
 		btn.addEventListener("mousedown", (event) => {
 			event.preventDefault();
 			const start = textareaEl.selectionStart ?? 0;
 			const end = textareaEl.selectionEnd ?? 0;
 			applyEdit(toggleWrapText(textareaEl.value, start, end, prefix, suffix));
-			updateSelectionToolbar(selectionToolbarEl, textareaEl);
+			updateSelectionToolbar(selectionToolbarEl, textareaEl, toolbarState);
 		});
 	}
 	selectionToolbarEl.createDiv({ cls: "memos-selection-toolbar-divider" });
@@ -289,17 +353,43 @@ export function mountMemoEditor(options: MemoEditorOptions): MountedMemoEditor {
 		const end = textareaEl.selectionEnd ?? 0;
 		const edit = clearWrapFormatting(textareaEl.value, start, end);
 		if (edit) applyEdit(edit);
-		updateSelectionToolbar(selectionToolbarEl, textareaEl);
+		updateSelectionToolbar(selectionToolbarEl, textareaEl, toolbarState);
 	});
 
 	const syncToolbar = (): void => {
-		updateSelectionToolbar(selectionToolbarEl, textareaEl);
+		updateSelectionToolbar(selectionToolbarEl, textareaEl, toolbarState);
+	};
+	let toolbarScrollFrame: number | null = null;
+	const syncToolbarOnScroll = (): void => {
+		if (!toolbarState.visible) return;
+		if (toolbarScrollFrame !== null) return;
+		const win = textareaEl.ownerDocument?.defaultView ?? (typeof window !== "undefined" ? window : null);
+		if (typeof win?.requestAnimationFrame === "function") {
+			toolbarScrollFrame = win.requestAnimationFrame(() => {
+				toolbarScrollFrame = null;
+				updateSelectionToolbar(selectionToolbarEl, textareaEl, toolbarState, true);
+			});
+		} else {
+			updateSelectionToolbar(selectionToolbarEl, textareaEl, toolbarState, true);
+		}
 	};
 	textareaEl.addEventListener("select", syncToolbar);
 	textareaEl.addEventListener("mouseup", () => { host.scheduleTimeout(syncToolbar, 10); });
 	textareaEl.addEventListener("keyup", syncToolbar);
-	textareaEl.addEventListener("scroll", syncToolbar, { passive: true });
-	textareaEl.addEventListener("blur", () => { selectionToolbarEl.removeClass("is-visible"); });
+	textareaEl.addEventListener("scroll", syncToolbarOnScroll, { passive: true });
+	textareaEl.addEventListener("blur", () => {
+		if (toolbarState.visible) {
+			toolbarState.visible = false;
+			selectionToolbarEl.removeClass("is-visible");
+		}
+	});
+	host.owner.register(() => {
+		if (toolbarScrollFrame !== null) {
+			const win = textareaEl.ownerDocument?.defaultView ?? (typeof window !== "undefined" ? window : null);
+			win?.cancelAnimationFrame?.(toolbarScrollFrame);
+			toolbarScrollFrame = null;
+		}
+	});
 
 	textareaEl.value = options.getValue();
 
@@ -315,10 +405,9 @@ export function mountMemoEditor(options: MemoEditorOptions): MountedMemoEditor {
 	textareaEl.addEventListener("input", () => {
 		notifyValueChange(textareaEl.value);
 	});
-	// Flush Android/iOS IME commits and blur transitions immediately so switching apps never drops composing text.
+	// Flush Android/iOS IME commits into live state (debounced persist) and force persist on change/blur.
 	textareaEl.addEventListener("compositionend", () => {
 		flushValue();
-		options.onFlushDraft?.();
 	});
 	textareaEl.addEventListener("change", () => {
 		flushValue();
@@ -443,6 +532,7 @@ export function mountMemoEditor(options: MemoEditorOptions): MountedMemoEditor {
 				},
 				{
 					onDraftChange: options.onFullscreenDraftChange,
+					onDraftFlush: options.onFullscreenDraftFlush,
 					onCancel: options.onFullscreenCancel,
 				},
 			).open();
@@ -484,36 +574,84 @@ export function mountMemoEditor(options: MemoEditorOptions): MountedMemoEditor {
 	};
 }
 
-function updateSelectionToolbar(toolbarEl: HTMLElement, textareaEl: HTMLTextAreaElement): void {
+interface SelectionToolbarState {
+	buttons: Array<{ btn: HTMLButtonElement; prefix: string; suffix: string }>;
+	visible: boolean;
+	cachedWidth: number;
+	lastValue: string;
+	lastStart: number;
+	lastEnd: number;
+	lastBaseTop: number;
+	lastBaseLeft: number;
+	lastLineHeight: number;
+}
+
+function updateSelectionToolbar(
+	toolbarEl: HTMLElement,
+	textareaEl: HTMLTextAreaElement,
+	state: SelectionToolbarState,
+	scrollOnly = false,
+): void {
 	const start = textareaEl.selectionStart ?? 0;
 	const end = textareaEl.selectionEnd ?? 0;
 	const ownerDoc = textareaEl.ownerDocument ?? document;
 	if (start === end || ownerDoc.activeElement !== textareaEl) {
-		toolbarEl.removeClass("is-visible");
+		if (state.visible) {
+			state.visible = false;
+			toolbarEl.removeClass("is-visible");
+		}
 		return;
 	}
-	const caretOffset = measureTextareaCaretOffset(textareaEl);
+	const value = textareaEl.value;
+	const selectionUnchanged = scrollOnly
+		&& state.visible
+		&& value === state.lastValue
+		&& start === state.lastStart
+		&& end === state.lastEnd;
+
+	let caretTop: number;
+	let caretLeft: number;
+	let lineHeight: number;
+	if (selectionUnchanged) {
+		caretTop = state.lastBaseTop - textareaEl.scrollTop;
+		caretLeft = state.lastBaseLeft - textareaEl.scrollLeft;
+		lineHeight = state.lastLineHeight;
+	} else {
+		const caretOffset = measureTextareaCaretOffset(textareaEl);
+		caretTop = caretOffset.top;
+		caretLeft = caretOffset.left;
+		lineHeight = caretOffset.lineHeight;
+		state.lastBaseTop = caretTop + textareaEl.scrollTop;
+		state.lastBaseLeft = caretLeft + textareaEl.scrollLeft;
+		state.lastLineHeight = lineHeight;
+	}
+
 	const toolbarHeight = 36;
 	const gap = 6;
-	const rawTop = caretOffset.top - toolbarHeight - gap;
-	const preferredTop = rawTop < 0 ? caretOffset.top + caretOffset.lineHeight + gap : rawTop;
+	const rawTop = caretTop - toolbarHeight - gap;
+	const preferredTop = rawTop < 0 ? caretTop + lineHeight + gap : rawTop;
 	const maxTop = Math.max(0, textareaEl.clientHeight - toolbarHeight);
 	const top = Math.min(Math.max(0, preferredTop), maxTop);
-	toolbarEl.addClass("is-visible");
-	const toolbarWidth = toolbarEl.offsetWidth || 250;
-	const maxLeft = Math.max(0, textareaEl.clientWidth - toolbarWidth);
-	const left = Math.min(Math.max(0, caretOffset.left), maxLeft);
+	if (!state.visible) {
+		state.visible = true;
+		toolbarEl.addClass("is-visible");
+	}
+	if (!state.cachedWidth) {
+		state.cachedWidth = toolbarEl.offsetWidth || 250;
+	}
+	const maxLeft = Math.max(0, textareaEl.clientWidth - state.cachedWidth);
+	const left = Math.min(Math.max(0, caretLeft), maxLeft);
 	toolbarEl.style.top = `${top}px`;
 	toolbarEl.style.left = `${left}px`;
 
-	const value = textareaEl.value;
-	const buttons = toolbarEl.querySelectorAll<HTMLButtonElement>(".memos-selection-toolbar-button:not(.memos-selection-toolbar-clear)");
-	for (let i = 0; i < buttons.length; i++) {
-		const btn = buttons.item(i);
-		if (!btn) continue;
-		const prefix = btn.dataset.prefix ?? "";
-		const suffix = btn.dataset.suffix ?? "";
-		btn.toggleClass("is-active", isSelectionFormatted(value, start, end, prefix, suffix));
+	if (!selectionUnchanged) {
+		state.lastValue = value;
+		state.lastStart = start;
+		state.lastEnd = end;
+		for (let i = 0; i < state.buttons.length; i++) {
+			const { btn, prefix, suffix } = state.buttons[i]!;
+			btn.toggleClass("is-active", isSelectionFormatted(value, start, end, prefix, suffix));
+		}
 	}
 }
 

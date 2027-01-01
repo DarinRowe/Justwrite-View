@@ -147,11 +147,27 @@ test('EditorSession owns IME flush, ownership guard, fullscreen draft mirroring,
   assert.equal(liveValue, 'IME committed text');
   assert.equal(sharedStored, 'IME committed text');
 
-  // Fullscreen draft survives parent flushAndPersist (e.g., window.blur) and reconciles on cancel
+  // Fullscreen draft debounces typing, flushes synchronously on lifecycle flush/parent blur, and reconciles on cancel
+  let saveCalls = 0;
+  const origSave = session.config.saveDraft;
+  session.config.saveDraft = (v) => { saveCalls++; origSave(v); };
+  // Redundant persistNow with identical content is a no-op
+  session.persistNow();
+  assert.equal(saveCalls, 0);
+
   editorOpts.onFullscreenOpen();
   editorOpts.onFullscreenDraftChange('Fullscreen paragraph');
+  // Typing in fullscreen schedules debounced persist instead of blocking on synchronous localStorage write
+  assert.equal(saveCalls, 0);
   session.flushAndPersist();
   assert.equal(sharedStored, 'Fullscreen paragraph');
+  assert.equal(saveCalls, 1);
+  // Explicit lifecycle flush with identical value is deduplicated
+  editorOpts.onFullscreenDraftFlush('Fullscreen paragraph');
+  assert.equal(saveCalls, 1);
+  editorOpts.onFullscreenDraftFlush('Fullscreen paragraph updated');
+  assert.equal(sharedStored, 'Fullscreen paragraph updated');
+  assert.equal(saveCalls, 2);
   editorOpts.onFullscreenCancel();
   assert.equal(sharedStored, 'IME committed text');
 

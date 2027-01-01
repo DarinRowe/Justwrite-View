@@ -80,6 +80,13 @@ export class MemosSidebarPanel {
 	private viewFiltersTreeEl: HTMLElement | null = null;
 	private heatmapOwner: Component | null = null;
 	private clearHeatmapPreview: (() => void) | null = null;
+	private heatmapCellsByDayKey: Map<string, HeatmapWeek["cells"][number]> | null = null;
+	private heatmapCellElsByDayKey: Map<string, HTMLElement> | null = null;
+	private heatmapSignature = "";
+	private lastActiveDayKey: string | null = null;
+	private tagButtonsByPath: Map<string, HTMLElement> | null = null;
+	private lastActiveTag: string | null = null;
+	private lastTagTreeSignature = "";
 
 	constructor(private readonly host: MemosSidebarPanelHost) {}
 
@@ -87,6 +94,14 @@ export class MemosSidebarPanel {
 		this.sidebarEl = sidebarEl;
 		this.overlayEl = overlayEl;
 		this.heatmapOwner = null;
+		this.clearHeatmapPreview = null;
+		this.heatmapCellsByDayKey = null;
+		this.heatmapCellElsByDayKey = null;
+		this.heatmapSignature = "";
+		this.lastActiveDayKey = null;
+		this.tagButtonsByPath = null;
+		this.lastActiveTag = null;
+		this.lastTagTreeSignature = "";
 		this.viewFiltersTreeEl = null;
 
 		overlayEl.addEventListener("click", () => {
@@ -127,6 +142,12 @@ export class MemosSidebarPanel {
 		this.overlayEl = null;
 		this.viewFiltersTreeEl = null;
 		this.heatmapOwner = null;
+		this.clearHeatmapPreview = null;
+		this.heatmapCellsByDayKey = null;
+		this.heatmapCellElsByDayKey = null;
+		this.heatmapSignature = "";
+		this.tagButtonsByPath = null;
+		this.lastTagTreeSignature = "";
 	}
 
 	/** Single reconciliation seam invoked by MemosView after any StreamState transition. */
@@ -174,6 +195,9 @@ export class MemosSidebarPanel {
 		this.renderStatusFilters(filtersEl, statusCounts);
 		filtersEl.createEl("div", { cls: "memos-filters-heading", text: t("view.allTags") });
 		const treeEl = filtersEl.createDiv({ cls: "memos-filter-tree" });
+		this.tagButtonsByPath = new Map();
+		this.lastActiveTag = streamState.activeTag;
+		this.lastTagTreeSignature = computeTagTreeSignature(tagTree, streamState.collapsedTagPaths);
 		this.renderTagTree(treeEl, tagTree, 0);
 	}
 
@@ -211,8 +235,18 @@ export class MemosSidebarPanel {
 	refreshTagTree(): void {
 		const treeEl = this.sidebarEl?.querySelector(".memos-filter-tree");
 		if (!treeEl) return;
+		const streamState = this.host.getStreamState();
+		const nodes = streamState.getScopedTagTree();
+		const nextSignature = computeTagTreeSignature(nodes, streamState.collapsedTagPaths);
+		if (nextSignature === this.lastTagTreeSignature && this.tagButtonsByPath !== null) {
+			this.updateTagFilterButtonStates();
+			return;
+		}
+		this.lastTagTreeSignature = nextSignature;
+		this.tagButtonsByPath = new Map();
+		this.lastActiveTag = streamState.activeTag;
 		treeEl.empty();
-		this.renderTagTree(treeEl as HTMLElement, this.host.getStreamState().getScopedTagTree(), 0);
+		this.renderTagTree(treeEl as HTMLElement, nodes, 0);
 	}
 
 	populateHeatmapSection(
@@ -274,6 +308,11 @@ export class MemosSidebarPanel {
 		const heatmapGridEl = heatmapSectionEl.createDiv({ cls: "memos-heatmap-grid" });
 		heatmapGridEl.style.setProperty("--memos-heatmap-columns", String(heatmap.length));
 		const cellsByDayKey = new Map<string, HeatmapWeek["cells"][number]>();
+		const cellElsByDayKey = new Map<string, HTMLElement>();
+		this.heatmapCellsByDayKey = cellsByDayKey;
+		this.heatmapCellElsByDayKey = cellElsByDayKey;
+		this.lastActiveDayKey = activeDayKey;
+		this.heatmapSignature = computeHeatmapLayoutSignature(heatmap, heatmapMonths);
 		let activePreviewDayKey: string | null = null;
 
 		const resolveCellElement = (target: EventTarget | null): HTMLElement | null => {
@@ -296,6 +335,8 @@ export class MemosSidebarPanel {
 				return;
 			}
 			activePreviewDayKey = cell.dayKey;
+			// Measure cell geometry before mutating preview DOM to avoid forced write-then-read reflow.
+			const cellRect = cellEl.getBoundingClientRect();
 			clearPreview();
 			const currentGeneration = previewGeneration;
 			const renderOwner = new Component();
@@ -317,7 +358,6 @@ export class MemosSidebarPanel {
 				await MarkdownRenderer.render(this.host.getApp(), preview.content, contentEl, "", renderOwner);
 				if (currentGeneration !== previewGeneration || !heatmapPreviewEl.isConnected) return;
 			}
-			const cellRect = cellEl.getBoundingClientRect();
 			const previewWidth = 280;
 			let left = cellRect.right + 8;
 			if (left + previewWidth > window.innerWidth) {
@@ -339,7 +379,7 @@ export class MemosSidebarPanel {
 			const weekEl = heatmapGridEl.createDiv({ cls: "memos-heatmap-week" });
 			week.cells.forEach((cell) => {
 				cellsByDayKey.set(cell.dayKey, cell);
-				weekEl.createEl("button", {
+				const cellBtn = weekEl.createEl("button", {
 					cls: `memos-heatmap-cell memos-heatmap-level-${cell.level}${cell.isToday ? " is-today" : ""}${activeDayKey === cell.dayKey ? " is-active" : ""}`,
 					attr: {
 						type: "button",
@@ -348,6 +388,7 @@ export class MemosSidebarPanel {
 						"data-day-key": cell.dayKey,
 					},
 				});
+				cellElsByDayKey.set(cell.dayKey, cellBtn);
 			});
 		});
 
@@ -611,6 +652,17 @@ export class MemosSidebarPanel {
 	private updateTagFilterButtonStates(): void {
 		if (!this.sidebarEl) return;
 		const activeTag = this.host.getStreamState().activeTag;
+		if (this.tagButtonsByPath) {
+			if (this.lastActiveTag === activeTag) return;
+			if (this.lastActiveTag) {
+				this.tagButtonsByPath.get(this.lastActiveTag)?.toggleClass("is-active", false);
+			}
+			if (activeTag) {
+				this.tagButtonsByPath.get(activeTag)?.toggleClass("is-active", true);
+			}
+			this.lastActiveTag = activeTag;
+			return;
+		}
 		this.sidebarEl.querySelectorAll(".memos-filter-item").forEach((buttonEl) => {
 			if (!(buttonEl instanceof HTMLElement)) return;
 			buttonEl.toggleClass("is-active", buttonEl.dataset.tagPath === activeTag);
@@ -620,6 +672,25 @@ export class MemosSidebarPanel {
 	private updateHeatmapCellStates(): void {
 		if (!this.sidebarEl) return;
 		const activeDayKey = this.host.getStreamState().activeDayKey;
+		if (this.heatmapCellElsByDayKey) {
+			if (this.lastActiveDayKey === activeDayKey) return;
+			if (this.lastActiveDayKey) {
+				const prevEl = this.heatmapCellElsByDayKey.get(this.lastActiveDayKey);
+				if (prevEl) {
+					prevEl.toggleClass("is-active", false);
+					prevEl.setAttribute("aria-pressed", "false");
+				}
+			}
+			if (activeDayKey) {
+				const nextEl = this.heatmapCellElsByDayKey.get(activeDayKey);
+				if (nextEl) {
+					nextEl.toggleClass("is-active", true);
+					nextEl.setAttribute("aria-pressed", "true");
+				}
+			}
+			this.lastActiveDayKey = activeDayKey;
+			return;
+		}
 		this.sidebarEl.querySelectorAll<HTMLElement>(".memos-heatmap-cell").forEach((cellEl) => {
 			const isActive = cellEl.dataset.dayKey === activeDayKey;
 			cellEl.toggleClass("is-active", isActive);
@@ -675,7 +746,33 @@ export class MemosSidebarPanel {
 	private refreshHeatmap(): void {
 		const sectionEl = this.sidebarEl?.querySelector(".memos-heatmap-section");
 		if (!(sectionEl instanceof HTMLElement)) return;
-		const { heatmap, heatmapMonths } = this.host.getStreamState().getHeatmap();
+		const streamState = this.host.getStreamState();
+		const { heatmap, heatmapMonths } = streamState.getHeatmap();
+		const nextSignature = computeHeatmapLayoutSignature(heatmap, heatmapMonths);
+		if (
+			this.heatmapCellsByDayKey
+			&& this.heatmapCellElsByDayKey
+			&& nextSignature === this.heatmapSignature
+			&& sectionEl.childElementCount > 0
+		) {
+			// Patch existing 84 cell elements in place instead of tearing down DOM + preview portal.
+			const activeDayKey = streamState.activeDayKey;
+			for (const week of heatmap) {
+				for (const cell of week.cells) {
+					const prev = this.heatmapCellsByDayKey.get(cell.dayKey);
+					this.heatmapCellsByDayKey.set(cell.dayKey, cell);
+					const cellEl = this.heatmapCellElsByDayKey.get(cell.dayKey);
+					if (!cellEl) continue;
+					const isActive = activeDayKey === cell.dayKey;
+					if (!prev || prev.level !== cell.level || prev.isToday !== cell.isToday || (this.lastActiveDayKey === cell.dayKey) !== isActive) {
+						cellEl.className = `memos-heatmap-cell memos-heatmap-level-${cell.level}${cell.isToday ? " is-today" : ""}${isActive ? " is-active" : ""}`;
+						cellEl.setAttribute("aria-pressed", String(isActive));
+					}
+				}
+			}
+			this.lastActiveDayKey = activeDayKey;
+			return;
+		}
 		sectionEl.empty();
 		this.populateHeatmapSection(sectionEl, heatmap, heatmapMonths);
 	}
@@ -701,6 +798,7 @@ export class MemosSidebarPanel {
 					"data-tag-path": node.path,
 				},
 			});
+			this.tagButtonsByPath?.set(node.path, button);
 			button.style.setProperty("--memos-tag-depth", String(depth));
 
 			const labelEl = button.createSpan({ cls: "memos-filter-label" });
@@ -724,6 +822,7 @@ export class MemosSidebarPanel {
 						collapsedTagPaths.delete(node.path);
 						expand();
 					}
+					this.lastTagTreeSignature = "";
 					iconEl.toggleClass("is-collapsed", !childrenEl);
 					iconEl.toggleClass("is-expanded", !!childrenEl);
 				});
@@ -748,4 +847,26 @@ export class MemosSidebarPanel {
 			if (hasChildren && !isCollapsed) expand();
 		});
 	}
+}
+
+function computeTagTreeSignature(nodes: TagTreeNode[], collapsed: ReadonlySet<string>): string {
+	const parts: string[] = [];
+	const walk = (list: TagTreeNode[]): void => {
+		for (let i = 0; i < list.length; i++) {
+			const node = list[i]!;
+			const isCollapsed = collapsed.has(node.path);
+			parts.push(`${node.path}:${node.count}:${isCollapsed ? 1 : 0}`);
+			if (node.children.length > 0 && !isCollapsed) {
+				walk(node.children);
+			}
+		}
+	};
+	walk(nodes);
+	return parts.join("|");
+}
+
+function computeHeatmapLayoutSignature(heatmap: HeatmapWeek[], months: HeatmapMonthLabel[]): string {
+	const weeks = heatmap.map((week) => week.cells.map((cell) => cell.dayKey).join(",")).join(";");
+	const monthSig = months.map((month) => `${month.column}:${month.label}`).join(",");
+	return `${weeks}#${monthSig}`;
 }
